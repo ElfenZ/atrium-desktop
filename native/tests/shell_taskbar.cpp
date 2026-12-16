@@ -210,6 +210,17 @@ TEST(ShellTaskbarTest, ModalRestoreAndActivation)
     EXPECT_EQ(SelectActivationTarget(owner, true, {modal, true, true}, {popup, true, false}), owner) << "shell_taskbar SelectActivationTarget check failed";
 }
 
+TEST(ShellTaskbarTest, PinnedIdentitySurvivesWindowAndVersionChanges)
+{
+    EXPECT_TRUE(atrium::UsePinnedIdentity(L"C:\\Chrome\\chrome.exe", false));
+    EXPECT_FALSE(atrium::UsePinnedIdentity(L"C:\\Chrome\\chrome.exe", true));
+    EXPECT_TRUE(atrium::UsePinnedIdentity(L"C:\\Windows\\explorer.exe", false));
+    const std::wstring old = L"C:\\Apps\\Discord\\app-1.0.1\\Discord.exe";
+    EXPECT_TRUE(atrium::PinMatchesSubdirLauncherExe(old, L"C:\\Apps\\Discord\\app-1.0.2\\Discord.exe"));
+    EXPECT_FALSE(atrium::PinMatchesSubdirLauncherExe(old, L"D:\\Apps\\Discord\\app-1.0.2\\Discord.exe"));
+    EXPECT_FALSE(atrium::PinMatchesSubdirLauncherExe(old, L"C:\\Apps\\Discord\\app-1.0.2\\helper.exe"));
+}
+
 TEST(ShellTaskbarTest, WebAppAndLauncherMatching)
 {
     std::wstring exe, args;

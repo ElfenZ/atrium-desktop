@@ -99,8 +99,9 @@ void PopulateSyntheticVolume(VolumeStore& store, size_t count)
     store.ShrinkToFit();
 }
 
-void RunQueries(const std::vector<const VolumeStore*>& stores, bool doLazyStat)
+double RunQueries(const std::vector<const VolumeStore*>& stores, bool doLazyStat)
 {
+    double slowest = 0;
     QueryContext ctx;
     ctx.userProfileDir = CurrentUserProfileDir();
     ctx.profilesRootDir = L"C:\\Users";
@@ -126,6 +127,7 @@ void RunQueries(const std::vector<const VolumeStore*>& stores, bool doLazyStat)
         }
         std::ranges::sort(samples);
         const double medianMs = samples[samples.size() / 2];
+        slowest = std::max(slowest, medianMs);
 
         double statMs = 0.0;
         if (doLazyStat) {
@@ -143,6 +145,7 @@ void RunQueries(const std::vector<const VolumeStore*>& stores, bool doLazyStat)
                       static_cast<unsigned long long>(res.items[i].size));
         }
     }
+    return slowest;
 }
 
 } // namespace
@@ -150,12 +153,15 @@ void RunQueries(const std::vector<const VolumeStore*>& stores, bool doLazyStat)
 int wmain(int argc, wchar_t** argv)
 {
     SetConsoleOutputCP(CP_UTF8);
-    bool synthetic = false;
+    bool synthetic = false, check = false;
     wchar_t singleDrive = 0;
     std::wstring outPath;
     for (int i = 1; i < argc; ++i) {
         const std::wstring_view arg(argv[i]);
-        if (arg == L"--synthetic")
+        if (arg == L"--check-synthetic") {
+            synthetic = true;
+            check = true;
+        } else if (arg == L"--synthetic")
             synthetic = true;
         else if (arg == L"--out" && i + 1 < argc)
             outPath = argv[++i];
@@ -186,9 +192,13 @@ int wmain(int argc, wchar_t** argv)
                   static_cast<double>(ownedStores.back()->MemoryBytes()) / static_cast<double>(ownedStores.back()->Size()),
                   static_cast<double>(delta) / (1024.0 * 1024.0), static_cast<double>(delta) / static_cast<double>(ownedStores.back()->Size()));
         const std::vector<const VolumeStore*> ptrs = {ownedStores.back().get()};
-        RunQueries(ptrs, false);
+        const double slowest = RunQueries(ptrs, false);
         if (openedOut)
             std::fclose(openedOut);
+        // Keep the million-file synthetic index compact and interactive, including
+        // on a two-core runner. Never benchmark a user's disk for this check.
+        if (check && (ownedStores.back()->Size() < 1000000 || ownedStores.back()->MemoryBytes() > 56 * ownedStores.back()->Size() || slowest > 75))
+            return 1;
         return 0;
     }
 

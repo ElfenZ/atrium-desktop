@@ -1,3 +1,4 @@
+#include "shell/windows_build.h"
 #include "ui/window_snapshot.h"
 
 #include "log.h"
@@ -155,13 +156,7 @@ float CornerRadius(HWND window)
 {
     if (IsZoomed(window))
         return 0;
-    static const bool kEleven = [] {
-        using RtlGetVersionFn = LONG(WINAPI*)(OSVERSIONINFOW*);
-        OSVERSIONINFOW v{sizeof(v)};
-        auto get = reinterpret_cast<RtlGetVersionFn>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion"));
-        return get && get(&v) == 0 && v.dwBuildNumber >= 22000;
-    }();
-    if (!kEleven)
+    if (WindowsBuild() < 22000)
         return 0;
     DWM_WINDOW_CORNER_PREFERENCE pref = DWMWCP_DEFAULT;
     DwmGetWindowAttribute(window, DWMWA_WINDOW_CORNER_PREFERENCE, &pref, sizeof(pref));

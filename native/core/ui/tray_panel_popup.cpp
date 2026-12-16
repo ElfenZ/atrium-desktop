@@ -137,7 +137,7 @@ void AdjustMovedMenu(HWND hwnd)
     if ((std::abs(r.left - g_follow.placed.x) > 2 || std::abs(r.top - g_follow.placed.y) > 2) && g_follow.moves < kMaxMenuMoves) {
         const POINT p = MenuPlace(g_follow.at, r.right - r.left, r.bottom - r.top);
         g_follow.placed = p, ++g_follow.moves;
-        SetWindowPos(hwnd, nullptr, p.x, p.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        SetWindowPos(hwnd, nullptr, p.x, p.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
         Log(L"tray: the menu went to %ld,%ld again: back to %ld,%ld", r.left, r.top, p.x, p.y);
     }
 }
@@ -157,7 +157,7 @@ void PlaceInitialFollowedMenu(HWND hwnd, DWORD pid, const wchar_t* name, const w
         return;
     }
     const POINT p = MenuPlace(g_follow.at, w, h);
-    if (!SetWindowPos(hwnd, nullptr, p.x, p.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE)) {
+    if (!SetWindowPos(hwnd, nullptr, p.x, p.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS)) {
         Log(L"tray: %s's menu (%s) at %ld,%ld could not be moved (%lu)", name, cls, r.left, r.top, GetLastError());
         StopFollow();
         return;
@@ -287,7 +287,7 @@ bool TrayPanel::MatchesIconProcess(DWORD pid, const TrayIcon& icon)
     return pid != 0 && pid != GetCurrentProcessId() && ((icon.pid && pid == icon.pid) || MatchProcessExe(pid, icon.exe) == ProcessMatch::Match);
 }
 
-void TrayPanel::YieldTopmostForPointerFallback()
+void TrayPanel::YieldTopmostForMenu()
 {
     if (!surface_.Visible())
         return;
@@ -306,6 +306,7 @@ void TrayPanel::RestoreTopmostIfYielded()
 void TrayPanel::StartMenuSession(const TrayIcon& icon)
 {
     EndPopupSession();
+    YieldTopmostForMenu(); // Let non-topmost owner-drawn menus appear above the panel.
     sessionMode_ = SessionMode::Menu, menuObserved_ = false, menuSessionAt_ = GetTickCount64();
     menuPid_ = icon.pid ? icon.pid : tray::RecordPid(icon.recordId);
     menuExe_ = icon.exe, hoverPopupHwnd_ = nullptr;

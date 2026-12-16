@@ -395,14 +395,14 @@ void UpdateStatus()
         g_app.status->Refresh();
 }
 
-void ToggleTray(RECT)
+void ToggleTray(RECT anchor)
 {
-    TogglePopup(*g_app.trayPanel, [] { g_app.trayPanel->Open(ActiveBar().EntryRect(L"#tray"), ActiveBar().BarRect(), ActiveBar().PreviousForeground()); });
+    TogglePopup(*g_app.trayPanel, [anchor] { g_app.trayPanel->Open(anchor, ActiveBar().BarRect(), ActiveBar().PreviousForeground()); });
 }
 
-void ToggleControl(RECT)
+void ToggleControl(RECT anchor)
 {
-    TogglePopup(*g_app.control, [] { g_app.control->Open(ActiveBar().EntryRect(L"#status"), ActiveBar().BarRect()); });
+    TogglePopup(*g_app.control, [anchor] { g_app.control->Open(anchor, ActiveBar().BarRect()); });
 }
 
 void ToggleCalendar()

@@ -497,6 +497,10 @@ struct BarRender {
                 keepSession = false;
                 return true;
             }
+            // A display mode change can lose the frame-latency signal even when DXGI
+            // accepts frames. Try the existing nonblocking Present before rebuilding.
+            if (renderer.HasBackdrop() && nowMs - readyStalledSinceMs >= 100.0)
+                return false;
             barOwed = true; // the last frame is not on screen yet: drawn when it is
             owedBody |= anim.body;
             owedMusic |= anim.music;

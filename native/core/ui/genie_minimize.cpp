@@ -532,7 +532,7 @@ void GenieMinimize::PruneWatchMeta(HWND root)
     };
     std::erase_if(pictureMeta_, [&](const auto& kv) {
         const HWND h = kv.first;
-        if (h != root && !inFlight(h) && (!IsWindow(h) || (IsIconic(h) && !kv.second.poured && h != pending_))) {
+        if (h != root && !inFlight(h) && (!IsWindowVisible(h) || (IsIconic(h) && !kv.second.poured && h != pending_))) {
             pictureCache_.Erase(h);
             return true;
         }
@@ -592,6 +592,13 @@ void GenieMinimize::Watch()
     }
     if (now - frontSince_ < kDrawnMs || (fits && now - meta.taken < (atButtons ? kNearMs : kFarMs)) || (!fits && now - meta.taken < kDrawnMs))
         return;
+    // PrintWindow can force an application repaint. Reuse the existing picture
+    // while the desktop is idle, but still refresh after a focus or size change.
+    if (fits && !atButtons && meta.taken >= frontSince_) {
+        LASTINPUTINFO input{sizeof(input)};
+        if (GetLastInputInfo(&input) && GetTickCount() - input.dwTime >= now - meta.taken)
+            return;
+    }
     meta.taken = now;
     snapshots_.Request(root, 64, 64, 0, LargePictureMax(root));
 }
