@@ -53,16 +53,33 @@ bool IsPopupBarEntry(const std::wstring& hit)
            hit == kStacksKey || hit == kMusicKey || hit == kMoreKey;
 }
 
-bool IsDismissableForegroundMenu(HWND fg, HWND barInput, HWND barVisual)
+// The Windows 11 network flyout keeps foreground ownership even after MA_ACTIVATE
+// (#488). Ask its focused XAML child to dismiss on press, before the release
+// switches apps. Never send Escape to the global input queue.
+void DismissControlCenter(HWND flyout, DWORD thread)
+{
+    GUITHREADINFO gui{sizeof(gui)};
+    if (!GetGUIThreadInfo(thread, &gui) || !IsChild(flyout, gui.hwndFocus))
+        return;
+    const UINT scan = MapVirtualKeyW(VK_ESCAPE, MAPVK_VK_TO_VSC);
+    PostMessageW(gui.hwndFocus, WM_KEYDOWN, VK_ESCAPE, MAKELPARAM(1, scan));
+    PostMessageW(gui.hwndFocus, WM_KEYUP, VK_ESCAPE, MAKELPARAM(1, scan | KF_REPEAT | KF_UP));
+}
+
+bool DismissForegroundMenu(HWND fg, HWND barInput, HWND barVisual)
 {
     if (!fg || fg == barInput || fg == barVisual || !IsWindow(fg))
         return false;
     DWORD pid = 0;
-    GetWindowThreadProcessId(fg, &pid);
+    const DWORD thread = GetWindowThreadProcessId(fg, &pid);
     if (pid == GetCurrentProcessId())
         return true; // any Atrium popup or GlassMenu
     wchar_t cls[64] = {};
     GetClassNameW(fg, cls, int(std::size(cls)));
+    if (wcscmp(cls, L"ControlCenterWindow") == 0) {
+        DismissControlCenter(fg, thread);
+        return true;
+    }
     if (wcscmp(cls, L"#32768") == 0 || wcscmp(cls, L"Shell_TrayWnd") == 0 || wcscmp(cls, L"Shell_SecondaryTrayWnd") == 0 ||
         wcscmp(cls, L"TopLevelWindowForOverflowXamlIsland") == 0 || wcscmp(cls, L"NotifyIconOverflowWindow") == 0 ||
         wcscmp(cls, L"Xaml_WindowedPopupClass") == 0 || wcscmp(cls, L"Windows.UI.Core.CoreWindow") == 0)
@@ -92,9 +109,8 @@ LRESULT Bar::HandleMouseActivate(HWND h, LPARAM l)
             previousForeground_ = nullptr;
         return MA_ACTIVATE;
     }
-    // Dismiss the shell flyout (including More Wi-Fi networks) before switching apps (#488).
     // A normal foreground app must retain focus until the click decides whether to minimize it.
-    if (HIWORD(l) == WM_LBUTTONDOWN && (hit.empty() || !IsEntry(hit)) && IsDismissableForegroundMenu(GetForegroundWindow(), input_, visual_))
+    if (HIWORD(l) == WM_LBUTTONDOWN && (hit.empty() || !IsEntry(hit)) && DismissForegroundMenu(GetForegroundWindow(), input_, visual_))
         return MA_ACTIVATE;
     return MA_NOACTIVATE;
 }
