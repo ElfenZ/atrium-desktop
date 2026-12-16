@@ -799,16 +799,20 @@ void CALLBACK SystemChrome::OnShow(HWINEVENTHOOK, DWORD event, HWND w, LONG obj,
             return;
         if (g_chrome->reshowGuard_.ShouldBackOff(now))
             return;
-        if (g_chrome->reshowGuard_.Record(now)) {
+        // Explorer resets the secondary taskbar's region on each animation frame.
+        // Counting those moves as separate shows leaves it visible for the backoff (#473).
+        if (event == EVENT_OBJECT_SHOW && g_chrome->reshowGuard_.Record(now)) {
             Log(L"chrome: taskbar re-shown repeatedly (possible taskbar mod conflict); backing off");
             return;
         }
     }
-    if (event == EVENT_OBJECT_LOCATIONCHANGE) {
-        if (g_taskbarVisibility.clear)
-            ClearTaskbar(w);
+    // Clear the affected window immediately on both show and move.
+    if (g_taskbarVisibility.clear) {
+        ClearTaskbar(w);
         return;
     }
+    if (event != EVENT_OBJECT_SHOW)
+        return;
     HideTaskbars();
     Log(L"chrome: Explorer showed its taskbar; hidden again");
 }

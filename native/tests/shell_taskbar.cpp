@@ -47,6 +47,33 @@ int RunResponsiveProbe(bool pump, UINT timeoutMs, ULONGLONG& elapsedMs)
     return ok ? 1 : 0;
 }
 
+TEST(ShellTaskbarTest, KeepWindowSurvivesRegionResetAndRestoresOnlyItsOwnLayer)
+{
+    const HWND w = CreateWindowExW(WS_EX_TOOLWINDOW, L"STATIC", L"", WS_POPUP, -100, -100, 8, 8, nullptr, nullptr, nullptr, nullptr);
+    ASSERT_NE(w, nullptr);
+    const LONG_PTR original = GetWindowLongPtrW(w, GWL_EXSTYLE);
+    atrium::ClearTaskbar(w);
+    EXPECT_TRUE(atrium::IsCleared(w));
+    SetWindowRgn(w, nullptr, FALSE); // Explorer moving the taskbar
+    BYTE alpha = 255;
+    DWORD flags = 0;
+    EXPECT_TRUE(GetLayeredWindowAttributes(w, nullptr, &alpha, &flags));
+    EXPECT_EQ(alpha, 0);
+    EXPECT_NE(flags & LWA_ALPHA, 0u);
+    atrium::ShowTaskbar(w);
+    EXPECT_EQ(GetWindowLongPtrW(w, GWL_EXSTYLE), original);
+    EXPECT_EQ(GetPropW(w, atrium::kTaskbarLayer), nullptr);
+
+    SetWindowLongPtrW(w, GWL_EXSTYLE, original | WS_EX_LAYERED);
+    EXPECT_TRUE(SetLayeredWindowAttributes(w, 0, 128, LWA_ALPHA));
+    atrium::ClearTaskbar(w);
+    atrium::ShowTaskbar(w);
+    EXPECT_FALSE(atrium::IsCleared(w));
+    EXPECT_TRUE(GetLayeredWindowAttributes(w, nullptr, &alpha, &flags));
+    EXPECT_EQ(alpha, 128);
+    DestroyWindow(w);
+}
+
 TEST(ShellTaskbarTest, WindowResponsiveAndIconicSet)
 {
     ULONGLONG elapsed = 0;
