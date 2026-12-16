@@ -571,6 +571,20 @@ TEST(ShellTaskbarTest, TaskReidentifyPolicyBoundedBackoff)
     EXPECT_FALSE(policy.Due(now + 100000)) << "stops retrying once exhausted";
 }
 
+TEST(ShellTaskbarTest, IconSourceRequiresTheScannedWindowOwner)
+{
+    const HWND hwnd = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
+    ASSERT_NE(hwnd, nullptr);
+    atrium::detail::TaskIconSource source;
+    source.windows = {{hwnd, GetCurrentProcessId()}};
+    EXPECT_TRUE(source.windows.front().StillOwned());
+    const auto signature = source.Signature();
+    ++source.windows.front().pid;
+    EXPECT_FALSE(source.windows.front().StillOwned());
+    EXPECT_NE(source.Signature(), signature);
+    DestroyWindow(hwnd);
+}
+
 TEST(ShellTaskbarTest, IconWorkerRetainsImprovedSourceWhileInFlight)
 {
     std::mutex mu;
@@ -598,7 +612,7 @@ TEST(ShellTaskbarTest, IconWorkerRetainsImprovedSourceWhileInFlight)
 
         worker.SyncLiveKeys({L"game-key"});
         atrium::detail::TaskIconSource initial;
-        initial.hwnds = {reinterpret_cast<HWND>(0x1234)};
+        initial.windows = {{reinterpret_cast<HWND>(0x1234), 42}};
         EXPECT_TRUE(worker.GetOrRequest(L"game-key", 32, initial).Empty());
 
         {
@@ -633,11 +647,15 @@ TEST(ShellTaskbarTest, IconWorkerRetainsImprovedSourceWhileInFlight)
         ASSERT_EQ(doneIcons.size(), 1U);
         EXPECT_EQ(doneIcons[0], L"game-key");
         EXPECT_EQ(worker.GetOrRequest(L"game-key", 32, improved).width, 32);
+        {
+            std::lock_guard lk(mu);
+            ASSERT_EQ(seenExes.size(), 2U);
+            EXPECT_TRUE(seenExes[0].empty());
+            EXPECT_EQ(seenExes[1], L"C:\\Games\\Endfield.exe");
+        }
+        improved.exePath = L"C:\\Games\\Other.exe";
+        EXPECT_TRUE(worker.GetOrRequest(L"game-key", 32, improved).Empty());
     }
-
-    ASSERT_EQ(seenExes.size(), 2U);
-    EXPECT_TRUE(seenExes[0].empty());
-    EXPECT_EQ(seenExes[1], L"C:\\Games\\Endfield.exe");
 }
 
 } // namespace

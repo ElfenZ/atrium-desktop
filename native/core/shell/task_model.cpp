@@ -572,7 +572,7 @@ void FillTaskMetaFromRecord(TaskMeta& m, const std::wstring& key, const TaskScan
         m.source.relaunchIcon = r.info.relaunchIcon;
     if (m.source.relaunchName.empty() && !r.info.relaunchName.empty())
         m.source.relaunchName = r.info.relaunchName;
-    m.source.hwnds.push_back(r.hwnd);
+    m.source.windows.push_back({r.hwnd, r.info.pid});
     const uint32_t targetPid = IsMultiInstanceMessenger(key) || IsMultiInstanceMessenger(r.info.exePath) ? r.info.pid : 0;
     const uint64_t targetCreated = targetPid ? r.info.created : 0;
     if (std::ranges::none_of(m.processTargets, [&](const AppProcessIdentity& target) {
