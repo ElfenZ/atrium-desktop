@@ -554,7 +554,7 @@ void InitializeSubsystems(HINSTANCE instance, Settings& settings)
     StartShellLaunch();
     g_app.bar = std::make_unique<Bar>(instance, g_app.capturable);
     g_app.activeBar = g_app.bar.get();
-    Surface::SetGlassHost(g_app.bar.get());
+    Surface::SetGlassHost(PublishGlassPanel);
     Surface::SetCapturable(g_app.capturable);
     g_app.menu = std::make_unique<GlassMenu>(instance);
     StartJumpListIndex(settings.windowsContextMenu);

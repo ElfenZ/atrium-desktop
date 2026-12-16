@@ -122,7 +122,7 @@ Surface::~Surface()
     std::erase(g_all, this);
     if (hwnd_) {
         if (g_host)
-            g_host->SetPanel(GlassPanel{hwnd_}); // not visible: removes the layer
+            g_host(GlassPanel{hwnd_}); // not visible: removes the layer
         KillTimer(hwnd_, kHideTimer);
         KillTimer(hwnd_, kGlassWaitTimer);
         KillTimer(hwnd_, kPresentFallbackTimer);
@@ -137,12 +137,13 @@ Surface::~Surface()
 
 void Surface::SetGlassHost(GlassHost* host)
 {
+    const bool changed = g_host != host;
     g_host = host;
     const std::vector<Surface*> surfaces = g_all;
     for (Surface* s : surfaces) {
         if (std::ranges::find(g_all, s) == g_all.end())
             continue;
-        if (s->presentPending_) {
+        if (changed && s->presentPending_) {
             if (s->hwnd_)
                 KillTimer(s->hwnd_, kPresentFallbackTimer);
             s->Present();
@@ -253,7 +254,7 @@ void Surface::PublishPanel()
     p.rippleX = rippleX_;
     p.rippleY = rippleY_;
     p.rippleMs = rippleMs_;
-    g_host->SetPanel(p);
+    g_host(p);
 }
 
 void Surface::StartGlassWait()
