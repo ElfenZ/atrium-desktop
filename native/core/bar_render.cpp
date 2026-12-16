@@ -267,26 +267,24 @@ struct BarRender {
         outCapture = DuplicationCapture::Create(gpu, snap.hmonitor, why, elsewhere);
         if (outCapture) {
             duplicationRetryAtMs = 0;
-            duplicationRetryLogged = false;
             bar.capturePolicy_.OnDuplicationRecovered();
             return DuplicationOpenOutcome::Opened;
         }
-        if (DuplicationCapture::Temporary(why)) {
+        // Right after wake DXGI can briefly enumerate no output for this monitor (#492).
+        // Give it one normal retry before opening WGC, which shows a border on Windows 10.
+        const bool missingOutput = why == DXGI_ERROR_NOT_FOUND && !elsewhere && duplicationRetryAtMs == 0;
+        if (missingOutput || DuplicationCapture::Temporary(why)) {
             if (DeviceLost(gpu, L"select capture")) {
                 duplicationRetryAtMs = 0;
-                duplicationRetryLogged = false;
                 stop = Bar::SessionEnd::Retry;
                 return DuplicationOpenOutcome::Stop;
             }
-            if (!duplicationRetryLogged) {
-                Log(L"render: desktop duplication unavailable for now (0x%08X), trying again every second", static_cast<unsigned>(why));
-                duplicationRetryLogged = true;
-            }
+            if (duplicationRetryAtMs == 0)
+                Log(L"render: desktop duplication unavailable for now (0x%08X), retrying in one second", static_cast<unsigned>(why));
             duplicationRetryAtMs = GetTickCount64() + 1000;
             return DuplicationOpenOutcome::Deferred;
         }
         duplicationRetryAtMs = 0;
-        duplicationRetryLogged = false;
         if (IsDeviceRemovedHr(why) || DeviceLost(gpu, L"duplication init")) {
             stop = Bar::SessionEnd::Retry;
             return DuplicationOpenOutcome::Stop;
@@ -304,7 +302,6 @@ struct BarRender {
         deferred = false;
         if (!NeedPrimaryScreen()) {
             duplicationRetryAtMs = 0;
-            duplicationRetryLogged = false;
             deferred = true;
             blackOut = false;
             return nullptr;
@@ -316,7 +313,6 @@ struct BarRender {
         std::unique_ptr<BackdropSource> capture;
         if (initial == CapturePolicy::InitialSource::Wallpaper) {
             duplicationRetryAtMs = 0;
-            duplicationRetryLogged = false;
             capture = std::make_unique<WallpaperCapture>(gpu, snap.hmonitor, bar.frame_, remote ? remoteBackdropMode : std::wstring(L"wallpaper"));
             Log(remote ? L"render: remote-control mode, the glass shows %s" : L"render: the glass shows the wallpaper for now", remoteBackdropMode.c_str());
             return capture;
@@ -665,7 +661,6 @@ struct BarRender {
     {
         if (capture && !needPrimaryScreen) {
             duplicationRetryAtMs = 0;
-            duplicationRetryLogged = false;
             if (!paused) {
                 capture->SetPaused(true);
                 paused = true;
@@ -688,7 +683,6 @@ struct BarRender {
         }
         if (!capture && !needPrimaryScreen) {
             duplicationRetryAtMs = 0;
-            duplicationRetryLogged = false;
             paused = true;
             return true;
         }
@@ -907,7 +901,6 @@ struct BarRender {
     bool missedFrame = false;
     bool panelsMoving = false, barOwed = false, paused = false, anyScreenPaused = false, wasHidden = false;
     ULONGLONG duplicationRetryAtMs = 0;
-    bool duplicationRetryLogged = false;
     bool genieActive = false;
     bool barHadGenie = false;
     GenieSceneSnapshot genieSnap;
