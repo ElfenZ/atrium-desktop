@@ -3,6 +3,7 @@
 
 #include "log.h"
 #include "shell/process_integrity.h"
+#include "shell/task_window.h"
 #include "render/window_capture.h"
 #include "win32_path.h"
 
@@ -252,7 +253,7 @@ WindowPicture TryPrintWindow(HWND window, const RECT& win, const RECT& frame, in
 }
 
 WindowPicture Capture(HWND window, int maxWidth, int maxHeight, float radius, int largeMax, WindowPicture* large, std::unordered_set<HWND>& logged,
-                      WindowFrameCapturer& capturer, HANDLE stopEvent)
+                      WindowFrameCapturer& capturer, HANDLE stopEvent, RECT& frame)
 {
     if (WindowHasHigherIntegrity(window)) {
         RECT win{};
@@ -266,9 +267,11 @@ WindowPicture Capture(HWND window, int maxWidth, int maxHeight, float radius, in
         LogCaptureFailure(logged, window, L"CanPrintWindow false", win.right - win.left, win.bottom - win.top);
         return {};
     }
-    RECT win{}, frame{};
-    if (!GetWindowRect(window, &win) || win.right <= win.left || win.bottom <= win.top)
+    RECT win{};
+    const HWND form = TaskWindowBounds(window, win);
+    if (!form || IsRectEmpty(&win) || (form != window && !CanPrintWindow(form)))
         return {};
+    window = form;
     if (FAILED(DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, &frame, sizeof(frame))) || frame.right <= frame.left || frame.bottom <= frame.top)
         frame = win;
     if (int64_t(win.right) - win.left > 16384 || int64_t(win.bottom) - win.top > 16384)
@@ -558,12 +561,14 @@ void WindowSnapshots::Worker()
             }
         }
         if (isCapture) {
-            WindowPicture large, p = Capture(job.window, job.maxWidth, job.maxHeight, job.radius, job.largeMax, &large, loggedFailures, capturer, stopEvent_);
+            RECT frame{};
+            WindowPicture large,
+                p = Capture(job.window, job.maxWidth, job.maxHeight, job.radius, job.largeMax, &large, loggedFailures, capturer, stopEvent_, frame);
             std::lock_guard g(lock_);
             inFlightWindow_ = nullptr;
             if (stop_ || !notify_)
                 break;
-            done_.push_back(Result{job.window, std::move(p), std::move(large), 0, job.key, job.requestId});
+            done_.push_back(Result{job.window, std::move(p), std::move(large), 0, job.key, job.requestId, frame});
             PostMessageW(notify_, message_, 0, 0);
         } else {
             WindowPicture shrunk = Smaller(*sjob.large, sjob.largeMax);
