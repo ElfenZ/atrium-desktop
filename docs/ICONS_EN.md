@@ -12,7 +12,7 @@ The masters are the SVGs in `assets/icons/`, maintained by Atrium. They start fr
 
 ## Style
 
-- **Outline.** Icons are lines of even weight, unfilled. Solid shapes only show a state such as “on” or “saved” (`heart-filled`, `record`), and always have an outline counterpart.
+- **Outline.** Icons are lines of even weight, unfilled. Solid shapes only show a state such as “saved”, named with `-filled` beside their outline counterpart (`heart-filled`); a symbol lines cannot draw (`record`) says why in its master.
 - **Geometric.** Built from straight lines, circles and rounded rectangles, with rounded corners and round line ends. No perspective, shadows, gradients or decorative detail.
 - **One metaphor.** Each icon draws one thing. A modifier (off, forbidden, error) is a small mark at the lower right, never a second subject.
 - **Equal weight.** Icons of different shapes look the same size in the same box, because they are fitted to keylines (next section) rather than to the box.
@@ -70,6 +70,7 @@ This table is the one mapping between icons and meanings. New interfaces look he
 | `check` | Confirm, selected |
 | `plus` | Add |
 | `minus` | Minimize (Stage Manager illustrations) |
+| `square` | Maximize (Stage Manager illustrations) |
 | `pencil` | Edit, rename |
 | `trash` | Delete |
 | `pin` | Pin |
@@ -167,12 +168,21 @@ This table is the one mapping between icons and meanings. New interfaces look he
 
 ### Illustrations
 
-Only used as sample apps in the settings app's scene previews, never for a feature: `camera`, `map-pin`, `shopping-bag`, `terminal-2`, `square`.
+Only used as sample apps in the settings app's scene previews, never for a feature:
+
+| Icon | Sample |
+| --- | --- |
+| `camera` | Camera |
+| `map-pin` | Maps |
+| `shopping-bag` | Store |
+| `terminal-2` | Terminal |
 
 ## Adding an icon
 
 1. Look the meaning up in the table above; if an icon already has it, use that icon.
-2. Otherwise take the closest outline icon from Tabler Icons and check it against the grid, keylines and stroke here; edit the SVG where it needs adjusting.
+2. Otherwise take the closest outline icon from Tabler Icons and check it against the grid, keylines and stroke here; edit the SVG where it needs adjusting and say what changed in an `<!-- Atrium: … -->` comment at its top.
 3. Put the SVG in `assets/icons/`, named by the rules above.
 4. Run `python3 tools/generate-icons.py`; it updates the path data for both code bases and the overview on this page.
-5. Add the meaning to the table and commit it with the icon.
+5. Add the meaning to both tables (Chinese and English) and commit it with the icon.
+
+`tools/lint.ps1` checks that every master is in both tables and every table entry has a master; that masters are on the 24 grid, outline icons stroked 2 with round caps and joins, and solid ones named `-filled` or explained in an `Atrium:` comment; that the generated code matches the masters; and that every icon named in code exists.
