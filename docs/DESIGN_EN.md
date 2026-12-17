@@ -698,6 +698,7 @@ When loading the app list takes longer than 150 ms, the control library's spinne
 | Part | Specification |
 | --- | --- |
 | Input | Large field 56 using Title; three scope buttons on the right (Apps, Files, Settings), 32 round chips at pitch 36 |
+| Source filter | Shown below the field only in Files scope when WSL is installed and WSL search is on: 24 compact chips (All · Windows · WSL, gap 4, bottom gap 8, left-aligned with result icons, divider below the row); typing a `wsl:` prefix selects WSL automatically |
 | Results | Row 40, icon 24, row inset 8; maximum height 600, tracking content height at Approach 70/s |
 | Sections | Header 24 (Footnote Semibold Subtext); a small "Show all" button appears on the right when items exceed the limit |
 | Answers | Calculations and unit conversions: calculator icon, answer in Title Semibold followed by "= expression" in Body Subtext; when selected, "Enter to copy" appears on the right |

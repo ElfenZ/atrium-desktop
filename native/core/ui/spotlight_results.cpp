@@ -104,10 +104,10 @@ void AddSection(std::vector<Result>& results, std::vector<Row>& rows, Scope scop
     }
 }
 
-void AddFileActions(std::vector<Result>& results, std::vector<Row>& rows, std::wstring_view query, uint64_t fileTotal, bool filesEmpty, bool filesReady,
+void AddFileActions(std::vector<Result>& results, std::vector<Row>& rows, bool onlyWsl, uint64_t fileTotal, bool filesEmpty, bool filesReady,
                     bool moreFilesBeyondLoaded, FileHint hint)
 {
-    if (!filesearch::IsWslQuery(query)) {
+    if (!onlyWsl) {
         std::wstring showAllLabel = Tr(L"Search in File Explorer");
         if (moreFilesBeyondLoaded) {
             const std::wstring countStr = FormatCount(fileTotal);
@@ -141,10 +141,11 @@ std::wstring FormatCount(uint64_t n)
     return s;
 }
 
-void Results::SetQuery(std::wstring query, Scope scope, std::span<const CatalogApp> catalog, const Context& context)
+void Results::SetQuery(std::wstring query, Scope scope, std::span<const CatalogApp> catalog, const Context& context, Source source)
 {
     query_ = std::move(query);
     scope_ = scope;
+    source_ = source;
     files_.clear();
     filesReady_ = false;
     fileTotal_ = 0;
@@ -182,6 +183,15 @@ void Results::ToggleSection(uint8_t section, const Context& context)
 }
 
 bool Results::WantsFiles() const { return !query_.empty() && ((scope_ == Scope::All && answers_.empty()) || scope_ == Scope::Files); }
+
+Source Results::EffectiveSource() const
+{
+    if (filesearch::IsWslQuery(query_))
+        return Source::Wsl;
+    return scope_ == Scope::Files ? source_ : Source::All;
+}
+
+bool Results::OnlyWsl() const { return (scope_ == Scope::Files || scope_ == Scope::All) && EffectiveSource() == Source::Wsl; }
 
 std::wstring Results::RowKey(int row) const { return KeyOf(results_, rows_, row); }
 
@@ -221,7 +231,7 @@ size_t Results::ShownCount() const
 void Results::MatchApps(std::span<const CatalogApp> catalog)
 {
     apps_.clear();
-    if ((scope_ == Scope::Files || scope_ == Scope::All) && filesearch::IsWslQuery(query_)) {
+    if (OnlyWsl()) {
         answers_.clear();
         return;
     }
@@ -277,7 +287,7 @@ void Results::Rebuild(const Context& context)
     AddSection(results_, rows_, scope_, expanded_, L"Documents", kSecFiles, files, all ? kMaxFiles : kScopedFiles, top, moreFilesBeyondLoaded);
     // The rows that carry the file search on: only under files asked for by name.
     if (WantsFiles())
-        AddFileActions(results_, rows_, query_, fileTotal_, files_.empty(), filesReady_, moreFilesBeyondLoaded, context.hint);
+        AddFileActions(results_, rows_, OnlyWsl(), fileTotal_, files_.empty(), filesReady_, moreFilesBeyondLoaded, context.hint);
     sel_ = PickSelection(results_, rows_, wasKey);
 }
 

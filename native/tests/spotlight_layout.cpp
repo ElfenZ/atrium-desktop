@@ -142,4 +142,36 @@ TEST(SpotlightLayoutTest, RealResultsFilesScopeLayoutMatchesManualCalculation)
     EXPECT_FLOAT_EQ(settled.plateRight, kW - 16.f);
 }
 
+TEST(SpotlightLayoutTest, FilterRowOffsetsTargetViewAndFrame)
+{
+    // Empty rows still expand targetH by kFilterH so the filter chips stay visible.
+    const ContentLayout emptyWithFilter = MeasureContent({}, false, kMaxList, kFilterH);
+    EXPECT_FLOAT_EQ(emptyWithFilter.filterH, kFilterH);
+    EXPECT_FLOAT_EQ(emptyWithFilter.targetH, kFieldH + kFilterH);
+    EXPECT_FLOAT_EQ(emptyWithFilter.viewH, 0.f);
+    EXPECT_FLOAT_EQ(emptyWithFilter.maxScroll, 0.f);
+
+    // Non-empty rows offset targetH and Frame::listTop/footerTop by filterH without shrinking viewH.
+    std::vector<Row> rows = {HeaderRow(L"Documents")};
+    for (int i = 0; i < 20; ++i)
+        rows.push_back(ItemRow(i));
+    const float cap = 300.f;
+    const ContentLayout withFilter = MeasureContent(rows, true, cap, kFilterH);
+    const float expectedContent = kHeaderH + 20.f * kRowH;
+    EXPECT_FLOAT_EQ(withFilter.filterH, kFilterH);
+    EXPECT_FLOAT_EQ(withFilter.viewH, cap);
+    EXPECT_FLOAT_EQ(withFilter.maxScroll, expectedContent - cap);
+    EXPECT_FLOAT_EQ(withFilter.targetH, kFieldH + kFilterH + 2.f * kListPad + cap + kFooterH);
+
+    const FrameLayout settled = Frame(withFilter, kW, withFilter.targetH);
+    EXPECT_FLOAT_EQ(settled.listTop, kFieldH + kFilterH + kListPad);
+    EXPECT_FLOAT_EQ(settled.listBottom, kFieldH + kFilterH + kListPad + cap);
+    EXPECT_FLOAT_EQ(settled.footerTop, withFilter.targetH - kFooterH);
+
+    // Small shownH clamps footerTop to kFieldH + kFilterH.
+    const FrameLayout collapsed = Frame(withFilter, kW, kFieldH + kFilterH);
+    EXPECT_FLOAT_EQ(collapsed.listBottom, collapsed.listTop);
+    EXPECT_FLOAT_EQ(collapsed.footerTop, kFieldH + kFilterH);
+}
+
 } // namespace

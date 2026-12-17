@@ -140,7 +140,9 @@ void Spotlight::Open(RECT work, HWND previous)
     wslInstalled_ = filesearch::WslInstalled();
     results_ = {};
     headerActionRects_.clear();
+    sourceRects_ = {};
     content_ = {};
+    scopeHover_ = sourceHover_ = -1;
     hover_ = headerActionHover_ = -1;
     clearRect_.reset();
     clearHover_ = false;
@@ -155,7 +157,7 @@ void Spotlight::Open(RECT work, HWND previous)
     const float workHDip = float(work.bottom - work.top) / s;
     w_ = std::min(spotlight::kW, std::max(480.f, workWDip - 80.f));
     maxListH_ = std::min(spotlight::kMaxList, std::max(280.f, workHDip * 0.72f - spotlight::kFieldH - 2 * spotlight::kListPad - spotlight::kFooterH));
-    maxH_ = spotlight::kFieldH + 2 * spotlight::kListPad + maxListH_ + spotlight::kFooterH;
+    maxH_ = spotlight::kFieldH + spotlight::kFilterH + 2 * spotlight::kListPad + maxListH_ + spotlight::kFooterH; // room for the sources' row
     shownH_ = spotlight::kFieldH;
     iconPx_ = int(std::lround(kIcon * s));
     const LONG cx = (work.left + work.right) / 2, halfW = std::lround(w_ * s / 2);
@@ -220,6 +222,8 @@ void Spotlight::Finish()
     catalog_.SetVisibleIcons(VisibleIconsOwner::Spotlight, {});
     results_ = {};
     headerActionRects_.clear();
+    sourceRects_ = {};
+    sourceHover_ = -1;
     content_ = {};
     if (previous_ && IsWindow(previous_)) {
         const HWND fg = GetForegroundWindow();
@@ -237,7 +241,7 @@ void Spotlight::SetIncludeWsl(bool on)
         fileSearch_->ForgetWsl();
     fileQuery_ = 0; // an answer still on its way may hold WSL's names
     if (Visible() && !closing_)
-        QueryChanged();
+        QueryChanged(results_.GetScope(), on ? results_.GetSource() : Source::All);
 }
 
 void Spotlight::Refresh()
@@ -246,7 +250,7 @@ void Spotlight::Refresh()
         return;
     if (!query_.empty()) {
         const auto index = catalog_.StartIndex();
-        results_.RefreshCatalog(*index, SearchContext()); // the catalog's matches again (a list that came late)
+        results_.RefreshCatalog(*index, SearchContext(results_.Query(), results_.GetScope(), results_.GetSource()));
         ResultsChanged();
     }
     surface_.Invalidate();
@@ -267,11 +271,13 @@ void Spotlight::ClearQuery()
     QueryChanged();
 }
 
-spotlight::Context Spotlight::SearchContext() const
+bool Spotlight::FilterShown() const { return results_.GetScope() == Scope::Files && wslInstalled_ && includeWsl_; }
+
+spotlight::Context Spotlight::SearchContext(std::wstring_view query, Scope scope, Source source) const
 {
-    if (query_.empty())
+    if (query.empty())
         return {};
-    if (filesearch::IsWslQuery(query_)) {
+    if (filesearch::IsWslQuery(query) || (scope == Scope::Files && source == Source::Wsl)) {
         if (!wslInstalled_)
             return {spotlight::FileHint::WslMissing};
         if (!includeWsl_)
@@ -288,7 +294,12 @@ void Spotlight::ResultsChanged(bool noteScroll)
     const auto& rows = results_.Rows();
     headerActionRects_.assign(rows.size(), {});
     headerActionHover_ = -1;
-    content_ = spotlight::MeasureContent(rows, !results_.Empty(), maxListH_);
+    const bool filter = FilterShown();
+    if (!filter) {
+        sourceRects_ = {};
+        sourceHover_ = -1;
+    }
+    content_ = spotlight::MeasureContent(rows, !results_.Empty(), maxListH_, filter ? spotlight::kFilterH : 0.f);
     if (rows.empty()) {
         scroll_ = scrollTarget_ = 0;
         return;
@@ -299,15 +310,15 @@ void Spotlight::ResultsChanged(bool noteScroll)
         NoteScrollActivity(1100.0);
 }
 
-void Spotlight::QueryChanged() { QueryChanged(results_.GetScope()); }
+void Spotlight::QueryChanged() { QueryChanged(results_.GetScope(), results_.GetSource()); }
 
-void Spotlight::QueryChanged(Scope scope)
+void Spotlight::QueryChanged(Scope scope, Source source)
 {
     scroll_ = scrollTarget_ = 0;
     hover_ = headerActionHover_ = -1;
     fileQuery_ = 0;
     const auto index = catalog_.StartIndex();
-    results_.SetQuery(query_, scope, *index, SearchContext());
+    results_.SetQuery(query_, scope, *index, SearchContext(query_, scope, source), source);
     ResultsChanged();
     KillTimer(surface_.Hwnd(), kQueryTimer);
     if (fileSearch_ && !query_.empty())
@@ -318,8 +329,13 @@ void Spotlight::QueryChanged(Scope scope)
 
 void Spotlight::AskFiles()
 {
-    if (fileSearch_ && Visible() && results_.WantsFiles() && (includeWsl_ || !filesearch::IsWslQuery(results_.Query())))
-        fileQuery_ = fileSearch_->Query(results_.Query(), kFilesMax, false, includeWsl_);
+    const bool onlyWsl = results_.OnlyWsl();
+    if (!fileSearch_ || !Visible() || !results_.WantsFiles() || (!includeWsl_ && onlyWsl))
+        return;
+    const std::wstring& raw = results_.Query();
+    std::wstring text = (onlyWsl && !filesearch::IsWslQuery(raw)) ? (L"wsl:" + raw) : raw;
+    const bool askWsl = results_.EffectiveSource() == Source::Windows ? false : includeWsl_;
+    fileQuery_ = fileSearch_->Query(std::move(text), kFilesMax, false, askWsl);
 }
 
 void Spotlight::OnFiles(uint32_t id)
@@ -329,7 +345,7 @@ void Spotlight::OnFiles(uint32_t id)
     if (!fileSearch_ || id != fileQuery_ || !fileSearch_->Take(id, found, &totalMatches))
         return;
     // In the index's order: the names as typed first, the places people keep things before the rest.
-    results_.SetFiles(std::move(found), totalMatches, FriendlyFolder, SearchContext());
+    results_.SetFiles(std::move(found), totalMatches, FriendlyFolder, SearchContext(results_.Query(), results_.GetScope(), results_.GetSource()));
     ResultsChanged(true);
     surface_.Invalidate();
 }
@@ -338,7 +354,7 @@ void Spotlight::ToggleSection(uint8_t section)
 {
     if (section == 0)
         return;
-    results_.ToggleSection(section, SearchContext());
+    results_.ToggleSection(section, SearchContext(results_.Query(), results_.GetScope(), results_.GetSource()));
     ResultsChanged(true);
     surface_.Invalidate();
 }
@@ -418,7 +434,22 @@ bool Spotlight::CopyText(const std::wstring& value)
 
 // ---- Scopes ----
 
-void Spotlight::SetScope(Scope scope) { QueryChanged(results_.GetScope() == scope ? Scope::All : scope); }
+void Spotlight::SetScope(Scope scope) { QueryChanged(results_.GetScope() == scope ? Scope::All : scope, Source::All); }
+
+void Spotlight::SetSource(Source source)
+{
+    if (source == results_.EffectiveSource())
+        return;
+    if (source != Source::Wsl && query_.size() >= 4 && _wcsnicmp(query_.c_str(), L"wsl:", 4) == 0) {
+        size_t pos = 4;
+        while (pos < query_.size() && query_[pos] == L' ')
+            ++pos;
+        query_.erase(0, pos);
+        selection_ = {query_.size(), query_.size()};
+        textScroll_ = 0;
+    }
+    QueryChanged(results_.GetScope(), source);
+}
 
 D2D1_RECT_F Spotlight::ScopeButton(int i) const
 {
@@ -432,6 +463,19 @@ int Spotlight::ScopeAt(POINT pt) const
     for (int i = 0; i < 3; ++i) {
         const D2D1_RECT_F b = ScopeButton(i);
         if (x >= b.left - 3 && x < b.right + 3 && y >= b.top - 3 && y < b.bottom + 3)
+            return i;
+    }
+    return -1;
+}
+
+int Spotlight::SourceAt(POINT pt) const
+{
+    if (!FilterShown() || shownH_ <= spotlight::kFieldH + 1)
+        return -1;
+    const float s = surface_.Scale(), x = float(pt.x) / s, y = float(pt.y) / s;
+    for (int i = 0; i < 3; ++i) {
+        const D2D1_RECT_F& r = sourceRects_[size_t(i)];
+        if (r.right > r.left && x >= r.left && x < r.right && y >= r.top && y < r.bottom)
             return i;
     }
     return -1;

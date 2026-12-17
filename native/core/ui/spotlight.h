@@ -60,6 +60,7 @@ public:
 
     using Kind = spotlight::Kind;
     using Scope = spotlight::Scope;
+    using Source = spotlight::Source;
     using Result = spotlight::Result;
     using Row = spotlight::Row;
 
@@ -116,18 +117,22 @@ private:
     void Type(wchar_t ch);
     void ClearQuery();
     void QueryChanged();
-    void QueryChanged(Scope scope);
+    void QueryChanged(Scope scope, Source source);
     void ReplaceSelection(std::wstring_view value);
     bool EditKey(WPARAM key, bool ctrl);
     void DeleteText(bool forward);
-    spotlight::Context SearchContext() const;
+    spotlight::Context SearchContext(std::wstring_view query, Scope scope, Source source) const;
     void ResultsChanged(bool noteScroll = false);
     void AskFiles();
-    void SetScope(Scope scope); // that one, or all again when it already is
+    bool FilterShown() const;
+    void SetScope(Scope scope);   // that one, or all again when it already is
+    void SetSource(Source source);
     D2D1_RECT_F ScopeButton(int i) const; // i: Apps, Files, Settings less one
     int ScopeAt(POINT pt) const;
+    int SourceAt(POINT pt) const;
     bool OnClear(POINT pt) const;
     void PaintScopes(Canvas& c, const Theme& t);
+    void PaintSources(Canvas& c, const Theme& t);
     bool CopyText(const std::wstring& value);
     void OnFiles(uint32_t id);
     void ToggleSection(uint8_t section);
@@ -175,7 +180,8 @@ private:
     spotlight::Results results_;
     spotlight::ContentLayout content_;
     std::vector<D2D1_RECT_F> headerActionRects_;
-    int scopeHover_ = -1;
+    std::array<D2D1_RECT_F, 3> sourceRects_{};
+    int scopeHover_ = -1, sourceHover_ = -1;
     int hover_ = -1, headerActionHover_ = -1;
     bool revealHover_ = false; // the pointer is on hover_'s reveal button
     float scroll_ = 0, scrollTarget_ = 0;

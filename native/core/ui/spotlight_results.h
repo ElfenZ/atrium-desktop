@@ -16,6 +16,7 @@ namespace atrium::spotlight {
 
 enum class Kind { App, Setting, Folder, File, ShowAll, Enhance, Answer };
 enum class Scope { All, Apps, Files, Settings }; // what the field searches (the buttons at its end)
+enum class Source { All, Windows, Wsl };         // file source under Files scope (the filter chips below the field)
 
 struct Result {
     Kind kind = Kind::App;
@@ -49,8 +50,8 @@ std::wstring FormatCount(uint64_t n);
 
 class Results {
 public:
-    // Query or scope changed: drops file results, expansion and selection, recomputes answers and catalog matches.
-    void SetQuery(std::wstring query, Scope scope, std::span<const CatalogApp> catalog, const Context& context);
+    // Query, scope or file source changed: drops file results, expansion and selection, recomputes answers and catalog matches.
+    void SetQuery(std::wstring query, Scope scope, std::span<const CatalogApp> catalog, const Context& context, Source source = Source::All);
     // Catalog refreshed: recomputes catalog matches and answers; keeps file results, expansion and selection by key.
     void RefreshCatalog(std::span<const CatalogApp> catalog, const Context& context);
     // File hits arrived (may be called again with merged WSL results): replaces files, keeps expansion and selection.
@@ -61,6 +62,9 @@ public:
     bool WantsFiles() const;
     const std::wstring& Query() const { return query_; }
     Scope GetScope() const { return scope_; }
+    Source GetSource() const { return source_; }
+    Source EffectiveSource() const;
+    bool OnlyWsl() const;
     bool HasAnswers() const { return !answers_.empty(); }
     const std::vector<Row>& Rows() const { return rows_; }
     const Result& At(int row) const { return results_[size_t(rows_[size_t(row)].result)]; }
@@ -78,6 +82,7 @@ private:
 
     std::wstring query_;
     Scope scope_ = Scope::All;
+    Source source_ = Source::All;
     std::vector<Result> apps_, files_;
     std::vector<quick::Answer> answers_;
     uint64_t fileTotal_ = 0;

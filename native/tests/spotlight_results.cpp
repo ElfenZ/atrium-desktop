@@ -604,4 +604,69 @@ TEST(SpotlightResultsTest, FileResultsSplitsPathAndUsesNamer)
     EXPECT_EQ(model.At(plainRow).detail, L"[]");
 }
 
+TEST(SpotlightResultsTest, FilesScopeSourceWslMatchesWslPrefix)
+{
+    const std::vector<CatalogApp> catalog = {MakeCatalogApp(L"FooApp", L"app.foo", false)};
+    const std::vector<filesearch::Result> wslFiles = {MakeFile(L"\\\\wsl.localhost\\Ubuntu\\home\\alice\\foo.conf")};
+
+    // Pending search: Files + Source::Wsl matches bare wsl: prefix status header and empty state.
+    Results byChip, byPrefix;
+    byChip.SetQuery(L"foo", Scope::Files, catalog, {FileHint::None}, Source::Wsl);
+    byPrefix.SetQuery(L"wsl:foo", Scope::Files, catalog, {FileHint::None}, Source::All);
+    EXPECT_EQ(byChip.GetSource(), Source::Wsl);
+    EXPECT_EQ(byChip.EffectiveSource(), Source::Wsl);
+    EXPECT_TRUE(byChip.OnlyWsl());
+    EXPECT_EQ(byPrefix.EffectiveSource(), Source::Wsl);
+    EXPECT_TRUE(byPrefix.OnlyWsl());
+    ASSERT_EQ(byChip.Rows().size(), byPrefix.Rows().size());
+    EXPECT_EQ(byChip.Rows()[0].text, L"Searching WSL…");
+    EXPECT_EQ(byChip.Rows()[0].text, byPrefix.Rows()[0].text);
+    EXPECT_TRUE(byChip.Empty());
+
+    // No matches: identical empty-state header.
+    byChip.SetFiles({}, 0, PlainNamer, {FileHint::None});
+    byPrefix.SetFiles({}, 0, PlainNamer, {FileHint::None});
+    ASSERT_EQ(byChip.Rows().size(), 1u);
+    EXPECT_EQ(byChip.Rows()[0].text, L"No WSL matches. Check that a distribution is running.");
+    EXPECT_EQ(byChip.Rows()[0].text, byPrefix.Rows()[0].text);
+
+    // Matches present: no "Search in File Explorer" row.
+    byChip.SetFiles(wslFiles, 1, PlainNamer, {FileHint::None});
+    byPrefix.SetFiles(wslFiles, 1, PlainNamer, {FileHint::None});
+    ASSERT_EQ(byChip.Rows().size(), byPrefix.Rows().size());
+    for (int i = 0; i < int(byChip.Rows().size()); ++i)
+        if (!byChip.Rows()[size_t(i)].header)
+            EXPECT_NE(byChip.At(i).kind, Kind::ShowAll);
+    ASSERT_NE(FindHeader(byChip, L"Documents"), nullptr);
+}
+
+TEST(SpotlightResultsTest, FilesScopeSourceWindowsAndAllScopeSourceIsolation)
+{
+    const std::vector<CatalogApp> catalog = {MakeCatalogApp(L"ReportTool", L"app.report", false)};
+
+    // Files + Source::Windows keeps Explorer action and OnlyWsl == false.
+    Results winOnly;
+    winOnly.SetQuery(L"report", Scope::Files, catalog, {FileHint::EnableEnhanced}, Source::Windows);
+    EXPECT_EQ(winOnly.GetSource(), Source::Windows);
+    EXPECT_EQ(winOnly.EffectiveSource(), Source::Windows);
+    EXPECT_FALSE(winOnly.OnlyWsl());
+    ASSERT_EQ(winOnly.Rows().size(), 2u);
+    EXPECT_EQ(winOnly.At(0).kind, Kind::ShowAll);
+    EXPECT_EQ(winOnly.At(1).kind, Kind::Enhance);
+
+    // All scope ignores source_ (only recognizes wsl: prefix).
+    Results allScope;
+    allScope.SetQuery(L"report", Scope::All, catalog, {}, Source::Wsl);
+    EXPECT_EQ(allScope.EffectiveSource(), Source::All);
+    EXPECT_FALSE(allScope.OnlyWsl());
+    ASSERT_NE(FindHeader(allScope, L"Top Hit"), nullptr);
+    EXPECT_EQ(allScope.At(int(allScope.Rows().size()) - 1).kind, Kind::ShowAll);
+
+    // Explicit wsl: prefix overrides EffectiveSource regardless of source_.
+    Results overrideWin;
+    overrideWin.SetQuery(L"wsl:report", Scope::Files, catalog, {}, Source::Windows);
+    EXPECT_EQ(overrideWin.EffectiveSource(), Source::Wsl);
+    EXPECT_TRUE(overrideWin.OnlyWsl());
+}
+
 } // namespace

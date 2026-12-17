@@ -17,6 +17,23 @@ void Spotlight::PaintScopes(Canvas& c, const Theme& t)
     }
 }
 
+void Spotlight::PaintSources(Canvas& c, const Theme& t)
+{
+    const std::array<std::wstring, 3> labels{Tr(L"All"), L"Windows", L"WSL"};
+    const Source active = results_.EffectiveSource();
+    float x = spotlight::kRowInset + 12.f;
+    const float y = spotlight::kFieldH;
+    for (int i = 0; i < 3; ++i) {
+        const float w = kit::ChipWidth(c, labels[size_t(i)], std::nullopt, true);
+        const D2D1_RECT_F r = D2D1::RectF(x, y, x + w, y + spotlight::kFilterChipH);
+        sourceRects_[size_t(i)] = r;
+        kit::State s = states_.Of(c, L"source:" + std::to_wstring(i), i == sourceHover_);
+        s.selected = int(active) == i;
+        kit::Chip(c, t, r, labels[size_t(i)], std::nullopt, s);
+        x += w + design::kSpaceXs;
+    }
+}
+
 // ---- Painting ----
 
 void Spotlight::Paint(Canvas& c)
@@ -47,14 +64,20 @@ void Spotlight::Paint(Canvas& c)
         c.Fill(D2D1::RectF(0, 0, w_, shownH_), std::max(radius_, design::kRadiusXl), t.panel);
     visibleIcons_.clear();
     PaintField(c, t);
-    if (!results_.Rows().empty() && shownH_ > spotlight::kFieldH + 1) {
+    if (FilterShown() && shownH_ > spotlight::kFieldH + 1) {
+        c.Clip(D2D1::RectF(0, spotlight::kFieldH, w_, shownH_));
+        PaintSources(c, t);
+        c.Unclip();
+    }
+    const float listClipTop = spotlight::kFieldH + content_.filterH;
+    if (!results_.Rows().empty() && shownH_ > listClipTop + 1) {
         const spotlight::FrameLayout frame = spotlight::Frame(content_, w_, shownH_);
-        c.Clip(D2D1::RectF(0, spotlight::kFieldH, w_, frame.footerTop));
-        c.Line(16, spotlight::kFieldH, w_ - 16, spotlight::kFieldH, t.divider, 1);
+        c.Clip(D2D1::RectF(0, listClipTop, w_, frame.footerTop));
+        c.Line(16, listClipTop, w_ - 16, listClipTop, t.divider, 1);
         PaintRows(c, t, frame);
         PaintScrollbar(c, t);
         c.Unclip();
-        if (content_.footer && shownH_ > spotlight::kFieldH + spotlight::kFooterH + 1)
+        if (content_.footer && shownH_ > listClipTop + spotlight::kFooterH + 1)
             PaintFooter(c, t, frame);
     }
     catalog_.SetVisibleIcons(VisibleIconsOwner::Spotlight, visibleIcons_);
@@ -122,13 +145,14 @@ void Spotlight::PaintResultRow(Canvas& c, const Theme& t, size_t index, float y,
 
 void Spotlight::PaintRows(Canvas& c, const Theme& t, const spotlight::FrameLayout& frame)
 {
+    const float clipTop = spotlight::kFieldH + content_.filterH;
     const auto& rows = results_.Rows();
     for (size_t i = 0; i < rows.size(); ++i) {
         const Row& row = rows[i];
         const float y = frame.listTop + content_.rowTops[i] - scroll_;
         const float h = row.header ? spotlight::kHeaderH : spotlight::kRowH;
         headerActionRects_[i] = {};
-        if (y + h >= spotlight::kFieldH && y <= frame.listBottom) {
+        if (y + h >= clipTop && y <= frame.listBottom) {
             if (row.header)
                 PaintHeaderRow(c, t, i, row, y, frame.plateRight);
             else

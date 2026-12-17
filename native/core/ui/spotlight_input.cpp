@@ -69,6 +69,10 @@ void Spotlight::OnMouseMove(POINT pt)
         scopeHover_ = scope;
         surface_.Invalidate();
     }
+    if (const int src = SourceAt(pt); src != sourceHover_) {
+        sourceHover_ = src;
+        surface_.Invalidate();
+    }
     if (const bool clr = OnClear(pt); clr != clearHover_) {
         clearHover_ = clr;
         surface_.Invalidate();
@@ -91,6 +95,10 @@ void Spotlight::OnMouseDown(POINT pt)
         const auto point = D2D1::Point2F(float(pt.x) / surface_.Scale(), 0);
         selection_.MoveTo(metrics.TextPosition(query_, bounds, design::kTypeTitle, DWRITE_FONT_WEIGHT_NORMAL, point), (GetKeyState(VK_SHIFT) & 0x8000) != 0);
         surface_.Invalidate();
+        return;
+    }
+    if (const int src = SourceAt(pt); src >= 0) {
+        SetSource(Source(src));
         return;
     }
     if (OnScrollbar(pt)) {
@@ -144,9 +152,10 @@ bool Spotlight::Message(UINT m, WPARAM w, LPARAM l, LRESULT& result)
             return true;
         scopeHover_ = -1;
         revealHover_ = false;
-        if (hover_ != -1 || headerActionHover_ != -1 || scrollHover_ || clearHover_) {
+        if (hover_ != -1 || headerActionHover_ != -1 || sourceHover_ != -1 || scrollHover_ || clearHover_) {
             hover_ = -1;
             headerActionHover_ = -1;
+            sourceHover_ = -1;
             scrollHover_ = false;
             clearHover_ = false;
             surface_.Invalidate();
