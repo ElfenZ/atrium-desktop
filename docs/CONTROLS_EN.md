@@ -2,7 +2,7 @@
 
 Version 1.1 · December 2026 · [简体中文](CONTROLS.md)
 
-Every control in Atrium has one definition. This document specifies their structure, dimensions and states; the native shell and Settings each have an implementation, and both follow this document. Values come from the [Design Guidelines](DESIGN_EN.md) (grid, type scale, ink, shape, icons, states).
+Every control in Atrium has one definition. This document specifies their structure, dimensions and states; the native shell and Settings each have an implementation, and both follow this document. Values come from the [Design Guidelines](DESIGN_EN.md) (grid, type scale, ink, shape, icons, states); icons come from the [Icon Library](ICONS_EN.md).
 
 Surfaces only compose controls and never draw controls themselves; when a needed control is not here, add it to the control library first.
 

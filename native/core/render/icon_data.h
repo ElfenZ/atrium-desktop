@@ -24,6 +24,7 @@ enum class Icon : uint8_t {
     ChevronLeft,
     ChevronRight,
     ChevronUp,
+    Clipboard,
     Clock,
     Cloud,
     DeviceDesktopX,
@@ -44,12 +45,15 @@ enum class Icon : uint8_t {
     Headphones,
     HeartFilled,
     Heart,
+    History,
+    Inbox,
     InfoCircle,
     Keyboard,
     LayoutBottombar,
     LayoutDashboard,
     LayoutGrid,
     LayoutNavbar,
+    LayoutSidebarRight,
     Leaf,
     ListDetails,
     Lock,
@@ -64,6 +68,7 @@ enum class Icon : uint8_t {
     Palette,
     Pencil,
     Photo,
+    Pin,
     Plane,
     Plus,
     Power,
@@ -165,6 +170,11 @@ inline constexpr float kChevronRight[] = {
 };
 inline constexpr float kChevronUp[] = {
     0, 6, 15, 1, 12, 9, 1, 18, 15,
+};
+inline constexpr float kClipboard[] = {
+    0, 9, 5, 1, 7, 5, 2, 5.895f, 5, 5, 5.895f, 5, 7, 1, 5, 19, 2, 5, 20.105f, 5.895f, 21, 7, 21, 1, 17, 21, 2, 18.105f, 21, 19, 20.105f, 19, 19,
+    1, 19, 7, 2, 19, 5.895f, 18.105f, 5, 17, 5, 1, 15, 5, 0, 9, 5, 2, 9, 3.895f, 9.895f, 3, 11, 3, 1, 13, 3, 2, 14.105f, 3, 15, 3.895f, 15, 5,
+    2, 15, 6.105f, 14.105f, 7, 13, 7, 1, 11, 7, 2, 9.895f, 7, 9, 6.105f, 9, 5,
 };
 inline constexpr float kClock[] = {
     0, 3, 12, 2, 3, 16.971f, 7.029f, 21, 12, 21, 2, 16.971f, 21, 21, 16.971f, 21, 12, 2, 21, 7.029f, 16.971f, 3, 12, 3,
@@ -274,6 +284,15 @@ inline constexpr float kHeart[] = {
     2, 13.127f, 4.507f, 14.999f, 3.765f, 16.847f, 4.084f, 2, 18.696f, 4.403f, 20.21f, 5.73f, 20.769f, 7.52f,
     2, 21.328f, 9.311f, 20.838f, 11.264f, 19.5f, 12.578f,
 };
+inline constexpr float kHistory[] = {
+    0, 12, 8, 1, 12, 12, 1, 14, 14, 0, 3.05f, 11, 2, 3.514f, 6.445f, 7.323f, 2.965f, 11.901f, 2.913f,
+    2, 16.479f, 2.86f, 20.366f, 6.253f, 20.934f, 10.796f, 2, 21.502f, 15.338f, 18.569f, 19.584f, 14.119f, 20.66f,
+    2, 9.669f, 21.736f, 5.121f, 19.3f, 3.55f, 15, 0, 3.05f, 20, 1, 3.05f, 15, 1, 8.05f, 15,
+};
+inline constexpr float kInbox[] = {
+    0, 4, 6, 2, 4, 4.895f, 4.895f, 4, 6, 4, 1, 18, 4, 2, 19.105f, 4, 20, 4.895f, 20, 6, 1, 20, 18, 2, 20, 19.105f, 19.105f, 20, 18, 20, 1, 6, 20,
+    2, 4.895f, 20, 4, 19.105f, 4, 18, 1, 4, 6, 0, 4, 13, 1, 7, 13, 1, 10, 16, 1, 14, 16, 1, 17, 13, 1, 20, 13,
+};
 inline constexpr float kInfoCircle[] = {
     0, 3, 12, 2, 3, 16.971f, 7.029f, 21, 12, 21, 2, 16.971f, 21, 21, 16.971f, 21, 12, 2, 21, 7.029f, 16.971f, 3, 12, 3,
     2, 7.029f, 3, 3, 7.029f, 3, 12, 0, 12, 9, 1, 12.01f, 9, 0, 11, 12, 1, 12, 12, 1, 12, 16, 1, 13, 16,
@@ -306,6 +325,10 @@ inline constexpr float kLayoutGrid[] = {
 inline constexpr float kLayoutNavbar[] = {
     0, 4, 6, 2, 4, 4.895f, 4.895f, 4, 6, 4, 1, 18, 4, 2, 19.105f, 4, 20, 4.895f, 20, 6, 1, 20, 18, 2, 20, 19.105f, 19.105f, 20, 18, 20, 1, 6, 20,
     2, 4.895f, 20, 4, 19.105f, 4, 18, 1, 4, 6, 0, 4, 9, 1, 20, 9,
+};
+inline constexpr float kLayoutSidebarRight[] = {
+    0, 4, 6, 2, 4, 4.895f, 4.895f, 4, 6, 4, 1, 18, 4, 2, 19.105f, 4, 20, 4.895f, 20, 6, 1, 20, 18, 2, 20, 19.105f, 19.105f, 20, 18, 20, 1, 6, 20,
+    2, 4.895f, 20, 4, 19.105f, 4, 18, 1, 4, 6, 0, 15, 4, 1, 15, 20,
 };
 inline constexpr float kLeaf[] = {
     0, 5, 21, 2, 5.5f, 16.5f, 7.5f, 13, 12, 11, 0, 9, 18, 2, 15.218f, 18, 19.5f, 14.712f, 20, 6, 1, 20, 4, 1, 15.986f, 4,
@@ -377,6 +400,10 @@ inline constexpr float kPhoto[] = {
     0, 15, 8, 1, 15.01f, 8, 0, 3, 6, 2, 3, 4.343f, 4.343f, 3, 6, 3, 1, 18, 3, 2, 19.657f, 3, 21, 4.343f, 21, 6, 1, 21, 18,
     2, 21, 19.657f, 19.657f, 21, 18, 21, 1, 6, 21, 2, 4.343f, 21, 3, 19.657f, 3, 18, 1, 3, 6, 0, 3, 16, 1, 8, 11,
     2, 8.928f, 10.107f, 10.072f, 10.107f, 11, 11, 1, 16, 16, 0, 14, 14, 1, 15, 13, 2, 15.928f, 12.107f, 17.072f, 12.107f, 18, 13, 1, 21, 16,
+};
+inline constexpr float kPin[] = {
+    0, 15, 4.5f, 1, 11, 8.5f, 1, 7, 10, 1, 5.5f, 11.5f, 1, 12.5f, 18.5f, 1, 14, 17, 1, 15.5f, 13, 1, 19.5f, 9, 0, 9, 15, 1, 4.5f, 19.5f, 0, 14.5f, 4,
+    1, 20, 9.5f,
 };
 inline constexpr float kPlane[] = {
     0, 19.224f, 10.224f, 1, 14.543f, 10.224f, 1, 10.668f, 4.251f, 2, 10.462f, 4.066f, 10.169f, 4.013f, 9.912f, 4.116f,
@@ -543,6 +570,7 @@ inline constexpr IconShape kIconShapes[] = {
     {icon_data::kChevronLeft, false, 9, 6, 15, 18},
     {icon_data::kChevronRight, false, 9, 6, 15, 18},
     {icon_data::kChevronUp, false, 6, 9, 18, 15},
+    {icon_data::kClipboard, false, 5, 3, 19, 21},
     {icon_data::kClock, false, 3, 3, 21, 21},
     {icon_data::kCloud, false, 2, 5, 22, 18.004f},
     {icon_data::kDeviceDesktopX, false, 3, 4, 21, 21},
@@ -563,12 +591,15 @@ inline constexpr IconShape kIconShapes[] = {
     {icon_data::kHeadphones, false, 4, 4, 20, 20},
     {icon_data::kHeartFilled, true, 1.987f, 2.989f, 21.996f, 21},
     {icon_data::kHeart, false, 2.987f, 3.989f, 20.996f, 20},
+    {icon_data::kHistory, false, 3.05f, 2.913f, 21.003f, 20.913f},
+    {icon_data::kInbox, false, 4, 4, 20, 20},
     {icon_data::kInfoCircle, false, 3, 3, 21, 21},
     {icon_data::kKeyboard, false, 2, 6, 22, 18},
     {icon_data::kLayoutBottombar, false, 4, 4, 20, 20},
     {icon_data::kLayoutDashboard, false, 4, 4, 20, 20},
     {icon_data::kLayoutGrid, false, 4, 4, 20, 20},
     {icon_data::kLayoutNavbar, false, 4, 4, 20, 20},
+    {icon_data::kLayoutSidebarRight, false, 4, 4, 20, 20},
     {icon_data::kLeaf, false, 3.986f, 4, 20, 21},
     {icon_data::kListDetails, false, 3, 4, 21, 20},
     {icon_data::kLock, false, 5, 3, 19, 21},
@@ -583,6 +614,7 @@ inline constexpr IconShape kIconShapes[] = {
     {icon_data::kPalette, false, 3, 3, 21, 21.005f},
     {icon_data::kPencil, false, 4, 4.672f, 19.328f, 20},
     {icon_data::kPhoto, false, 3, 3, 21, 21},
+    {icon_data::kPin, false, 4.5f, 4, 20, 19.5f},
     {icon_data::kPlane, false, 3, 4.064f, 21, 19.936f},
     {icon_data::kPlus, false, 5, 5, 19, 19},
     {icon_data::kPower, false, 4.25f, 4, 19.75f, 19.671f},

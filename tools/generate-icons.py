@@ -219,7 +219,26 @@ def main():
     cs += ['    ];', '}', '']
     with open(os.path.join(ROOT, 'settings', 'Atrium.Settings', 'IconData.cs'), 'w', encoding='utf-8', newline='\n') as f:
         f.write('\n'.join(cs))
+    with open(os.path.join(ROOT, 'docs', 'images', 'icons.svg'), 'w', encoding='utf-8', newline='\n') as f:
+        f.write(gallery([(f[:-4], *load(os.path.join(SOURCE, f))) for f in sorted(os.listdir(SOURCE)) if f.endswith('.svg')]))
     print(f'{len(icons)} icons')
+
+
+def gallery(icons):
+    """The set for the README: each icon in the 24 box at 1.5x, its name under it, on a light card."""
+    cols, cw, ch, pad = 8, 112, 92, 16
+    rows = (len(icons) + cols - 1) // cols
+    w, h = cols * cw + 2 * pad, rows * ch + 2 * pad
+    out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}">',
+           f'<rect width="{w}" height="{h}" rx="24" fill="#F7F7FA"/>',
+           '<g font-family="Segoe UI, -apple-system, sans-serif" font-size="11" fill="#6E6E73" text-anchor="middle">']
+    for i, (stem, filled, ops) in enumerate(icons):
+        x, y = pad + i % cols * cw, pad + i // cols * ch
+        d = ''.join({MOVE: 'M', LINE: 'L', CUBIC: 'C', CLOSE: 'Z'}[op[0]] + ' '.join(num(v) for v in op[1:]) for op in ops)
+        paint = 'fill="#111317"' if filled else 'fill="none" stroke="#111317" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"'
+        out.append(f'<g transform="translate({x + cw / 2 - 18} {y + 12}) scale(1.5)"><path d="{d}" {paint}/></g>')
+        out.append(f'<text x="{x + cw / 2}" y="{y + 70}">{stem}</text>')
+    return '\n'.join(out + ['</g>', '</svg>', ''])
 
 
 if __name__ == '__main__':

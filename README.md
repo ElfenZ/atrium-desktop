@@ -12,7 +12,7 @@
 
 <p align="center">
   <a href="https://github.com/wynter-yaxley/atrium-desktop/releases/latest"><b>下载</b></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="#功能"><b>功能</b></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="#开始使用"><b>开始使用</b></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="README_EN.md"><b>English</b></a><br>
-  <a href="docs/DESIGN.md">设计规范</a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="docs/DESIGN_EN.md">Design Guidelines</a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="docs/CONTROLS.md">控件库</a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="docs/CONTROLS_EN.md">Control Library</a>
+  <a href="docs/DESIGN.md">设计规范</a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="docs/DESIGN_EN.md">Design Guidelines</a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="docs/CONTROLS.md">控件库</a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="docs/CONTROLS_EN.md">Control Library</a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="docs/ICONS.md">图标库</a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="docs/ICONS_EN.md">Icon Library</a>
 </p>
 
 <p align="center">
@@ -274,10 +274,12 @@ Atrium 的发布包没有代码签名，每个新版本的文件在 Windows 那�
 
 - **设计规范**：[docs/DESIGN.md](docs/DESIGN.md)。网格、排版、色彩、材质、层级、形状、图标、动效、状态与各组件的规则。
 - **控件库**：[docs/CONTROLS.md](docs/CONTROLS.md)。每种控件的结构、尺寸与状态，原生界面与设置中心按同一份定义实现。
-- **图标**：[assets/icons](assets/icons)。Atrium 自己维护的 SVG 母版，不使用图标字体；网格、描边与图标框见 [设计规范 §7](docs/DESIGN.md#7-图标)。
+- **图标库**：[docs/ICONS.md](docs/ICONS.md)。图标的画法、网格与关键线、描边、颜色、命名，以及“一个含义一个图标”的对照表；母版是 [assets/icons](assets/icons) 下 Atrium 自己维护的 SVG，不使用图标字体。
 - **设计 token**：[docs/design-tokens.json](docs/design-tokens.json)。原生与设置中心的常量都由它生成。
 
 设置中心的“设计语言”页可以直接查看与试用这些规则。
+
+<p align="center"><img src="docs/images/icons.svg" alt="Atrium 的图标" width="720"></p>
 
 ## 参与贡献
 

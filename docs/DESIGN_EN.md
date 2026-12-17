@@ -248,6 +248,8 @@ When space is constrained, L shrinks and a stays positive.
 
 ### 7 Icons
 
+How icons are drawn, their keylines, names and meanings are in [the icon library](ICONS_EN.md); this section sets the sizes they take in the interface.
+
 #### Icon Box
 
 Monochrome icons sit inside five icon box sizes. Each size defines a live area (maximum ink extent), four keyline shapes, and a stroke matching text at that scale.
