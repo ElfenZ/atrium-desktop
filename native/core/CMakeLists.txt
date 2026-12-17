@@ -173,6 +173,7 @@ add_library(atrium_core_lib STATIC
     ui/stage_paint.cpp
     ui/stage_fade.cpp
     ui/stage_min_intercept.cpp
+    ui/stage_rules.cpp
     ui/stage_windows.cpp
     ui/window_snapshot.cpp
     shell/weather.cpp
