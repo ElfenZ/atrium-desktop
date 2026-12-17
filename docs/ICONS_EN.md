@@ -55,7 +55,7 @@ No sizes between the steps; icons are never stretched or rotated (except a discl
 ## Names
 
 - Lowercase English words joined by hyphens, keeping Tabler's names: `folder-open`, `device-desktop`.
-- Variants take a suffix: `-off` (off or forbidden, e.g. `bell-off`), `-filled` (a solid state, e.g. `heart-filled`), `-x` (a fault, e.g. `device-desktop-x`); a number marks levels of the same thing (`volume-1`, `volume-2`).
+- Variants take a suffix: `-off` (off, forbidden or missing, e.g. `bell-off`, `world-off`), `-filled` (a solid state, e.g. `heart-filled`); a number marks levels of the same thing (`volume-1`, `volume-2`).
 - Code uses the generated names: `Icon::FolderOpen` natively, `Icon.FolderOpen` or `Icon="FolderOpen"` in the settings app.
 
 ## Meanings
@@ -74,10 +74,11 @@ This table is the one mapping between icons and meanings. New interfaces look he
 | `trash` | Delete |
 | `pin` | Pin |
 | `search` | Search |
-| `refresh` | Sync, read again |
+| `refresh` | Sync, read again, rescan |
 | `rotate-clockwise` | Restart |
+| `zzz` | Sleep |
 | `power` | Power |
-| `lock` | Lock |
+| `lock` | Lock, needs a credential (a secured Wi‑Fi network) |
 | `eye` / `eye-off` | Show / hide content (passwords, desktop icons) |
 | `settings` | Settings |
 | `dots` | More |
@@ -130,11 +131,13 @@ This table is the one mapping between icons and meanings. New interfaces look he
 | `headphones` | Headphones |
 | `keyboard` | Keyboard, input method |
 | `mouse` | Mouse |
+| `ballpen` | Pen |
 | `usb` | USB drive, removable device |
 | `bluetooth` | Bluetooth |
 | `ethernet` | Wired network |
 | `access-point` | Mobile hotspot |
-| `world` | Network, internet |
+| `world` | Network, internet, a browser (sample app) |
+| `world-off` | No network |
 | `plane` | Airplane mode |
 | `bolt` | Charging |
 | `volume` / `volume-2` / `volume-1` / `volume-3` | Volume high / medium / low / muted |
@@ -165,18 +168,6 @@ This table is the one mapping between icons and meanings. New interfaces look he
 ### Illustrations
 
 Only used as sample apps in the settings app's scene previews, never for a feature: `camera`, `map-pin`, `shopping-bag`, `terminal-2`, `square`.
-
-### To be unified
-
-These uses break “one meaning, one icon” and are corrected when the interfaces involved are next changed:
-
-| Now | Becomes |
-| --- | --- |
-| `moon` is both Dark mode (Control Center) and Sleep (the Start menu's power) | Sleep uses `zzz` |
-| With no network, the Start menu uses `device-desktop-x` while widgets and weather use `world` | Both use `world-off` |
-| `rotate-clockwise` is both Restart and Control Center's rescan | Rescan uses `refresh` |
-| `pencil` is both Edit and a Bluetooth pen | The pen uses `ballpen` |
-| `lock` is both Lock (Start menu) and a secured Wi‑Fi network | Kept: both mean “needs a credential” |
 
 ## Adding an icon
 

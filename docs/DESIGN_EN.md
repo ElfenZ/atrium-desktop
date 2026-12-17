@@ -482,13 +482,6 @@ Words on screen are part of the design language just as icons are: one thing has
 | 已固定 | Pinned | Sticky |
 | 在文件夹中显示 | Reveal | Open file location, Show in File Explorer |
 
-**To be unified.** Uses in the current interface that break this section, corrected when the interfaces involved are next changed:
-
-| Now | Becomes |
-| --- | --- |
-| A confirmation's “OK” is translated as “好” | Name the action, as above |
-| Weather's “Clear” holds the key without a context and is translated as “晴” | Weather uses `Clear#weather` |
-
 ---
 
 ## Components

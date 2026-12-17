@@ -55,7 +55,7 @@ Atrium 的每一个图标都来自同一套母版，按同一套规则画，一�
 ## 命名
 
 - 小写英文，用连字符分隔，沿用 Tabler 的名字：`folder-open`、`device-desktop`。
-- 变体用后缀：`-off`（关闭或禁止，例如 `bell-off`）、`-filled`（实心状态，例如 `heart-filled`）、`-x`（异常，例如 `device-desktop-x`）；数字后缀表示同一物件的档位（`volume-1`、`volume-2`）。
+- 变体用后缀：`-off`（关闭、禁止或没有，例如 `bell-off`、`world-off`）、`-filled`（实心状态，例如 `heart-filled`）；数字后缀表示同一物件的档位（`volume-1`、`volume-2`）。
 - 代码里使用生成的名字：原生为 `Icon::FolderOpen`，设置中心为 `Icon.FolderOpen` 或 XAML 中的 `Icon="FolderOpen"`。
 
 ## 含义
@@ -74,10 +74,11 @@ Atrium 的每一个图标都来自同一套母版，按同一套规则画，一�
 | `trash` | 删除 |
 | `pin` | 固定 |
 | `search` | 搜索 |
-| `refresh` | 同步、重新读取 |
+| `refresh` | 同步、重新读取、重新扫描 |
 | `rotate-clockwise` | 重新启动 |
+| `zzz` | 睡眠 |
 | `power` | 电源 |
-| `lock` | 锁定 |
+| `lock` | 锁定、需要凭据（加密的 Wi‑Fi） |
 | `eye` / `eye-off` | 显示 / 隐藏内容（密码、桌面图标） |
 | `settings` | 设置 |
 | `dots` | 更多 |
@@ -130,11 +131,13 @@ Atrium 的每一个图标都来自同一套母版，按同一套规则画，一�
 | `headphones` | 耳机 |
 | `keyboard` | 键盘、输入法 |
 | `mouse` | 鼠标 |
+| `ballpen` | 触控笔 |
 | `usb` | U 盘、可移动设备 |
 | `bluetooth` | 蓝牙 |
 | `ethernet` | 有线网络 |
 | `access-point` | 移动热点 |
-| `world` | 网络、互联网 |
+| `world` | 网络、互联网、浏览器（示例应用） |
+| `world-off` | 没有网络 |
 | `plane` | 飞行模式 |
 | `bolt` | 充电 |
 | `volume` / `volume-2` / `volume-1` / `volume-3` | 音量高 / 中 / 低 / 静音 |
@@ -165,18 +168,6 @@ Atrium 的每一个图标都来自同一套母版，按同一套规则画，一�
 ### 示意
 
 只在设置中心的场景预览里充当示例应用，不表示界面功能：`camera`、`map-pin`、`shopping-bag`、`terminal-2`、`square`。
-
-### 待统一
-
-下列用法与“一个含义一个图标”不符，修改相关界面时一并改正：
-
-| 现状 | 改为 |
-| --- | --- |
-| `moon` 同时表示深色模式（控制中心）与睡眠（开始菜单的电源） | 睡眠另用 `zzz` |
-| 无网络时，开始菜单用 `device-desktop-x`，小组件与天气用 `world` | 统一为 `world-off` |
-| `rotate-clockwise` 同时表示重新启动与控制中心的重新扫描 | 重新扫描改用 `refresh` |
-| `pencil` 同时表示编辑与蓝牙设备里的触控笔 | 触控笔另用 `ballpen` |
-| `lock` 同时表示锁定（开始菜单）与加密的 Wi‑Fi | 保留：两者都是“需要凭据” |
 
 ## 新增图标
 
