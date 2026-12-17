@@ -488,21 +488,26 @@ struct BarRender {
     bool DeferFrameIfUnready(GlassRenderer& renderer, const BarAnimation& anim, double nowMs, bool& keepSession)
     {
         if (!renderer.Ready()) {
-            if (IsPresentReadyStalled(false, nowMs, readyStalledSinceMs, 1000.0)) {
+            const bool stalled = IsPresentReadyStalled(false, nowMs, readyStalledSinceMs);
+            // DXGI can keep accepting frames after a desktop transition loses the latency
+            // signal. Probe once after 100 ms, then use nonblocking Present at the usual
+            // compositor ticks until the signal returns. A busy queue has its own watchdog.
+            if (renderer.HasBackdrop() && (presentingWithoutSignal || nowMs - readyStalledSinceMs >= 100.0)) {
+                presentingWithoutSignal = true;
+                return false;
+            }
+            if (stalled) {
                 Log(L"render: swap chain latency waitable stalled; rebuilding");
                 keepSession = false;
                 return true;
             }
-            // A display mode change can lose the frame-latency signal even when DXGI
-            // accepts frames. Try the existing nonblocking Present before rebuilding.
-            if (renderer.HasBackdrop() && nowMs - readyStalledSinceMs >= 100.0)
-                return false;
             barOwed = true; // the last frame is not on screen yet: drawn when it is
             owedBody |= anim.body;
             owedMusic |= anim.music;
             keepSession = true;
             return true;
         }
+        presentingWithoutSignal = false;
         if (!renderer.HasBackdrop() && ClockMs() - sessionStartMs < 1500) {
             barOwed = true; // no backdrop yet: drawn when it is
             owedBody |= anim.body;
@@ -589,6 +594,7 @@ struct BarRender {
             return false;
         }
         if (renderer.LastPresentBusy()) {
+            presentingWithoutSignal = false;
             if (IsPresentReadyStalled(false, nowMs, readyStalledSinceMs, 1000.0)) {
                 Log(L"render: swap chain Present stayed busy; rebuilding");
                 return false;
@@ -908,6 +914,7 @@ struct BarRender {
     bool wasGlass = false, wasBody = false, wasMusic = false;
     bool owedBody = false, owedMusic = false, pendingBackdropDirty = false;
     double readyStalledSinceMs = 0;
+    bool presentingWithoutSignal = false;
     uint64_t tick = 1; // compositor frames (every wake-up when not paced by the clock)
     winrt::com_ptr<ID3D11Texture2D> frozen; // --debug-capturable only
     RenderMinuteStats stats;
