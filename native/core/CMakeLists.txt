@@ -66,7 +66,10 @@ add_library(atrium_core_lib STATIC
     shell/task_model_windows.cpp
     shell/app_processes.cpp
     shell/app_catalog.cpp
+    shell/clipboard_atrium.cpp
+    shell/clipboard_codec.cpp
     shell/clipboard_history.cpp
+    shell/clipboard_store.cpp
     shell/recent_files.cpp
     shell/system_search.cpp
     shell/system_search_scope.cpp

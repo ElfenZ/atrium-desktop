@@ -3,6 +3,8 @@
 
 #include "log.h"
 #include "posted.h"
+#include "shell/clipboard_codec.h"
+#include "shell/clipboard_store.h"
 
 #include <wincodec.h>
 #include <winrt/Windows.ApplicationModel.DataTransfer.h>
@@ -19,61 +21,14 @@
 #include <mutex>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace atrium::clipboard {
 
 namespace dt = winrt::Windows::ApplicationModel::DataTransfer;
-namespace ws = winrt::Windows::Storage;
 namespace wss = winrt::Windows::Storage::Streams;
 
 namespace {
-
-constexpr float kImageMaxWDip = 352.f;
-constexpr float kImageMaxHDip = 160.f;
-constexpr uint32_t kMaxImageBytes = 16u * 1024u * 1024u;
-constexpr size_t kMaxCachedImages = 64;
-
-bool DecodeScaledImage(IWICImagingFactory* wic, const std::vector<uint8_t>& bytes, int maxW, int maxH, IconImage& out)
-{
-    if (!wic || bytes.empty() || maxW <= 0 || maxH <= 0)
-        return false;
-    winrt::com_ptr<IWICStream> stream;
-    if (FAILED(wic->CreateStream(stream.put())))
-        return false;
-    if (FAILED(stream->InitializeFromMemory(const_cast<BYTE*>(bytes.data()), static_cast<DWORD>(bytes.size()))))
-        return false;
-    winrt::com_ptr<IWICBitmapDecoder> decoder;
-    if (FAILED(wic->CreateDecoderFromStream(stream.get(), nullptr, WICDecodeMetadataCacheOnLoad, decoder.put())))
-        return false;
-    winrt::com_ptr<IWICBitmapFrameDecode> frame;
-    if (FAILED(decoder->GetFrame(0, frame.put())))
-        return false;
-    UINT srcW = 0, srcH = 0;
-    if (FAILED(frame->GetSize(&srcW, &srcH)) || srcW == 0 || srcH == 0)
-        return false;
-
-    const auto [dstW, dstH] = FitImageBounds(static_cast<int>(srcW), static_cast<int>(srcH), maxW, maxH);
-    winrt::com_ptr<IWICBitmapSource> source = frame;
-    if (dstW != static_cast<int>(srcW) || dstH != static_cast<int>(srcH)) {
-        winrt::com_ptr<IWICBitmapScaler> scaler;
-        if (FAILED(wic->CreateBitmapScaler(scaler.put())) ||
-            FAILED(scaler->Initialize(frame.get(), static_cast<UINT>(dstW), static_cast<UINT>(dstH), WICBitmapInterpolationModeFant)))
-            return false;
-        source = scaler;
-    }
-
-    winrt::com_ptr<IWICFormatConverter> conv;
-    if (FAILED(wic->CreateFormatConverter(conv.put())) ||
-        FAILED(conv->Initialize(source.get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom)))
-        return false;
-
-    const UINT stride = static_cast<UINT>(dstW) * 4u;
-    std::vector<uint8_t> pixels(static_cast<size_t>(stride) * static_cast<size_t>(dstH));
-    if (FAILED(conv->CopyPixels(nullptr, stride, static_cast<UINT>(pixels.size()), pixels.data())))
-        return false;
-    out = IconImage::FromBgra(dstW, dstH, std::move(pixels));
-    return !out.Empty();
-}
 
 bool ReadBitmapStream(const wss::RandomAccessStreamReference& ref, std::vector<uint8_t>& outBytes)
 {
@@ -147,7 +102,7 @@ std::pair<int, int> FitImageBounds(int srcW, int srcH, int maxW, int maxH)
 
 struct Watcher::Impl {
     struct Action {
-        enum class Kind { Refresh, Delete, Clear, Activate };
+        enum class Kind { Refresh, Remove, Clear, Activate };
         Kind kind = Kind::Refresh;
         std::wstring id;
     };
@@ -168,6 +123,8 @@ struct Watcher::Impl {
     struct CachedImage {
         int maxW = 0, maxH = 0;
         IconImage image;
+        uint64_t streamBytes = 0;
+        int srcW = 0, srcH = 0;
     };
     std::unordered_map<std::wstring, CachedImage> imageCache;
 
@@ -211,8 +168,9 @@ struct Watcher::Impl {
         cv.notify_one();
     }
 
-    void ReadItem(const dt::ClipboardHistoryItem& raw, int maxW, int maxH, Item& out)
+    void ReadItem(const dt::ClipboardHistoryItem& raw, int maxW, int maxH, Item& out, uint64_t& itemBytes)
     {
+        itemBytes = 0;
         out.id = std::wstring(raw.Id());
         out.timestampFileTime = DateTimeToFileTime(raw.Timestamp());
         const auto view = raw.Content();
@@ -236,18 +194,21 @@ struct Watcher::Impl {
             out.kind = ItemKind::Image;
             if (const auto it = imageCache.find(out.id); it != imageCache.end() && it->second.maxW == maxW && it->second.maxH == maxH) {
                 out.image = it->second.image;
+                out.imageBytes = it->second.streamBytes;
+                out.imageWidth = it->second.srcW;
+                out.imageHeight = it->second.srcH;
+                itemBytes = it->second.streamBytes;
                 return;
             }
             const auto bmpRef = view.GetBitmapAsync().get();
             std::vector<uint8_t> bytes;
             if (bmpRef && ReadBitmapStream(bmpRef, bytes)) {
+                out.imageBytes = bytes.size();
+                itemBytes = bytes.size();
                 if (!wic)
                     CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(wic.put()));
-                if (DecodeScaledImage(wic.get(), bytes, maxW, maxH, out.image)) {
-                    if (imageCache.size() >= kMaxCachedImages)
-                        imageCache.clear();
-                    imageCache[out.id] = {maxW, maxH, out.image};
-                }
+                if (DecodeScaledImage(wic.get(), bytes, maxW, maxH, out.image, &out.imageWidth, &out.imageHeight))
+                    imageCache[out.id] = {maxW, maxH, out.image, out.imageBytes, out.imageWidth, out.imageHeight};
             }
             return;
         }
@@ -255,6 +216,7 @@ struct Watcher::Impl {
         if (view.Contains(dt::StandardDataFormats::Text())) {
             const auto text = view.GetTextAsync().get();
             out.kind = ItemKind::Text;
+            itemBytes = static_cast<uint64_t>(text.size()) * 2u;
             out.text = ClipTextPreview(std::wstring_view(text));
         }
     }
@@ -262,24 +224,28 @@ struct Watcher::Impl {
     void FetchAndPost(float currentScale)
     {
         auto snap = std::make_unique<Snapshot>();
+        snap->approximate = true;
         try {
             if (!dt::Clipboard::IsHistoryEnabled()) {
                 snap->status = Status::Disabled;
                 imageCache.clear();
-                PostOwned(notify, readyMsg, 0, std::move(snap));
+                if (notify)
+                    PostOwned(notify, readyMsg, 0, std::move(snap));
                 return;
             }
             const auto res = dt::Clipboard::GetHistoryItemsAsync().get();
             const auto status = res.Status();
             if (status == dt::ClipboardHistoryItemsResultStatus::AccessDenied) {
                 snap->status = Status::AccessDenied;
-                PostOwned(notify, readyMsg, 0, std::move(snap));
+                if (notify)
+                    PostOwned(notify, readyMsg, 0, std::move(snap));
                 return;
             }
             if (status == dt::ClipboardHistoryItemsResultStatus::ClipboardHistoryDisabled) {
                 snap->status = Status::Disabled;
                 imageCache.clear();
-                PostOwned(notify, readyMsg, 0, std::move(snap));
+                if (notify)
+                    PostOwned(notify, readyMsg, 0, std::move(snap));
                 return;
             }
             const int maxW = std::max(1, static_cast<int>(std::lround(kImageMaxWDip * currentScale)));
@@ -289,23 +255,32 @@ struct Watcher::Impl {
             for (const auto& raw : items) {
                 try {
                     Item entry;
-                    ReadItem(raw, maxW, maxH, entry);
-                    if (!entry.id.empty() && entry.kind != ItemKind::Other)
+                    uint64_t itemBytes = 0;
+                    ReadItem(raw, maxW, maxH, entry, itemBytes);
+                    if (!entry.id.empty() && entry.kind != ItemKind::Other) {
+                        snap->bytes += itemBytes;
                         snap->items.push_back(std::move(entry));
+                    }
                 } catch (const winrt::hresult_error&) {
                 }
             }
+            std::unordered_set<std::wstring_view> liveIds;
+            liveIds.reserve(snap->items.size());
+            for (const Item& entry : snap->items)
+                liveIds.insert(entry.id);
+            std::erase_if(imageCache, [&liveIds](const auto& kv) { return !liveIds.contains(kv.first); });
         } catch (const winrt::hresult_error& e) {
             snap->status = e.code() == E_ACCESSDENIED ? Status::AccessDenied : Status::Ok;
             Log(L"clipboard: fetch failed hr=0x%08X", static_cast<unsigned>(e.code()));
         }
-        PostOwned(notify, readyMsg, 0, std::move(snap));
+        if (notify)
+            PostOwned(notify, readyMsg, 0, std::move(snap));
     }
 
     void RunAction(const Action& act, float currentScale)
     {
         try {
-            if (act.kind == Action::Kind::Delete) {
+            if (act.kind == Action::Kind::Remove) {
                 dt::ClipboardHistoryItem target{nullptr};
                 if (FindHistoryItem(act.id, target))
                     dt::Clipboard::DeleteItemFromHistory(target);
@@ -322,11 +297,12 @@ struct Watcher::Impl {
                     const auto res = dt::Clipboard::SetHistoryItemAsContent(target);
                     ok = res == dt::SetHistoryItemAsContentStatus::Success;
                 }
-                PostMessageW(notify, pasteDoneMsg, ok ? 1 : 0, 0);
+                if (notify)
+                    PostMessageW(notify, pasteDoneMsg, ok ? 1 : 0, 0);
             }
         } catch (const winrt::hresult_error& e) {
             Log(L"clipboard: action %d failed hr=0x%08X", static_cast<int>(act.kind), static_cast<unsigned>(e.code()));
-            if (act.kind == Action::Kind::Activate)
+            if (act.kind == Action::Kind::Activate && notify)
                 PostMessageW(notify, pasteDoneMsg, 0, 0);
         }
     }
@@ -403,7 +379,7 @@ Watcher::~Watcher() = default;
 
 void Watcher::RequestRefresh(float scale) { impl_->QueueRefresh(scale); }
 
-void Watcher::Delete(std::wstring id) { impl_->QueueAction(Impl::Action::Kind::Delete, std::move(id)); }
+void Watcher::Remove(std::wstring id) { impl_->QueueAction(Impl::Action::Kind::Remove, std::move(id)); }
 
 void Watcher::Clear() { impl_->QueueAction(Impl::Action::Kind::Clear); }
 
