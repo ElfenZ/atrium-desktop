@@ -56,6 +56,12 @@ internal sealed partial class BarSettings
             ["showSpotlight"] = ShowSpotlight,
             ["spotlightWsl"] = SpotlightWsl,
             ["spotlightShortcut"] = SpotlightShortcut,
+            ["sidebar"] = Sidebar,
+            ["sidebarOnLeft"] = SidebarOnLeft,
+            ["sidebarClipboard"] = SidebarClipboard,
+            ["sidebarRecent"] = SidebarRecent,
+            ["sidebarShelf"] = SidebarShelf,
+            ["sidebarShortcut"] = SidebarShortcut,
             ["showNowPlaying"] = ShowNowPlaying,
             ["nowPlayingShowPaused"] = NowPlayingShowPaused,
             ["nowPlayingMotion"] = NowPlayingMotion,
@@ -506,6 +512,12 @@ internal sealed partial class BarSettings
         s.ShowSpotlight = Flag("showSpotlight", f.ShowSpotlight);
         s.SpotlightWsl = Flag("spotlightWsl", f.SpotlightWsl);
         s.SpotlightShortcut = Str("spotlightShortcut", f.SpotlightShortcut) switch { "ctrl+space" => "ctrl+space", "off" => "off", _ => "alt+space" };
+        s.Sidebar = Flag("sidebar", f.Sidebar);
+        s.SidebarOnLeft = Flag("sidebarOnLeft", f.SidebarOnLeft);
+        s.SidebarClipboard = Flag("sidebarClipboard", f.SidebarClipboard);
+        s.SidebarRecent = Flag("sidebarRecent", f.SidebarRecent);
+        s.SidebarShelf = Flag("sidebarShelf", f.SidebarShelf);
+        s.SidebarShortcut = Str("sidebarShortcut", f.SidebarShortcut) switch { "alt+v" => "alt+v", "off" => "off", _ => "ctrl+alt+v" };
         s.ShowNowPlaying = Flag("showNowPlaying", f.ShowNowPlaying);
         s.NowPlayingShowPaused = Flag("nowPlayingShowPaused", f.NowPlayingShowPaused);
         string motion = Str("nowPlayingMotion", f.NowPlayingMotion);

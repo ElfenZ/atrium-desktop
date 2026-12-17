@@ -1532,6 +1532,27 @@
   "Diameter {0}": "Диаметр {0}",
   "Radio button": "Переключатель",
   "Diameter {0} · dot {1}": "Диаметр {0} · точка {1}",
-  "One of a few; picked is an accent fill with a white dot": "Один из нескольких; выбранный — акцентная заливка с белой точкой"
+  "One of a few; picked is an accent fill with a white dot": "Один из нескольких; выбранный — акцентная заливка с белой точкой",
+  "Sidebar": "Боковая панель",
+  "A glass panel at the edge of the screen for clipboard history, recent files and a temporary shelf.": "Стеклянная панель у края экрана для истории буфера обмена, недавних файлов и временной полки.",
+  "Stage Manager is on this side": "Сцена находится на этой стороне",
+  "Sections": "Разделы",
+  "Clipboard": "Буфер обмена",
+  "Reads Windows clipboard history.": "Считывает историю буфера обмена Windows.",
+  "Recent files": "Недавние файлы",
+  "Shows files you opened recently in Windows.": "Показывает недавно открытые файлы Windows.",
+  "Shelf": "Полка",
+  "Drop files, images or text here to hold them temporarily.": "Перетаскивайте сюда файлы, изображения или текст для временного хранения.",
+  "Ctrl+Alt+V": "Ctrl+Alt+V",
+  "Alt+V": "Alt+V",
+  "Clear#sidebar": "Очистить",
+  "Clear#shelf": "Очистить",
+  "Quarterly review notes: finalize the Q4 milestones before Friday.": "Заметки к обзору: утвердить этапы четвёртого квартала до пятницы.",
+  "2m ago": "2 мин назад",
+  "14m ago": "14 мин назад",
+  "1h ago": "1 ч назад",
+  "10m ago": "10 мин назад",
+  "42m ago": "42 мин назад",
+  "2h ago": "2 ч назад"
  }
 }

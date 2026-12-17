@@ -308,6 +308,14 @@ Asks the user to confirm or choose before continuing. Used in Settings; native o
 - Enter triggers the primary action; Esc closes the dialog.
 - Entrance and exit match popups: Pop spring scaling from 0.92 with fade in; close scales to 0.95 and fades out.
 
+### Splitter
+
+A draggable section divider: 1-wide Divider with a 4 hit margin above and below; hovering or dragging reveals a centred 32 × 4 capsule grip (Track, Subtext while dragging) with a vertical resize cursor; used in Sidebar.
+
+### Shelf tile
+
+An 82 × 96 tile with a 64 icon or thumbnail (radius 8) above and a single-line centred Footnote label below; uses a state plate on hover and can be dragged out; empty containers use the add tile's dashed frame.
+
 ---
 
 ## Implementation
@@ -342,7 +350,9 @@ Asks the user to confirm or choose before continuing. Used in Settings; native o
 | Empty state | `EmptyState` | `EmptyTitleStyle`, `EmptyNoteStyle` |
 | Banner | — (native uses inline notices) | `BannerBar` |
 | Dialog | — | `AtriumDialogStyle`, `G3ContentDialogTemplate` |
+| Splitter | Pending | Pending |
+| Shelf tile | Pending | Pending |
 
-Previews in Settings that mirror native surfaces (Start menu, Launchpad, Spotlight, control centre, Now Playing, calendar, Stage Manager) use `SceneKit` (`settings/Atrium.Settings/SceneKit.cs`), which maps one-to-one with `kit::` and draws colours from the same ink table (`PanelInk`).
+Previews in Settings that mirror native surfaces (Start menu, Launchpad, Spotlight, Sidebar, control centre, Now Playing, calendar, Stage Manager) use `SceneKit` (`settings/Atrium.Settings/SceneKit.cs`), which maps one-to-one with `kit::` and draws colours from the same ink table (`PanelInk`).
 
 Values on both sides come from the design tokens (`control` in `design-tokens.json`); no control sizes, corner radii or opacities appear in surface code.

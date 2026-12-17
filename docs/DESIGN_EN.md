@@ -2,7 +2,7 @@
 
 Version 3.1 · December 2026 · [简体中文](DESIGN.md)
 
-Atrium is an interface layer over the Windows desktop: menu bar, taskbar, popups, Stage Manager, Launchpad, Spotlight, widgets, and Settings to configure them. This specification defines their shared design language. Every surface uses the same grid, type scale, colour system, material, shape, icon set and motion system. New surfaces draw values from here first; when no value fits, update this specification instead of inventing a one-off number.
+Atrium is an interface layer over the Windows desktop: menu bar, taskbar, popups, Stage Manager, Launchpad, Spotlight, Sidebar, widgets, and Settings to configure them. This specification defines their shared design language. Every surface uses the same grid, type scale, colour system, material, shape, icon set and motion system. New surfaces draw values from here first; when no value fits, update this specification instead of inventing a one-off number.
 
 ---
 
@@ -151,7 +151,7 @@ Settings and opaque backings (the stand-in colour before glass is ready, tooltip
 | Scrim | Black 45% (Launchpad), black 32% (dialogs); #F5F5F5 / #141414 62% (window peek) | Overlays content to highlight the surface in front |
 | Level bar | Fill #FAFBFD, icon #404650; 0.75 #454A55 outline on light glass | Control centre volume and brightness |
 
-Colours for data graphics and effects such as weather and the Moonrise Buoy are specified in their own sections (§12, §13, §16). Every colour value lives under `color` and `surface` in `design-tokens.json`; code defines no separate colour constants, except simulated app icons, album art and illustrative artwork in Settings previews.
+Colours for data graphics and effects such as weather and the Moonrise Buoy are specified in their own sections (§12, §13, §17). Every colour value lives under `color` and `surface` in `design-tokens.json`; code defines no separate colour constants, except simulated app icons, album art and illustrative artwork in Settings previews.
 
 **Contrast.** Primary and secondary text maintain at least 4.5 : 1 contrast against the average colour behind the glass. Contrast is achieved through the halo and automatic ink switching, not by reducing glass transparency.
 
@@ -649,7 +649,7 @@ Panel opened from the menu bar's weather entry: width 336, module padding 12.
 | Forecast | Section 32 + 32 per day: weekday, 20 graphic, low, range bar (width 140, height 5, shared weekly scale), high |
 | Footer | 44: "Open Weather" link |
 
-Weather graphics and range bar colours match the weather widget (§16); today's bar marks the current temperature with a double-ring dot: #1C2333 55% outer ring and white centre on light glass, white outer ring and #1C2333 90% centre on dark glass.
+Weather graphics and range bar colours match the weather widget (§17); today's bar marks the current temperature with a double-ring dot: #1C2333 55% outer ring and white centre on light glass, white outer ring and #1C2333 90% centre on dark glass.
 
 #### Context Menu
 
@@ -709,7 +709,30 @@ When loading the app list takes longer than 150 ms, the control library's spinne
 
 Selected rows use Accent fill, and buttons inside them use the OnAccent style.
 
-### 16 Widgets
+### 16 Sidebar
+
+Sidebar is a single sheet of glass along one edge of the screen holding temporary items in transit: clipboard history, recently opened files and a temporary shelf. Each of the three sections toggles independently in Settings, with at least one always enabled; they share one search field and one item style, and items can be dragged between sections.
+
+**Position and shape.** Right edge (default) or left edge; inset 12 from the screen edge, menu bar and taskbar, with height equal to workspace height − 24. One sheet of glass, width 384, corner radius 24, padding 16 (content width 352). When Stage Manager is on, Sidebar never sits on the same side as Stage Manager's cards.
+
+| Part | Specification |
+| --- | --- |
+| Search | Top 40 search field (control library) filtering all sections at once; sections begin 12 below |
+| Section header | 32: title (Footnote Semibold, Subtext) and count on the left; text action button (Clipboard "Clear" removes unpinned items only, Shelf "Clear") and a 16 collapse chevron on the right; clicking the header collapses the section down to its header row |
+| Splitter | 1-wide Divider between sections with a 4 hit margin above and below; hovering reveals a centred 32 × 4 capsule grip to drag vertically and redistribute heights, remembering the ratio |
+| Heights | Defaults to a 5 : 3 : 2 split across Clipboard, Recent files and Shelf; Shelf always keeps room for at least one row of tiles; collapsed or disabled sections yield their height |
+| Scrolling | Each section scrolls its own body while its header stays fixed; floating scrollbar matches Spotlight; 16 vertical edge fades appear when content overflows |
+| Clipboard | Cards: Card fill, corner radius 8, padding 12, gap 8. Text in Body up to 3 lines; images span full width, max height 160, corner radius 4; files show a 32 icon, name and folder. Bottom source line: 16 app icon and "App · time" (Footnote, Subtext). Pinned cards sit first under a "Pinned" sub-header; hover reveals top-right pin and delete 24 icon buttons. Clicking restores the entry to the clipboard and pastes into the previous window. When Windows clipboard history is off, shows an empty state with an "Open system settings" button |
+| Recent files | Two-line 56 rows: 32 icon, Body name, second line "Folder · time" (Footnote, Subtext); grouped under Today, Yesterday, This week and Earlier with 32 group headers; hover reveals a trailing "Reveal in File Explorer" action. Respects Windows' "Show recently opened items" setting |
+| Shelf | 4-column grid of 82 × 96 tiles with gap 8: 64 icon or thumbnail above, single-line Footnote label below. When empty, shows a dashed "Drop here to hold" frame (the control library's add tile). Dragging over Sidebar highlights Shelf with a 2-wide Accent outline |
+
+| Interaction | Specification |
+| --- | --- |
+| Reveal | Dwell the pointer against the chosen screen edge for 250 ms, or push further outwards; inactive over full-screen windows; also opens by keyboard shortcut |
+| Dismiss | When edge-revealed, hides 400 ms after the pointer leaves; when opened by shortcut, click outside or press Esc; never dismisses mid-drag |
+| Motion | Slides in from its edge over 280 ms cubic Ease Out while fading in; retracts in 200 ms; no rotation, staying distinct from Stage Manager's angled cards |
+
+### 17 Widgets
 
 #### Grid
 
@@ -749,7 +772,7 @@ Other widgets:
 
 When no data is available (no network, no devices, no photos), widgets show the control library's empty state. Rings and progress bars use the control library's ring and progress bar; buttons, check boxes and scrollbars inside widgets all come from the control library.
 
-### 17 Settings
+### 18 Settings
 
 Settings is Atrium's only regular window: a fixed top bar above three columns—navigation, workspace and inspector.
 
@@ -785,14 +808,14 @@ Settings and the native interface share one definition of every control ([contro
 
 ## Quality
 
-### 18 Performance
+### 19 Performance
 
 - At 60 Hz a frame budget is 16.7 ms. Popup rendering takes at most 4 ms per frame; consecutive frames during animation stay within 20 ms.
 - Bars, glass and popups render independently: popup updates do not redraw the bar; unchanged backgrounds do not redraw glass.
 - Motion is frame-rate independent: dropped frames never slow an element down, only skip intermediate frames.
 - Runs smoothly on integrated graphics, 4 GB RAM and 60 Hz displays: popups render on the CPU and release on close; widgets may switch to a static wallpaper backdrop that recomposites only when the wallpaper changes.
 
-### 19 Checklist
+### 20 Checklist
 
 - [ ] Dimensions come from this specification or can be written as a derived formula.
 - [ ] Spacing is on the spacing scale; other independent dimensions sit on the 4 DIP grid.

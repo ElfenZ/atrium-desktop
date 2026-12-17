@@ -78,6 +78,12 @@
 | `showSpotlight` | bool | | true | 在任务栏显示聚焦搜索。`spotlight` 总开关关闭时，任务栏、菜单栏和快捷键均停用，保留各自偏好。 |
 | `spotlightWsl` | bool | | true | 聚焦搜索查找正在运行的 WSL 发行版的用户主目录，并允许用 `wsl:` 单独查找。与增强搜索无关。关闭后不再读取 WSL，`wsl:` 也不返回结果。文件名索引只保存在当前用户的 Atrium 进程内。 |
 | `spotlightShortcut` | string | `alt+space` / `ctrl+space` / `off` | `alt+space` | 开启聚焦搜索后，快捷键可独立于两个图标使用。`off` 仅关闭快捷键。 |
+| `sidebar` | bool | | false | 侧边栏模块总开关 |
+| `sidebarOnLeft` | bool | | false | 放在屏幕左侧；默认右侧。台前调度开启时不得与 `stageOnRight` 所在一侧相同（设置中心阻止这种组合） |
+| `sidebarClipboard` | bool | | true | 剪贴板分区（系统剪贴板历史） |
+| `sidebarRecent` | bool | | true | 最近打开分区 |
+| `sidebarShelf` | bool | | true | 中转站分区 |
+| `sidebarShortcut` | string | `ctrl+alt+v` / `alt+v` / `off` | `ctrl+alt+v` | 唤出快捷键（Alt+V 在很多程序里会打开“视图”菜单，所以默认用 Ctrl+Alt+V） |
 | `showNowPlaying` | bool | | true | 任务栏正在播放媒体入口（仅在存在媒体会话时出现） |
 | `nowPlayingShowPaused` | bool | | true | 媒体会话暂停时是否在任务栏保留正在播放入口 |
 | `nowPlayingMotion` | string | `off` / `subtle` / `normal` / `vivid` | `normal` | 正在播放入口五根竖杠的波形动效幅度 |

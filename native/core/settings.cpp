@@ -319,6 +319,12 @@ void ReadExtrasSettingsJson(const json::JsonObject& o, Settings& s)
     flag(L"showSpotlight", s.showSpotlight);
     flag(L"spotlightWsl", s.spotlightWsl);
     str(L"spotlightShortcut", s.spotlightShortcut);
+    flag(L"sidebar", s.sidebar);
+    flag(L"sidebarOnLeft", s.sidebarOnLeft);
+    flag(L"sidebarClipboard", s.sidebarClipboard);
+    flag(L"sidebarRecent", s.sidebarRecent);
+    flag(L"sidebarShelf", s.sidebarShelf);
+    str(L"sidebarShortcut", s.sidebarShortcut);
     flag(L"showNowPlaying", s.showNowPlaying);
     flag(L"nowPlayingShowPaused", s.nowPlayingShowPaused);
     str(L"nowPlayingMotion", s.nowPlayingMotion);
@@ -481,6 +487,12 @@ void WriteExtrasJson(const json::JsonObject& o, const Settings& s)
     flag(L"showSpotlight", s.showSpotlight);
     flag(L"spotlightWsl", s.spotlightWsl);
     str(L"spotlightShortcut", s.spotlightShortcut);
+    flag(L"sidebar", s.sidebar);
+    flag(L"sidebarOnLeft", s.sidebarOnLeft);
+    flag(L"sidebarClipboard", s.sidebarClipboard);
+    flag(L"sidebarRecent", s.sidebarRecent);
+    flag(L"sidebarShelf", s.sidebarShelf);
+    str(L"sidebarShortcut", s.sidebarShortcut);
     flag(L"showNowPlaying", s.showNowPlaying);
     flag(L"nowPlayingShowPaused", s.nowPlayingShowPaused);
     str(L"nowPlayingMotion", s.nowPlayingMotion);
@@ -627,6 +639,8 @@ void NormalizeLaunchers(Settings& s)
         s.launchpadShortcut = L"alt+backquote";
     if (s.spotlightShortcut != L"ctrl+space" && s.spotlightShortcut != L"off")
         s.spotlightShortcut = L"alt+space";
+    if (s.sidebarShortcut != L"alt+v" && s.sidebarShortcut != L"off")
+        s.sidebarShortcut = L"ctrl+alt+v";
 }
 
 void NormalizeWidgetSettings(Settings& s)

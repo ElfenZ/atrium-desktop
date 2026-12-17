@@ -308,6 +308,14 @@ Footnote，高 24 的胶囊，左右 8，离所属元素 4。悬停 450 ms 后�
 - Enter 触发主要操作，Esc 关闭。
 - 出现与关闭与弹出面板相同：Pop 弹簧从 0.92 放大并淡入；关闭缩小到 0.95 并淡出。
 
+### 分隔条
+
+可拖动的分区分隔，1 的 Divider，抓取范围上下各 4；悬停或拖动时中间出现 32 × 4 的胶囊握把（Track，拖动时 Subtext），光标为上下调整；用于侧边栏。
+
+### 中转格
+
+82 × 96 的格子，上部 64 的图标或缩略图（圆角 8），下方名字 Footnote 一行居中；悬停为状态底板，可拖出；空容器用添加格的虚线样式。
+
 ---
 
 ## 实现
@@ -342,7 +350,9 @@ Footnote，高 24 的胶囊，左右 8，离所属元素 4。悬停 450 ms 后�
 | 空状态 | `EmptyState` | `EmptyTitleStyle`、`EmptyNoteStyle` |
 | 提示条 | —（原生用行内提示） | `BannerBar` |
 | 对话框 | — | `AtriumDialogStyle`、`G3ContentDialogTemplate` |
+| 分隔条 | 待实现 | 待实现 |
+| 中转格 | 待实现 | 待实现 |
 
-设置中心里镜像原生界面的预览（开始菜单、启动台、聚焦搜索、控制中心、正在播放、日历、台前调度）用 `SceneKit`（`settings/Atrium.Settings/SceneKit.cs`），它与 `kit::` 一一对应，颜色取自同一张字色表（`PanelInk`）。
+设置中心里镜像原生界面的预览（开始菜单、启动台、聚焦搜索、侧边栏、控制中心、正在播放、日历、台前调度）用 `SceneKit`（`settings/Atrium.Settings/SceneKit.cs`），它与 `kit::` 一一对应，颜色取自同一张字色表（`PanelInk`）。
 
 两端的数值都从设计 token（`design-tokens.json` 的 `control`）取得；界面代码中不出现控件的尺寸、圆角与透明度。

@@ -1532,6 +1532,27 @@
   "Diameter {0}": "Çap {0}",
   "Radio button": "Radyo düğmesi",
   "Diameter {0} · dot {1}": "Çap {0} · nokta {1}",
-  "One of a few; picked is an accent fill with a white dot": "Birkaç seçenekten biri; seçili olan beyaz noktalı vurgu dolgusudur"
+  "One of a few; picked is an accent fill with a white dot": "Birkaç seçenekten biri; seçili olan beyaz noktalı vurgu dolgusudur",
+  "Sidebar": "Kenar Çubuğu",
+  "A glass panel at the edge of the screen for clipboard history, recent files and a temporary shelf.": "Pano geçmişi, son dosyalar ve geçici raf için ekran kenarındaki cam panel.",
+  "Stage Manager is on this side": "Sahne Yöneticisi bu tarafta",
+  "Sections": "Bölümler",
+  "Clipboard": "Pano",
+  "Reads Windows clipboard history.": "Windows pano geçmişini okur.",
+  "Recent files": "Son dosyalar",
+  "Shows files you opened recently in Windows.": "Windows'ta son açılan dosyaları gösterir.",
+  "Shelf": "Raf",
+  "Drop files, images or text here to hold them temporarily.": "Geçici olarak tutmak için dosya, görsel veya metni buraya bırakın.",
+  "Ctrl+Alt+V": "Ctrl+Alt+V",
+  "Alt+V": "Alt+V",
+  "Clear#sidebar": "Temizle",
+  "Clear#shelf": "Temizle",
+  "Quarterly review notes: finalize the Q4 milestones before Friday.": "Çeyrek değerlendirme notları: 4. çeyrek hedeflerini cumadan önce kesinleştir.",
+  "2m ago": "2 dk önce",
+  "14m ago": "14 dk önce",
+  "1h ago": "1 sa önce",
+  "10m ago": "10 dk önce",
+  "42m ago": "42 dk önce",
+  "2h ago": "2 sa önce"
  }
 }

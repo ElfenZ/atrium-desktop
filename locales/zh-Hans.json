@@ -1534,6 +1534,27 @@
   "Diameter {0}": "直径 {0}",
   "Radio button": "单选",
   "Diameter {0} · dot {1}": "直径 {0} · 圆点 {1}",
-  "One of a few; picked is an accent fill with a white dot": "几项中选一项；选中为强调色填充与白点"
+  "One of a few; picked is an accent fill with a white dot": "几项中选一项；选中为强调色填充与白点",
+  "Sidebar": "侧边栏",
+  "A glass panel at the edge of the screen for clipboard history, recent files and a temporary shelf.": "贴在屏幕一侧的玻璃面板，收纳剪贴板历史、最近打开的文件与临时中转站。",
+  "Stage Manager is on this side": "台前调度在这一侧",
+  "Sections": "分区",
+  "Clipboard": "剪贴板",
+  "Reads Windows clipboard history.": "读取 Windows 系统剪贴板历史。",
+  "Recent files": "最近打开",
+  "Shows files you opened recently in Windows.": "显示 Windows 中最近打开的文件。",
+  "Shelf": "中转站",
+  "Drop files, images or text here to hold them temporarily.": "拖入文件、图片或文字临时暂存，随时拖出使用。",
+  "Ctrl+Alt+V": "Ctrl+Alt+V",
+  "Alt+V": "Alt+V",
+  "Clear#sidebar": "清除",
+  "Clear#shelf": "清空",
+  "Quarterly review notes: finalize the Q4 milestones before Friday.": "季度复盘纪要：本周五前确认第四季度里程碑与排期。",
+  "2m ago": "2 分钟前",
+  "14m ago": "14 分钟前",
+  "1h ago": "1 小时前",
+  "10m ago": "10 分钟前",
+  "42m ago": "42 分钟前",
+  "2h ago": "2 小时前"
  }
 }

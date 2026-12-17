@@ -48,6 +48,27 @@ foreach (string shortcut in new[] { "alt+space", "ctrl+space", "off" })
     Require(restored.Spotlight && !restored.SpotlightOnTaskbar && restored.SpotlightShortcut == shortcut,
         "Hiding the Spotlight taskbar icon must preserve the shortcut.");
 }
+var sidebarDefaults = new BarSettings();
+Require(!sidebarDefaults.Sidebar && !sidebarDefaults.SidebarOnLeft && sidebarDefaults.SidebarClipboard &&
+        sidebarDefaults.SidebarRecent && sidebarDefaults.SidebarShelf && sidebarDefaults.SidebarShortcut == "ctrl+alt+v",
+    "Sidebar defaults off on the right with all three sections enabled and Ctrl+Alt+V.");
+foreach (string shortcut in new[] { "ctrl+alt+v", "alt+v", "off" })
+{
+    var sb = new BarSettings
+    {
+        Sidebar = true,
+        SidebarOnLeft = true,
+        SidebarClipboard = false,
+        SidebarRecent = true,
+        SidebarShelf = false,
+        SidebarShortcut = shortcut,
+    };
+    var restored = BarSettings.FromJson(sb.ToJson(), new());
+    Require(sb.SameAs(restored) && !sidebarDefaults.SameAs(restored) && restored.SidebarShortcut == shortcut,
+        "Sidebar preferences must survive a round trip and mark the settings dirty.");
+}
+Require(BarSettings.FromJson(JsonNode.Parse("""{"sidebarShortcut":"__bad__"}""")!.AsObject(), new()).SidebarShortcut == "ctrl+alt+v",
+    "Invalid sidebar shortcut must fall back to Ctrl+Alt+V.");
 var disabledLaunchpad = BarSettings.FromJson(new JsonObject { ["launchpad"] = false }, new());
 Require(!disabledLaunchpad.Launchpad && disabledLaunchpad.ShowLaunchpad && !disabledLaunchpad.LaunchpadOnTaskbar,
     "Disabling Launchpad must hide its taskbar entry while preserving the taskbar preference.");
