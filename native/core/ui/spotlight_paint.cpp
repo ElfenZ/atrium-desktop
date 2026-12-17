@@ -159,17 +159,11 @@ void Spotlight::PaintFooter(Canvas& c, const Theme& t)
     std::wstring leftText;
     const bool filesAsked = (scope_ == Scope::All && answers_.empty()) || scope_ == Scope::Files;
     if (filesAsked && !query_.empty() && fileTotalMatches_ > 0) {
-        const std::wstring countStr = FormatCount(fileTotalMatches_);
+        const std::wstring countStr = spotlight::FormatCount(fileTotalMatches_);
         leftText = TrFormat(L"%s matches", countStr.c_str());
-    } else if (!results_.empty()) {
-        size_t shown = 0;
-        for (const Result& r : results_)
-            if (r.kind != Kind::ShowAll && r.kind != Kind::Enhance)
-                ++shown;
-        if (shown > 0) {
-            const std::wstring countStr = FormatCount(shown);
-            leftText = TrFormat(L"%s results", countStr.c_str());
-        }
+    } else if (const size_t shown = spotlight::ShownCount(results_); shown > 0) {
+        const std::wstring countStr = spotlight::FormatCount(shown);
+        leftText = TrFormat(L"%s results", countStr.c_str());
     }
 
     std::vector<kit::KeyHint> hints;

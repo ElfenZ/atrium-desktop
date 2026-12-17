@@ -18,6 +18,7 @@
 #include "shell/file_search.h"
 #include "shell/quick_answer.h"
 #include "ui/kit.h"
+#include "ui/spotlight_results.h"
 #include "ui/surface.h"
 
 #include <windows.h>
@@ -54,22 +55,10 @@ public:
     void Refresh(); // the catalog changed: the apps, an icon
     std::function<void()> onEnhance; // a hint under the files (enhanced search, WSL): the settings' Spotlight page
 
-    enum class Kind { App, Setting, Folder, File, ShowAll, Enhance, Answer };
-    enum class Scope { All, Apps, Files, Settings }; // what the field searches (the buttons at its end)
-    struct Result {
-        Kind kind = Kind::App;
-        std::wstring title, detail; // detail: a file's folder
-        CatalogApp app;             // App, Setting
-        std::wstring path;          // Folder, File
-    };
-    struct Row {
-        bool header = false;
-        std::wstring text;
-        std::wstring actionText; // right-aligned expand/collapse label on a header
-        int result = -1;         // into results_
-        uint8_t section = 0;     // non-zero when header toggles section expansion
-        D2D1_RECT_F actionRect{};
-    };
+    using Kind = spotlight::Kind;
+    using Scope = spotlight::Scope;
+    using Result = spotlight::Result;
+    using Row = spotlight::Row;
 
 private:
 // The field and the rows (DIP), after macOS's Spotlight.
@@ -80,9 +69,6 @@ private:
     static constexpr float kFromTop = 0.14f; // of the work area, where the field sits
     static constexpr UINT kQueryDelayMs = 40; // the files are asked once the typing pauses this long
     static constexpr size_t kFilesMax = 200;
-    static constexpr size_t kMaxApps = 7, kMaxSettings = 4, kMaxFolders = 8, kMaxFiles = 10;
-    static constexpr size_t kScopedApps = 80, kScopedSettings = 60, kScopedFolders = 200, kScopedFiles = 200; // one kind asked for
-    static constexpr uint8_t kSecApps = 1, kSecSettings = 2, kSecFolders = 3, kSecFiles = 4;
     static constexpr float kScopeR = design::kControlChipHeight / 2, kScopeStep = design::kControlChipHeight + design::kSpaceXs,
                            kAnswerText = design::kTypeTitle;
     static constexpr float kScrollHitW = design::kControlScrollbarHit;
@@ -94,7 +80,6 @@ private:
     static constexpr std::array<const wchar_t*, 3> kScopeHints{L"Search Apps", L"Search Files", L"Search Settings"};
     static constexpr size_t kMaxQuery = 200;
 
-    static std::wstring FormatCount(uint64_t n);
     static constexpr UINT_PTR kCaretTimer = 0x5350, kQueryTimer = 0x5351, kCloseTimer = 0x5352, kScrollFadeTimer = 0x5353;
     static constexpr UINT kOutsideClickMsg = WM_APP + 0x53; // a button pressed anywhere (KeyboardHook's mouse watcher)
     static constexpr UINT kIconMsg = WM_APP + 0x54;         // wake when iconResults_ is non-empty
@@ -145,11 +130,6 @@ private:
     bool CopyText(const std::wstring& value);
     void OnFiles(uint32_t id);
     void BuildRows();
-    void SelectFirst(const std::wstring& wasKey);
-    void AddAnswers();
-    void AddFileActions(bool moreFilesBeyondLoaded);
-    const Result* TopHit(const std::vector<const Result*>& apps, const std::vector<const Result*>& settings) const;
-    void AddSection(const wchar_t* title, uint8_t section, const std::vector<const Result*>& list, size_t max, const Result* top, bool moreBeyondLoaded);
     void ToggleSection(uint8_t section);
     int HeaderActionAt(POINT pt) const;
     std::wstring RowKey(int row) const; // what a row opens (an app's id, a path), empty for a header

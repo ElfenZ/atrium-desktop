@@ -9,7 +9,6 @@
 #include "shell/shell_icon.h"
 #include "shell/shell_launch.h"
 #include "shell/shell_taskbar.h"
-#include "shell/system_search.h"
 
 #include <shlobj.h>
 
@@ -21,12 +20,6 @@
 namespace atrium {
 
 namespace {
-
-bool StartsWith(const std::wstring& name, const std::wstring& query)
-{
-    return !query.empty() && CompareStringEx(LOCALE_NAME_USER_DEFAULT, NORM_IGNORECASE, name.c_str(), int(std::min(name.size(), query.size())), query.c_str(),
-                                             int(query.size()), nullptr, nullptr, 0) == CSTR_EQUAL;
-}
 
 // File Explorer's search for the same words: search-ms:query=<words>, its reserved characters escaped.
 std::wstring ExplorerSearch(const std::wstring& query)
@@ -90,15 +83,6 @@ std::wstring FriendlyFolder(const std::wstring& folder)
     return out;
 }
 
-// A path's name and the folder it is in.
-std::pair<std::wstring, std::wstring> SplitPath(const std::wstring& path)
-{
-    const size_t slash = path.find_last_of(L'\\');
-    if (slash == std::wstring::npos)
-        return {path, {}};
-    return {path.substr(slash + 1), path.substr(0, slash == 2 ? 3 : slash)}; // "C:\\" keeps its slash
-}
-
 void Reveal(const std::wstring& path)
 {
     PIDLIST_ABSOLUTE item = nullptr;
@@ -109,14 +93,6 @@ void Reveal(const std::wstring& path)
 }
 
 } // namespace
-
-std::wstring Spotlight::FormatCount(uint64_t n)
-{
-    std::wstring s = std::to_wstring(n);
-    for (int i = int(s.size()) - 3; i > 0; i -= 3)
-        s.insert(size_t(i), 1, L',');
-    return s;
-}
 
 Spotlight::Spotlight(HINSTANCE instance, AppCatalog& catalog) : surface_(instance, L"Atrium Spotlight", true), catalog_(catalog)
 {
@@ -320,24 +296,8 @@ void Spotlight::Search()
         return;
     }
     answers_ = scope_ == Scope::All ? quick::Answers(query_) : std::vector<quick::Answer>{};
-    // With nothing typed, the apps or the settings asked for are all listed, by name.
-    const bool listAll = query_.empty() && (scope_ == Scope::Apps || scope_ == Scope::Settings);
-    if (!query_.empty() || listAll) {
-        const AppCatalog::PreparedQuery q = AppCatalog::PrepareQuery(query_);
-        std::vector<CatalogApp> found;
-        for (const auto index = catalog_.StartIndex(); const CatalogApp& a : *index)
-            if (listAll ? a.searchOnly == (scope_ == Scope::Settings) : AppCatalog::MatchesPrepared(a, q))
-                found.push_back(a);
-        if (listAll)
-            std::ranges::sort(found, [](const CatalogApp& a, const CatalogApp& b) {
-                return CompareStringEx(LOCALE_NAME_USER_DEFAULT, LINGUISTIC_IGNORECASE, a.name.c_str(), -1, b.name.c_str(), -1, nullptr, nullptr, 0) ==
-                       CSTR_LESS_THAN;
-            });
-        std::ranges::stable_partition(found, [&](const CatalogApp& a) { return StartsWith(a.name, query_); });
-        DeduplicateSystemSearchResults(found);
-        for (CatalogApp& a : found)
-            apps_.push_back({a.searchOnly ? Kind::Setting : Kind::App, a.name, {}, std::move(a), {}});
-    }
+    const auto index = catalog_.StartIndex();
+    apps_ = spotlight::MatchApps(*index, query_, scope_);
     BuildRows();
 }
 
@@ -355,56 +315,16 @@ void Spotlight::OnFiles(uint32_t id)
     if (!fileSearch_ || id != fileQuery_ || !fileSearch_->Take(id, found, &totalMatches))
         return;
     // In the index's order: the names as typed first, the places people keep things before the rest.
-    files_.clear();
     filesReady_ = true;
     fileTotalMatches_ = totalMatches;
-    for (filesearch::Result& f : found) {
-        auto [name, folder] = SplitPath(f.path);
-        files_.push_back({f.folder ? Kind::Folder : Kind::File, std::move(name), FriendlyFolder(folder), {}, std::move(f.path)});
-    }
+    files_ = spotlight::FileResults(std::move(found), FriendlyFolder);
     BuildRows();
     if (MaxScroll() > 1.f)
         NoteScrollActivity(1100.0);
     surface_.Invalidate();
 }
 
-std::wstring Spotlight::RowKey(int row) const
-{
-    if (row < 0 || row >= int(rows_.size()) || rows_[size_t(row)].header)
-        return {};
-    const Result& r = results_[size_t(rows_[size_t(row)].result)];
-    return r.path.empty() ? r.app.id : r.path;
-}
-
-void Spotlight::AddSection(const wchar_t* title, uint8_t section, const std::vector<const Result*>& list, size_t max, const Result* top, bool moreBeyondLoaded)
-{
-    size_t avail = 0;
-    for (const Result* r : list)
-        if (r != top)
-            ++avail;
-    if (avail == 0)
-        return;
-    const bool expandable = scope_ == Scope::All && section != 0 && avail > max;
-    const bool expanded = expandable && ((expandedSections_ & (1u << section)) != 0);
-    const size_t limit = expanded ? avail : max;
-    Row header{true, Tr(title), {}, -1, expandable ? section : uint8_t(0), {}};
-    if (expandable) {
-        const std::wstring countStr = FormatCount(avail);
-        header.actionText = expanded         ? Tr(L"Show less") :
-                            moreBeyondLoaded ? TrFormat(L"Show more (%s)", countStr.c_str()) :
-                                               TrFormat(L"Show all (%s)", countStr.c_str());
-    }
-    rows_.push_back(std::move(header));
-    size_t n = 0;
-    for (const Result* r : list) {
-        if (r == top)
-            continue;
-        if (n++ >= limit)
-            break;
-        results_.push_back(*r);
-        rows_.push_back({false, {}, {}, int(results_.size()) - 1, 0, {}});
-    }
-}
+std::wstring Spotlight::RowKey(int row) const { return spotlight::RowKey(results_, rows_, row); }
 
 void Spotlight::ToggleSection(uint8_t section)
 {
@@ -428,96 +348,32 @@ void Spotlight::BuildRows()
         scroll_ = scrollTarget_ = 0;
         return;
     }
-    std::vector<const Result*> apps, settings, folders, files;
-    for (const Result& r : apps_)
-        if ((r.kind == Kind::Setting ? Scope::Settings : Scope::Apps) == scope_ || scope_ == Scope::All)
-            (r.kind == Kind::Setting ? settings : apps).push_back(&r);
-    if ((scope_ == Scope::All && answers_.empty()) || scope_ == Scope::Files) // a sum or a conversion is not a name
-        for (const Result& r : files_)
-            (r.kind == Kind::Folder ? folders : files).push_back(&r);
-    AddAnswers();
-    const bool all = scope_ == Scope::All;
-    const bool moreFilesBeyondLoaded = fileTotalMatches_ > files_.size();
-    const Result* top = all ? TopHit(apps, settings) : nullptr;
-    if (top) {
-        rows_.push_back({true, Tr(L"Top Hit"), {}, -1, 0, {}});
-        results_.push_back(*top);
-        rows_.push_back({false, {}, {}, int(results_.size()) - 1, 0, {}});
+    spotlight::FileHint hint = spotlight::FileHint::None;
+    const bool filesAsked = (scope_ == Scope::All && answers_.empty()) || scope_ == Scope::Files;
+    if (!query_.empty() && filesAsked) {
+        if (filesearch::IsWslQuery(query_))
+            hint = !wslInstalled_ ? spotlight::FileHint::WslMissing : (!includeWsl_ ? spotlight::FileHint::EnableWsl : spotlight::FileHint::None);
+        else if (fileSearch_ && fileSearch_->GetStatus().source == filesearch::Source::UserFolders)
+            hint = spotlight::FileHint::EnableEnhanced;
     }
-    AddSection(L"Applications", kSecApps, apps, all ? kMaxApps : kScopedApps, top, false);
-    AddSection(L"System Settings", kSecSettings, settings, all ? kMaxSettings : kScopedSettings, top, false);
-    AddSection(L"Folders", kSecFolders, folders, all ? kMaxFolders : kScopedFolders, top, moreFilesBeyondLoaded);
-    AddSection(L"Documents", kSecFiles, files, all ? kMaxFiles : kScopedFiles, top, moreFilesBeyondLoaded);
-    // The rows that carry the file search on: only under files asked for by name.
-    const bool filesAsked = (all && answers_.empty()) || scope_ == Scope::Files;
-    if (!query_.empty() && filesAsked)
-        AddFileActions(moreFilesBeyondLoaded);
+    spotlight::Built built = spotlight::BuildRows({
+        scope_,
+        query_,
+        &apps_,
+        &files_,
+        &answers_,
+        fileTotalMatches_,
+        expandedSections_,
+        filesReady_,
+        hint,
+    });
+    const int picked = spotlight::SelectFirst(built, wasKey);
+    results_ = std::move(built.results);
+    rows_ = std::move(built.rows);
     const float maxS = MaxScroll();
     scrollTarget_ = std::clamp(scrollTarget_, 0.f, maxS);
     scroll_ = std::clamp(scroll_, 0.f, maxS);
-    SelectFirst(wasKey);
-}
-
-void Spotlight::AddFileActions(bool moreFilesBeyondLoaded)
-{
-    const bool onlyWsl = filesearch::IsWslQuery(query_);
-    if (!onlyWsl) {
-        std::wstring showAllLabel = Tr(L"Search in File Explorer");
-        if (moreFilesBeyondLoaded) {
-            const std::wstring countStr = FormatCount(fileTotalMatches_);
-            showAllLabel = TrFormat(L"Search in File Explorer (%s total)", countStr.c_str());
-        }
-        results_.push_back({Kind::ShowAll, std::move(showAllLabel), {}, {}, {}});
-        rows_.push_back({false, {}, {}, int(results_.size()) - 1, 0, {}});
-        // Only the user's folders were searched: where every drive's files are turned on.
-        if (fileSearch_ && fileSearch_->GetStatus().source == filesearch::Source::UserFolders) {
-            results_.push_back({Kind::Enhance, Tr(L"Turn on enhanced search in Settings to search every drive"), {}, {}, {}});
-            rows_.push_back({false, {}, {}, int(results_.size()) - 1, 0, {}});
-        }
-    } else if (!wslInstalled_) {
-        rows_.push_back({true, Tr(L"WSL is not installed"), {}, -1, 0, {}});
-    } else if (!includeWsl_) {
-        results_.push_back({Kind::Enhance, Tr(L"Turn on WSL search in Settings"), {}, {}, {}});
-        rows_.push_back({false, {}, {}, int(results_.size()) - 1, 0, {}});
-    } else if (files_.empty()) {
-        const wchar_t* label = filesReady_ ? Tr(L"No WSL matches. Check that a distribution is running.") : Tr(L"Searching WSL…");
-        rows_.push_back({true, label, {}, -1, 0, {}});
-    }
-}
-
-// The answer first, as the calculator's on macOS: what was typed worked out.
-void Spotlight::AddAnswers()
-{
-    for (const quick::Answer& a : answers_) {
-        if (rows_.empty())
-            rows_.push_back({true, Tr(quick::Calculate(query_) ? L"Calculator" : L"Conversion"), {}, -1, 0, {}});
-        results_.push_back({Kind::Answer, a.value, a.formula, {}, {}});
-        rows_.push_back({false, {}, {}, int(results_.size()) - 1, 0, {}});
-    }
-}
-
-// The top hit: the best app, else a setting or a file or folder named as typed (the index's best).
-const Spotlight::Result* Spotlight::TopHit(const std::vector<const Result*>& apps, const std::vector<const Result*>& settings) const
-{
-    if (!apps.empty())
-        return apps.front();
-    if (!settings.empty() && StartsWith(settings.front()->title, query_))
-        return settings.front();
-    if (!answers_.empty())
-        return nullptr; // no file was asked for
-    const auto named = std::ranges::find_if(files_, [&](const Result& r) { return StartsWith(r.title, query_); });
-    return named == files_.end() ? nullptr : &*named;
-}
-
-void Spotlight::SelectFirst(const std::wstring& wasKey)
-{
-    // The row that was picked stays picked; else the first result.
-    for (int i = 0; i < int(rows_.size()) && !wasKey.empty() && sel_ < 0; ++i)
-        if (RowKey(i) == wasKey)
-            sel_ = i;
-    for (int i = 0; i < int(rows_.size()) && sel_ < 0; ++i)
-        if (!rows_[size_t(i)].header)
-            sel_ = i;
+    sel_ = picked;
 }
 
 // ---- Opening ----
@@ -800,19 +656,7 @@ void Spotlight::Select(int row)
 
 void Spotlight::Move(int delta)
 {
-    if (delta == 0 || rows_.empty())
-        return;
-    const int step = delta > 0 ? 1 : -1;
-    int remaining = std::abs(delta);
-    int target = -1;
-    for (int i = sel_ + step; i >= 0 && i < int(rows_.size()); i += step) {
-        if (!rows_[size_t(i)].header) {
-            target = i;
-            if (--remaining == 0)
-                break;
-        }
-    }
-    if (target >= 0)
+    if (const int target = spotlight::MoveTarget(rows_, sel_, delta); target >= 0)
         Select(target);
 }
 

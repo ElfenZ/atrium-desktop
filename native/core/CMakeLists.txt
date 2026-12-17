@@ -159,6 +159,7 @@ add_library(atrium_core_lib STATIC
     ui/spotlight.cpp
     ui/spotlight_input.cpp
     ui/spotlight_paint.cpp
+    ui/spotlight_results.cpp
     ui/stage_host.cpp
     ui/stage_manager.cpp
     ui/stage_layout.cpp
