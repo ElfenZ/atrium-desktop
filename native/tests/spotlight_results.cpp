@@ -1,5 +1,7 @@
 #include "ui/spotlight_results.h"
 
+#include "localization.h"
+
 #include <gtest/gtest.h>
 
 #include <set>
@@ -10,6 +12,12 @@ using namespace atrium;
 using namespace atrium::spotlight;
 
 namespace {
+
+// The rows' words are compared in English, whatever an earlier test or Windows chose.
+class SpotlightResultsTest : public ::testing::Test {
+protected:
+    void SetUp() override { SetLanguage(L"en"); }
+};
 
 CatalogApp MakeCatalogApp(std::wstring name, std::wstring id, bool searchOnly = false, std::wstring target = {})
 {
@@ -77,7 +85,7 @@ int FindRowByKey(const Results& r, const std::wstring& key)
     return -1;
 }
 
-TEST(SpotlightResultsTest, AllScopeSectionOrder)
+TEST_F(SpotlightResultsTest, AllScopeSectionOrder)
 {
     const std::vector<CatalogApp> catalog = {
         MakeCatalogApp(L"Notes", L"app.notes", false),
@@ -102,7 +110,7 @@ TEST(SpotlightResultsTest, AllScopeSectionOrder)
     EXPECT_EQ(model.At(lastIdx).title, L"Search in File Explorer");
 }
 
-TEST(SpotlightResultsTest, AnswersAppearFirstAndSuppressFiles)
+TEST_F(SpotlightResultsTest, AnswersAppearFirstAndSuppressFiles)
 {
     const std::vector<CatalogApp> catalog = {MakeCatalogApp(L"12*(3+4) Helper", L"app.calc", false)};
     const std::vector<filesearch::Result> files = {
@@ -143,7 +151,7 @@ TEST(SpotlightResultsTest, AnswersAppearFirstAndSuppressFiles)
     EXPECT_FALSE(conv.At(1).title.empty());
 }
 
-TEST(SpotlightResultsTest, TopHitPriorityAndDeduplication)
+TEST_F(SpotlightResultsTest, TopHitPriorityAndDeduplication)
 {
     // 1. App wins over setting and file; promoted app is excluded before applying the 7-item cap.
     std::vector<CatalogApp> catalog;
@@ -191,7 +199,7 @@ TEST(SpotlightResultsTest, TopHitPriorityAndDeduplication)
     EXPECT_EQ(FindHeader(withAnswer, L"Top Hit"), nullptr);
 }
 
-TEST(SpotlightResultsTest, CapsExpansionAndScopedLimits)
+TEST_F(SpotlightResultsTest, CapsExpansionAndScopedLimits)
 {
     std::vector<CatalogApp> catalog;
     catalog.reserve(90);
@@ -256,7 +264,7 @@ TEST(SpotlightResultsTest, CapsExpansionAndScopedLimits)
     EXPECT_EQ(FindHeader(filesOnly, L"Documents")->section, 0u);
 }
 
-TEST(SpotlightResultsTest, WslQueryHintsAndEmptyStates)
+TEST_F(SpotlightResultsTest, WslQueryHintsAndEmptyStates)
 {
     Results missing;
     missing.SetQuery(L"wsl:foo", Scope::All, {}, {FileHint::WslMissing});
@@ -285,7 +293,7 @@ TEST(SpotlightResultsTest, WslQueryHintsAndEmptyStates)
     ASSERT_NE(FindHeader(wsl, L"Documents"), nullptr);
 }
 
-TEST(SpotlightResultsTest, WslStatusHeaderOnlyEmptyAndSelectionSemantics)
+TEST_F(SpotlightResultsTest, WslStatusHeaderOnlyEmptyAndSelectionSemantics)
 {
     Results model;
     model.SetQuery(L"wsl:foo", Scope::All, {}, {FileHint::None});
@@ -306,7 +314,7 @@ TEST(SpotlightResultsTest, WslStatusHeaderOnlyEmptyAndSelectionSemantics)
     EXPECT_TRUE(model.Empty());
 }
 
-TEST(SpotlightResultsTest, NonWslEnableEnhancedHint)
+TEST_F(SpotlightResultsTest, NonWslEnableEnhancedHint)
 {
     Results model;
     model.SetQuery(L"report", Scope::All, {}, {FileHint::EnableEnhanced});
@@ -317,7 +325,7 @@ TEST(SpotlightResultsTest, NonWslEnableEnhancedHint)
     EXPECT_EQ(model.At(1).title, L"Turn on enhanced search in Settings to search every drive");
 }
 
-TEST(SpotlightResultsTest, EmptyQueryListsScopedCatalogSorted)
+TEST_F(SpotlightResultsTest, EmptyQueryListsScopedCatalogSorted)
 {
     const std::vector<CatalogApp> catalog = {
         MakeCatalogApp(L"Zed", L"app.zed", false),
@@ -346,7 +354,7 @@ TEST(SpotlightResultsTest, EmptyQueryListsScopedCatalogSorted)
     EXPECT_EQ(settingsBuilt.At(2).title, L"Sound");
 }
 
-TEST(SpotlightResultsTest, IncrementalFileBackfillKeepsSelectionAndExpansion)
+TEST_F(SpotlightResultsTest, IncrementalFileBackfillKeepsSelectionAndExpansion)
 {
     std::vector<filesearch::Result> batch1;
     batch1.reserve(12);
@@ -391,7 +399,7 @@ TEST(SpotlightResultsTest, IncrementalFileBackfillKeepsSelectionAndExpansion)
     EXPECT_EQ(model.RowKey(model.Selected()), L"C:\\docs\\other_doc");
 }
 
-TEST(SpotlightResultsTest, SelectionTracksFilePromotedToTopHit)
+TEST_F(SpotlightResultsTest, SelectionTracksFilePromotedToTopHit)
 {
     Results model;
     model.SetQuery(L"note", Scope::All, {}, {});
@@ -407,7 +415,7 @@ TEST(SpotlightResultsTest, SelectionTracksFilePromotedToTopHit)
     EXPECT_EQ(model.RowKey(model.Selected()), wasKey);
 }
 
-TEST(SpotlightResultsTest, RefreshCatalogPreservesFilesExpansionAndSelection)
+TEST_F(SpotlightResultsTest, RefreshCatalogPreservesFilesExpansionAndSelection)
 {
     const std::vector<CatalogApp> catalog1 = {MakeCatalogApp(L"DocApp", L"app.doc", false)};
     std::vector<filesearch::Result> files;
@@ -440,7 +448,7 @@ TEST(SpotlightResultsTest, RefreshCatalogPreservesFilesExpansionAndSelection)
     EXPECT_EQ(model.RowKey(model.Selected()), L"app.doc");
 }
 
-TEST(SpotlightResultsTest, ScopeSwitchDropsOldFilesUntilNextSetFiles)
+TEST_F(SpotlightResultsTest, ScopeSwitchDropsOldFilesUntilNextSetFiles)
 {
     const std::vector<CatalogApp> catalog = {MakeCatalogApp(L"Notes", L"app.notes", false)};
     Results model;
@@ -460,7 +468,7 @@ TEST(SpotlightResultsTest, ScopeSwitchDropsOldFilesUntilNextSetFiles)
     EXPECT_GE(FindRowByKey(model, L"C:\\notes\\fresh.txt"), 0);
 }
 
-TEST(SpotlightResultsTest, CollapseSectionWithSelectionFallsBackToFirstRow)
+TEST_F(SpotlightResultsTest, CollapseSectionWithSelectionFallsBackToFirstRow)
 {
     std::vector<filesearch::Result> files;
     files.reserve(12);
@@ -484,7 +492,7 @@ TEST(SpotlightResultsTest, CollapseSectionWithSelectionFallsBackToFirstRow)
     EXPECT_EQ(model.RowKey(model.Selected()), L"C:\\docs\\my_doc_0");
 }
 
-TEST(SpotlightResultsTest, MoveTargetSkipsHeadersAndClamps)
+TEST_F(SpotlightResultsTest, MoveTargetSkipsHeadersAndClamps)
 {
     const std::vector<CatalogApp> catalog = {
         MakeCatalogApp(L"Alpha", L"app.a", false),
@@ -516,7 +524,7 @@ TEST(SpotlightResultsTest, MoveTargetSkipsHeadersAndClamps)
     EXPECT_EQ(empty.MoveTarget(1), -1);
 }
 
-TEST(SpotlightResultsTest, SelectAndMoveTargetDoNotMutateRows)
+TEST_F(SpotlightResultsTest, SelectAndMoveTargetDoNotMutateRows)
 {
     const std::vector<CatalogApp> catalog = {
         MakeCatalogApp(L"Alpha", L"app.a", false),
@@ -542,7 +550,7 @@ TEST(SpotlightResultsTest, SelectAndMoveTargetDoNotMutateRows)
     }
 }
 
-TEST(SpotlightResultsTest, ShownCountAndFormatCount)
+TEST_F(SpotlightResultsTest, ShownCountAndFormatCount)
 {
     const std::vector<CatalogApp> catalog = {
         MakeCatalogApp(L"Alpha", L"app.a", false),
@@ -562,7 +570,7 @@ TEST(SpotlightResultsTest, ShownCountAndFormatCount)
     EXPECT_EQ(FormatCount(1234567), L"1,234,567");
 }
 
-TEST(SpotlightResultsTest, MatchAppsPrefixPartitionAndSystemDeduplication)
+TEST_F(SpotlightResultsTest, MatchAppsPrefixPartitionAndSystemDeduplication)
 {
     const std::vector<CatalogApp> catalog = {
         MakeCatalogApp(L"My Task Tool", L"app.mytask", false),
@@ -581,7 +589,7 @@ TEST(SpotlightResultsTest, MatchAppsPrefixPartitionAndSystemDeduplication)
     EXPECT_EQ(model.At(4).title, L"Other Task");
 }
 
-TEST(SpotlightResultsTest, FileResultsSplitsPathAndUsesNamer)
+TEST_F(SpotlightResultsTest, FileResultsSplitsPathAndUsesNamer)
 {
     Results model;
     model.SetQuery(L"p", Scope::Files, {}, {});
@@ -604,7 +612,7 @@ TEST(SpotlightResultsTest, FileResultsSplitsPathAndUsesNamer)
     EXPECT_EQ(model.At(plainRow).detail, L"[]");
 }
 
-TEST(SpotlightResultsTest, FilesScopeSourceWslMatchesWslPrefix)
+TEST_F(SpotlightResultsTest, FilesScopeSourceWslMatchesWslPrefix)
 {
     const std::vector<CatalogApp> catalog = {MakeCatalogApp(L"FooApp", L"app.foo", false)};
     const std::vector<filesearch::Result> wslFiles = {MakeFile(L"\\\\wsl.localhost\\Ubuntu\\home\\alice\\foo.conf")};
@@ -640,7 +648,7 @@ TEST(SpotlightResultsTest, FilesScopeSourceWslMatchesWslPrefix)
     ASSERT_NE(FindHeader(byChip, L"Documents"), nullptr);
 }
 
-TEST(SpotlightResultsTest, FilesScopeSourceWindowsAndAllScopeSourceIsolation)
+TEST_F(SpotlightResultsTest, FilesScopeSourceWindowsAndAllScopeSourceIsolation)
 {
     const std::vector<CatalogApp> catalog = {MakeCatalogApp(L"ReportTool", L"app.report", false)};
 
