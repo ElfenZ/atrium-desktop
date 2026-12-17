@@ -178,16 +178,21 @@ bool EncodeDibBytesToPng(IWICImagingFactory* wic, const uint8_t* dib, size_t dib
     outPng.clear();
     outW = 0;
     outH = 0;
+    std::vector<uint8_t> bmp;
+    return BuildBmpFileFromDib(dib, dibSize, bmp) && EncodeImageToPng(wic, bmp.data(), bmp.size(), outPng, outW, outH);
+}
+
+bool EncodeImageToPng(IWICImagingFactory* wic, const uint8_t* bytes, size_t size, std::vector<uint8_t>& outPng, int& outW, int& outH)
+{
+    outPng.clear();
+    outW = 0;
+    outH = 0;
     if (!wic)
         return false;
-    std::vector<uint8_t> bmp;
-    if (!BuildBmpFileFromDib(dib, dibSize, bmp))
-        return false;
-
     winrt::com_ptr<IWICStream> inStream;
     if (FAILED(wic->CreateStream(inStream.put())))
         return false;
-    if (FAILED(inStream->InitializeFromMemory(bmp.data(), static_cast<DWORD>(bmp.size()))))
+    if (FAILED(inStream->InitializeFromMemory(const_cast<BYTE*>(bytes), static_cast<DWORD>(size))))
         return false;
     winrt::com_ptr<IWICBitmapDecoder> decoder;
     if (FAILED(wic->CreateDecoderFromStream(inStream.get(), nullptr, WICDecodeMetadataCacheOnLoad, decoder.put())))

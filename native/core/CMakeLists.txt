@@ -167,6 +167,7 @@ add_library(atrium_core_lib STATIC
     ui/now_playing_card.cpp
     ui/sidebar.cpp
     ui/sidebar_input.cpp
+    ui/sidebar_items.cpp
     ui/sidebar_model.cpp
     ui/sidebar_paint.cpp
     ui/spotlight.cpp

@@ -23,6 +23,9 @@ const wchar_t* SectionTitle(sidebar::Section sec)
     return L"";
 }
 
+// The room `count` hover actions take at the end of a row.
+float ActionsWidth(size_t count) { return static_cast<float>(count) * design::kControlIconButtonSmall + static_cast<float>(count - 1) * sidebar::kActionGap; }
+
 Icon ClipKindIcon(clipboard::ItemKind kind)
 {
     if (kind == clipboard::ItemKind::Image)
@@ -84,7 +87,8 @@ void Sidebar::Paint(Canvas& c)
         c.Fill(D2D1::RectF(panelLeft_, 0.f, panelLeft_ + w_, h_), radius_, t.panel);
 
     headerActionRects_ = {};
-    clipEmptyActionRect_.reset();
+    emptyActionRects_ = {};
+    search_.Paint(c, t, SearchRect());
 
     for (size_t i = 0; i < sidebar::kSectionCount; ++i) {
         const auto& sr = layout_.sections[i];
@@ -94,53 +98,76 @@ void Sidebar::Paint(Canvas& c)
         PaintSectionHeader(c, t, sec);
         if (sr.collapsed || sr.body.bottom - sr.body.top <= 1.f)
             continue;
+        // What a confirming "Clear" would take away dims (DESIGN §9).
+        const float dim = states_.Hover(c, L"dim:" + std::to_wstring(i), confirmSec_ == static_cast<int>(i));
+        c.BeginGroup(1.f - 0.4f * dim, 1.f, 0.f, 0.f);
         if (sec == sidebar::Section::Clipboard)
             PaintClipboardBody(c, t, sr.body);
         else if (sec == sidebar::Section::Recent)
             PaintRecentBody(c, t, sr.body);
         else
             PaintShelfBody(c, t, sr.body);
+        c.EndGroup();
     }
     PaintSplitters(c, t);
     c.EndGroup();
+    if (clipboard_)
+        RequestThumbnails();
 }
 
 void Sidebar::PaintSectionHeader(Canvas& c, const Theme& t, sidebar::Section sec)
 {
     const size_t i = static_cast<size_t>(sec);
-    const D2D1_RECT_F& r = layout_.sections[i].header;
+    const D2D1_RECT_F& full = layout_.sections[i].header;
+    const D2D1_RECT_F r = D2D1::RectF(full.left, full.top, full.right, full.top + sidebar::kHeaderH);
     const bool collapsed = layout_.sections[i].collapsed;
     const float midY = (r.top + r.bottom) * 0.5f;
 
     const std::wstring title = SectionTitle(sec);
-    const size_t count = sec == sidebar::Section::Clipboard ? clipSnap_.items.size() : sec == sidebar::Section::Recent ? recentEntries_.size() : 0u;
-    const std::wstring countStr = std::to_wstring(count);
+    const std::wstring summary = HeaderSummary(sec);
     const float titleW = c.TextWidth(title, design::kTypeFootnote, DWRITE_FONT_WEIGHT_SEMI_BOLD);
-    const float countW = c.TextWidth(countStr, design::kTypeFootnote);
-
     const kit::State hdrState = states_.Of(c, L"hdr:" + std::to_wstring(i), headerHover_ == static_cast<int>(i));
     const D2D1_COLOR_F titleColor = kit::Mix(t.subtext, t.text, hdrState.hover);
     c.Text(title, D2D1::RectF(r.left, r.top, r.left + titleW + 2.f, r.bottom), design::kTypeFootnote, titleColor, DWRITE_FONT_WEIGHT_SEMI_BOLD);
-    c.Text(countStr, D2D1::RectF(r.left + titleW + design::kSpaceXs, r.top, r.left + titleW + design::kSpaceXs + countW + 2.f, r.bottom), design::kTypeFootnote,
-           t.faint);
 
     const float chevLeft = r.right - design::kIconSmBox;
+    float summaryRight = chevLeft - design::kSpaceXs;
+    if (!SectionEmpty(sec)) {
+        const bool confirming = confirmSec_ == static_cast<int>(i);
+        const std::wstring label = confirming ? Tr(L"Confirm clear") : Tr(L"Clear", L"sidebar");
+        const kit::Style style = confirming ? kit::Style::Destructive : kit::Style::Plain;
+        const float bw = kit::ButtonWidth(c, label, std::nullopt, true, style);
+        const float bh = design::kControlButtonHeightSmall;
+        const D2D1_RECT_F br = D2D1::RectF(chevLeft - design::kSpaceXs - bw, midY - bh * 0.5f, chevLeft - design::kSpaceXs, midY + bh * 0.5f);
+        headerActionRects_[i] = br;
+        summaryRight = br.left - design::kSpaceXs;
+        kit::Button(c, t, br, label, std::nullopt, style, states_.Of(c, L"hdract:" + std::to_wstring(i), headerActionHover_ == static_cast<int>(i)));
+        if (confirming) {
+            const wchar_t* note = sec == sidebar::Section::Clipboard ?
+                                      (options_.atriumClipboard ? L"All saved clipboard history is deleted." : L"Your Win+V history is cleared too.") :
+                                  sec == sidebar::Section::Recent ? L"File Explorer's 'Recent' is cleared too. Your files are not affected." :
+                                                                    L"Everything on the Shelf is removed. Your files are not affected.";
+            c.Text(Tr(note), D2D1::RectF(r.left, r.bottom, r.right, full.bottom - design::kSpaceXs), design::kTypeFootnote, t.subtext);
+        }
+    }
+    c.Text(summary, D2D1::RectF(r.left + titleW + design::kSpaceXs, r.top, summaryRight, r.bottom), design::kTypeFootnote, t.faint);
+
     const D2D1_RECT_F chevRect = D2D1::RectF(chevLeft, midY - design::kIconSmBox * 0.5f, r.right, midY + design::kIconSmBox * 0.5f);
     const float chevCx = (chevRect.left + chevRect.right) * 0.5f;
     const float chevCy = (chevRect.top + chevRect.bottom) * 0.5f;
     c.BeginGroup(1.f, 1.f, chevCx, chevCy, 0.f, 0.f, collapsed ? kChevronAngleCollapsed : 0.f);
     c.Icon(Icon::ChevronDown, chevRect, kIconSm, titleColor);
     c.EndGroup();
+}
 
-    if (sec == sidebar::Section::Clipboard && clipSnap_.status == clipboard::Status::Ok && !clipSnap_.items.empty()) {
-        const std::wstring label = Tr(L"Clear", L"sidebar");
-        const float bw = kit::ButtonWidth(c, label, std::nullopt, true, kit::Style::Plain);
-        const float bh = design::kControlButtonHeightSmall;
-        const D2D1_RECT_F br = D2D1::RectF(chevLeft - design::kSpaceXs - bw, midY - bh * 0.5f, chevLeft - design::kSpaceXs, midY + bh * 0.5f);
-        headerActionRects_[i] = br;
-        const kit::State bs = states_.Of(c, L"hdract:" + std::to_wstring(i), headerActionHover_ == static_cast<int>(i));
-        kit::Button(c, t, br, label, std::nullopt, kit::Style::Plain, bs);
-    }
+bool Sidebar::PaintEmpty(Canvas& c, const Theme& t, sidebar::Section sec, const D2D1_RECT_F& body, const kit::EmptyContent& e)
+{
+    const size_t i = static_cast<size_t>(sec);
+    const kit::State bs = states_.Of(c, L"empty:" + std::to_wstring(i), emptyActionHover_ == static_cast<int>(i));
+    const std::optional<D2D1_RECT_F> action = kit::EmptyState(c, t, body, e, bs);
+    if (!e.action.empty())
+        emptyActionRects_[i] = action;
+    return true;
 }
 
 void Sidebar::BeginSectionScrollFade(Canvas& c, const D2D1_RECT_F& body, size_t secIdx, bool& faded) const
@@ -167,48 +194,40 @@ void Sidebar::BeginSectionScrollFade(Canvas& c, const D2D1_RECT_F& body, size_t 
 
 void Sidebar::PaintClipboardBody(Canvas& c, const Theme& t, const D2D1_RECT_F& body)
 {
-    constexpr size_t kSec = static_cast<size_t>(sidebar::Section::Clipboard);
-    c.Clip(body);
-    if (clipSnap_.status == clipboard::Status::Disabled) {
-        const kit::State bs = states_.Of(c, L"clipEmptyBtn", clipEmptyBtnHover_);
-        clipEmptyActionRect_ = kit::EmptyState(c, t, body, {Icon::Clipboard, Tr(L"Windows clipboard history is off"), {}, Tr(L"Open system settings")}, bs);
-        c.Unclip();
-        return;
-    }
-    if (clipSnap_.status == clipboard::Status::AccessDenied) {
-        const kit::State bs = states_.Of(c, L"clipEmptyBtn", clipEmptyBtnHover_);
-        clipEmptyActionRect_ = kit::EmptyState(c, t, body,
-                                               {Icon::Clipboard, Tr(L"Could not read clipboard history"),
-                                                Tr(L"Open Windows Settings to check clipboard permissions."), Tr(L"Open system settings")},
-                                               bs);
-        c.Unclip();
+    constexpr auto kSec = sidebar::Section::Clipboard;
+    if (clipSnap_.status != clipboard::Status::Ok) {
+        const bool off = clipSnap_.status == clipboard::Status::Disabled;
+        PaintEmpty(c, t, kSec, body,
+                   {Icon::Clipboard, Tr(off ? L"Windows clipboard history is off" : L"Could not read clipboard history"),
+                    off ? std::wstring() : Tr(L"Open Windows Settings to check clipboard permissions."), Tr(L"Open Windows Settings")});
         return;
     }
     if (clipCards_.empty()) {
-        kit::EmptyState(c, t, body, {Icon::Clipboard, Tr(L"Copied items appear here"), {}, {}});
-        c.Unclip();
+        PaintEmpty(c, t, kSec, body,
+                   {query_.empty() ? Icon::Clipboard : Icon::Search, Tr(query_.empty() ? L"Copied items appear here" : L"No matches"), {}, {}});
         return;
     }
-
+    const size_t idx = static_cast<size_t>(kSec);
+    c.Clip(body);
     bool faded = false;
-    BeginSectionScrollFade(c, body, kSec, faded);
+    BeginSectionScrollFade(c, body, idx, faded);
     for (size_t i = 0; i < clipCards_.size(); ++i) {
         const ClipCard& card = clipCards_[i];
-        const float y = body.top + card.y - scroll_[kSec];
+        const float y = body.top + card.y - scroll_[idx];
         if (y + card.h >= body.top && y <= body.bottom)
             PaintClipboardCard(c, t, i, card, y);
     }
     if (faded)
         c.EndFade();
     c.Unclip();
-    PaintScrollbar(c, t, kSec, body);
+    PaintScrollbar(c, t, idx, body);
 }
 
 void Sidebar::PaintClipboardCard(Canvas& c, const Theme& t, size_t idx, const ClipCard& card, float y)
 {
     const D2D1_RECT_F& body = layout_.sections[static_cast<size_t>(sidebar::Section::Clipboard)].body;
     const D2D1_RECT_F r = D2D1::RectF(body.left, y, body.right, y + card.h);
-    const bool hovered = clipCardHover_ == static_cast<int>(idx);
+    const bool hovered = hover_.sec == static_cast<int>(sidebar::Section::Clipboard) && hover_.index == static_cast<int>(idx);
     const kit::State cardState = states_.Of(c, L"cc:" + std::to_wstring(idx), hovered);
     c.Fill(r, sidebar::kCardRadius, kit::Mix(t.card, t.cardHot, cardState.hover));
 
@@ -230,57 +249,61 @@ void Sidebar::PaintClipboardCard(Canvas& c, const Theme& t, size_t idx, const Cl
     } else if (item.kind == clipboard::ItemKind::Files) {
         const D2D1_RECT_F iconRect = D2D1::RectF(contentL, contentT, contentL + design::kIconXlBox, contentT + design::kIconXlBox);
         if (!item.files.empty())
-            PaintFileIcon(c, t, item.files.front(), iconRect);
+            PaintFileIcon(c, t, item.files.front(), iconRect, iconPx_);
         else
             c.Icon(Icon::File, iconRect, kIconLg, t.subtext);
         const float tx = iconRect.right + design::kSpaceM;
-        c.Text(card.fileTitle, D2D1::RectF(tx, contentT, contentR - (hovered ? 28.f : 0.f), contentT + design::kTypeBodyLine), design::kTypeBody, t.text);
+        c.Text(card.fileTitle, D2D1::RectF(tx, contentT, contentR, contentT + design::kTypeBodyLine), design::kTypeBody, t.text);
         if (!card.fileFolder.empty())
             c.Text(card.fileFolder, D2D1::RectF(tx, contentT + design::kTypeBodyLine - 2.f, contentR, contentT + card.contentH), design::kTypeFootnote,
                    t.subtext);
     } else {
         const D2D1_RECT_F textRect = D2D1::RectF(contentL, contentT, contentR, contentT + card.contentH);
         c.Clip(textRect);
-        c.Text(item.text, textRect, design::kTypeBody, t.text, DWRITE_FONT_WEIGHT_NORMAL, 0, true);
+        c.Text(card.text, textRect, design::kTypeBody, t.text, DWRITE_FONT_WEIGHT_NORMAL, 0, true);
         c.Unclip();
     }
 
     const float metaTop = contentT + card.contentH + design::kSpaceS;
+    const Hit self{static_cast<int>(sidebar::Section::Clipboard), static_cast<int>(idx)};
+    const float metaRight = hovered ? contentR - ActionsWidth(ActionsOf(self).size()) - design::kSpaceS : contentR;
     const D2D1_RECT_F kindIcon = D2D1::RectF(contentL, metaTop, contentL + design::kIconSmBox, metaTop + design::kTypeFootnoteLine);
     c.Icon(ClipKindIcon(item.kind), kindIcon, kIconSm, t.subtext);
-    c.Text(card.metaText, D2D1::RectF(kindIcon.right + design::kSpaceXs, metaTop, contentR, metaTop + design::kTypeFootnoteLine), design::kTypeFootnote,
+    c.Text(card.metaText, D2D1::RectF(kindIcon.right + design::kSpaceXs, metaTop, metaRight, metaTop + design::kTypeFootnoteLine), design::kTypeFootnote,
            t.subtext);
-
     if (hovered) {
-        const D2D1_RECT_F delRect = DeleteButtonRect(r);
-        const D2D1_POINT_2F centre{(delRect.left + delRect.right) * 0.5f, (delRect.top + delRect.bottom) * 0.5f};
-        const kit::State ds = states_.Of(c, L"cdel:" + std::to_wstring(idx), clipDeleteHover_);
-        kit::IconButton(c, t, centre, design::kControlIconButtonSmall, Icon::Trash, kit::Style::Tinted, ds);
+        float right = 0, midY = 0;
+        ActionAnchor(self, right, midY);
+        PaintActions(c, t, self, right, midY);
     }
 }
 
 void Sidebar::PaintRecentBody(Canvas& c, const Theme& t, const D2D1_RECT_F& body)
 {
-    constexpr size_t kSec = static_cast<size_t>(sidebar::Section::Recent);
-    c.Clip(body);
-    if (recentRows_.empty()) {
-        kit::EmptyState(c, t, body, {Icon::History, Tr(L"Recently opened files appear here"), {}, {}});
-        c.Unclip();
+    constexpr auto kSec = sidebar::Section::Recent;
+    if (!recent_.enabled) {
+        PaintEmpty(c, t, kSec, body, {Icon::History, Tr(L"Windows is not keeping recently opened items"), {}, Tr(L"Open Windows Settings")});
         return;
     }
-
+    if (recentRows_.empty()) {
+        PaintEmpty(c, t, kSec, body,
+                   {query_.empty() ? Icon::History : Icon::Search, Tr(query_.empty() ? L"Recently opened files appear here" : L"No matches"), {}, {}});
+        return;
+    }
+    const size_t idx = static_cast<size_t>(kSec);
+    c.Clip(body);
     bool faded = false;
-    BeginSectionScrollFade(c, body, kSec, faded);
+    BeginSectionScrollFade(c, body, idx, faded);
     for (size_t i = 0; i < recentRows_.size(); ++i) {
         const RecentRow& row = recentRows_[i];
-        const float y = body.top + row.y - scroll_[kSec];
+        const float y = body.top + row.y - scroll_[idx];
         if (y + row.h >= body.top && y <= body.bottom)
             PaintRecentRow(c, t, i, row, y);
     }
     if (faded)
         c.EndFade();
     c.Unclip();
-    PaintScrollbar(c, t, kSec, body);
+    PaintScrollbar(c, t, idx, body);
 }
 
 void Sidebar::PaintRecentRow(Canvas& c, const Theme& t, size_t idx, const RecentRow& row, float y)
@@ -291,7 +314,8 @@ void Sidebar::PaintRecentRow(Canvas& c, const Theme& t, size_t idx, const Recent
         return;
     }
 
-    const bool hovered = recentRowHover_ == static_cast<int>(idx);
+    const Hit self{static_cast<int>(sidebar::Section::Recent), static_cast<int>(idx)};
+    const bool hovered = hover_.sec == self.sec && hover_.index == self.index;
     const kit::State rs = states_.Of(c, L"rr:" + std::to_wstring(idx), hovered);
     const D2D1_RECT_F plate = D2D1::RectF(body.left, y + 1.f, body.right, y + row.h - 1.f);
     kit::Row(c, t, plate, sidebar::kCardRadius, {}, rs);
@@ -299,37 +323,97 @@ void Sidebar::PaintRecentRow(Canvas& c, const Theme& t, size_t idx, const Recent
     const float mid = y + row.h * 0.5f;
     const float iconL = body.left + design::kSpaceS;
     const D2D1_RECT_F iconRect = D2D1::RectF(iconL, mid - design::kIconXlBox * 0.5f, iconL + design::kIconXlBox, mid + design::kIconXlBox * 0.5f);
-    PaintFileIcon(c, t, row.path, iconRect);
+    PaintFileIcon(c, t, row.path, iconRect, iconPx_);
 
     const float textL = iconRect.right + design::kSpaceM;
-    const float textR = body.right - (hovered ? 36.f : design::kSpaceS);
+    const float textR = body.right - design::kSpaceS - (hovered ? ActionsWidth(ActionsOf(self).size()) + design::kSpaceS : 0.f);
     const float half = (design::kTypeBodyLine + design::kTypeFootnoteLine) * 0.5f;
     c.Text(row.title, D2D1::RectF(textL, mid - half, textR, mid), design::kTypeBody, t.text);
     c.Text(row.subtitle, D2D1::RectF(textL, mid, textR, mid + half), design::kTypeFootnote, t.subtext);
 
     if (hovered) {
-        const D2D1_RECT_F revRect = RevealButtonRect(y, body.right);
-        const D2D1_POINT_2F centre{(revRect.left + revRect.right) * 0.5f, (revRect.top + revRect.bottom) * 0.5f};
-        const kit::State bState = states_.Of(c, L"rrev:" + std::to_wstring(idx), recentRevealHover_);
-        kit::IconButton(c, t, centre, design::kControlIconButtonSmall, Icon::FolderOpen, kit::Style::Tinted, bState);
+        float right = 0, midY = 0;
+        ActionAnchor(self, right, midY);
+        PaintActions(c, t, self, right, midY);
     }
 }
 
 void Sidebar::PaintShelfBody(Canvas& c, const Theme& t, const D2D1_RECT_F& body)
 {
-    c.Clip(body);
-    const float boxH = std::max(48.f, body.bottom - body.top - design::kSpaceXs);
-    const D2D1_RECT_F box = D2D1::RectF(body.left + 0.5f, body.top + 0.5f, body.right - 0.5f, body.top + boxH - 0.5f);
-    c.StrokeDashed(box, sidebar::kCardRadius, t.border, 1.f, 4.f, 3.f);
+    constexpr auto kSec = sidebar::Section::Shelf;
+    const size_t idx = static_cast<size_t>(kSec);
+    const float lit = states_.Hover(c, L"shelfdrop", dropHover_);
+    if (shelfTiles_.empty() && !query_.empty()) {
+        PaintEmpty(c, t, kSec, body, {Icon::Search, Tr(L"No matches"), {}, {}});
+        return;
+    }
+    if (shelfTiles_.empty()) {
+        c.Clip(body);
+        const float boxH = std::max(48.f, body.bottom - body.top - design::kSpaceXs);
+        const D2D1_RECT_F box = D2D1::RectF(body.left + 0.5f, body.top + 0.5f, body.right - 0.5f, body.top + boxH - 0.5f);
+        c.StrokeDashed(box, sidebar::kCardRadius, t.border, 1.f, 4.f, 3.f);
+        const float cy = (box.top + box.bottom) * 0.5f;
+        const float totalH = design::kIconLgBox + design::kSpaceXs + design::kTypeFootnoteLine;
+        const float top = cy - totalH * 0.5f;
+        c.Icon(Icon::Inbox, D2D1::RectF(box.left, top, box.right, top + design::kIconLgBox), kIconLg, t.faint);
+        c.Text(Tr(L"Drop here to hold"),
+               D2D1::RectF(box.left + design::kSpaceM, top + design::kIconLgBox + design::kSpaceXs, box.right - design::kSpaceM, top + totalH),
+               design::kTypeFootnote, t.subtext, DWRITE_FONT_WEIGHT_NORMAL, 1);
+        c.Unclip();
+    } else {
+        c.Clip(body);
+        bool faded = false;
+        BeginSectionScrollFade(c, body, idx, faded);
+        for (size_t i = 0; i < shelfTiles_.size(); ++i) {
+            const D2D1_RECT_F r = sidebar::ShelfTileRect(i, body.left, body.top - scroll_[idx]);
+            if (r.bottom >= body.top && r.top <= body.bottom)
+                PaintShelfTile(c, t, i, r);
+        }
+        if (faded)
+            c.EndFade();
+        c.Unclip();
+        PaintScrollbar(c, t, idx, body);
+    }
+    // Something dragged over the sidebar: the Shelf takes it.
+    if (lit > 0.01f)
+        c.Stroke(D2D1::RectF(body.left - 1.f, body.top - 1.f, body.right + 1.f, body.bottom + 1.f), sidebar::kCardRadius + 1.f, kit::Alpha(t.accent, lit), 2.f);
+}
 
-    const float cy = (box.top + box.bottom) * 0.5f;
-    const float totalH = design::kIconLgBox + design::kSpaceXs + design::kTypeFootnoteLine;
-    const float top = cy - totalH * 0.5f;
-    c.Icon(Icon::Inbox, D2D1::RectF(box.left, top, box.right, top + design::kIconLgBox), kIconLg, t.faint);
-    c.Text(Tr(L"Drop here to hold"),
-           D2D1::RectF(box.left + design::kSpaceM, top + design::kIconLgBox + design::kSpaceXs, box.right - design::kSpaceM, top + totalH),
-           design::kTypeFootnote, t.subtext, DWRITE_FONT_WEIGHT_NORMAL, 1);
-    c.Unclip();
+void Sidebar::PaintShelfTile(Canvas& c, const Theme& t, size_t idx, D2D1_RECT_F r)
+{
+    const Hit self{static_cast<int>(sidebar::Section::Shelf), static_cast<int>(idx)};
+    const bool hovered = hover_.sec == self.sec && hover_.index == self.index;
+    kit::Row(c, t, r, sidebar::kCardRadius, {}, states_.Of(c, L"st:" + std::to_wstring(idx), hovered));
+    const shelf::Item& item = shelf_.Items()[shelfTiles_[idx].itemIndex];
+    if (item.missing)
+        c.BeginGroup(0.4f, 1.f, 0.f, 0.f);
+    const float cx = (r.left + r.right) * 0.5f;
+    const float iconTop = r.top + design::kSpaceXs;
+    PaintFileIcon(c, t, item.path, D2D1::RectF(cx - sidebar::kShelfIcon * 0.5f, iconTop, cx + sidebar::kShelfIcon * 0.5f, iconTop + sidebar::kShelfIcon),
+                  shelfIconPx_);
+    const float nameTop = iconTop + sidebar::kShelfIcon + design::kSpaceXs;
+    c.Text(shelfTiles_[idx].name, D2D1::RectF(r.left + design::kSpaceXs, nameTop, r.right - design::kSpaceXs, nameTop + design::kTypeFootnoteLine),
+           design::kTypeFootnote, t.text, DWRITE_FONT_WEIGHT_NORMAL, 1);
+    if (item.missing)
+        c.EndGroup();
+    if (hovered) {
+        float right = 0, midY = 0;
+        ActionAnchor(self, right, midY);
+        PaintActions(c, t, self, right, midY);
+    }
+}
+
+void Sidebar::PaintActions(Canvas& c, const Theme& t, const Hit& item, float right, float midY)
+{
+    const std::vector<Action> actions = ActionsOf(item);
+    const float d = item.sec == static_cast<int>(sidebar::Section::Shelf) ? sidebar::kShelfRemove : design::kControlIconButtonSmall;
+    const std::wstring key = std::to_wstring(item.sec) + L":" + std::to_wstring(item.index) + L":";
+    for (size_t slot = 0; slot < actions.size(); ++slot) {
+        const D2D1_RECT_F a = sidebar::ActionRect(right, midY, slot);
+        const Icon icon = actions[slot] == Action::Remove ? Icon::X : actions[slot] == Action::Shelve ? Icon::Inbox : Icon::FolderOpen;
+        const bool hot = hover_.sec == item.sec && hover_.index == item.index && hover_.action == actions[slot];
+        kit::IconButton(c, t, {a.right - d * 0.5f, midY}, d, icon, kit::Style::Tinted, states_.Of(c, L"act:" + key + std::to_wstring(slot), hot));
+    }
 }
 
 void Sidebar::PaintSplitters(Canvas& c, const Theme& t)
@@ -368,28 +452,21 @@ void Sidebar::PaintScrollbar(Canvas& c, const Theme& t, size_t secIdx, const D2D
     kit::Scrollbar(c, t, body.right + sidebar::kPad, thumbTop, thumbH, vis, dragging, s);
 }
 
-void Sidebar::PaintFileIcon(Canvas& c, const Theme& t, const std::wstring& path, D2D1_RECT_F at)
+void Sidebar::PaintFileIcon(Canvas& c, const Theme& t, const std::wstring& path, D2D1_RECT_F at, int px)
 {
-    const int px = std::max(16, iconPx_);
-    const std::wstring key = L"sbf|" + path + L"|" + std::to_wstring(px);
-    if (c.Cached(key)) {
-        c.Image(key, IconImage{}, at);
+    const std::wstring key = path + L"|" + std::to_wstring(px);
+    if (c.Cached(L"sbf|" + key)) {
+        c.Image(L"sbf|" + key, IconImage{}, at);
         return;
     }
-    if (auto it = fileIcons_.find(path); it != fileIcons_.end()) {
-        if (it->second.px == px) {
-            if (!it->second.image.Empty()) {
-                c.Image(key, it->second.image, at);
-                return;
-            }
-            c.Icon(Icon::File, at, kIconLg, t.subtext);
-            return;
-        }
-        surface_.ForgetImage(L"sbf|" + path + L"|" + std::to_wstring(it->second.px));
-        fileIcons_.erase(it);
+    const auto it = fileIcons_.find(key);
+    if (it == fileIcons_.end())
+        WantIcon(path, px);
+    else if (!it->second.Empty()) {
+        c.Image(L"sbf|" + key, it->second, at);
+        return;
     }
-    WantIcon(path);
-    c.Icon(Icon::File, at, kIconLg, t.subtext);
+    c.Icon(Icon::File, at, at.right - at.left > 40.f ? kIconXl : kIconLg, t.subtext);
 }
 
 } // namespace atrium

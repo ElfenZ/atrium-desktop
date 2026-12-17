@@ -8,6 +8,7 @@
 #include <array>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace atrium::sidebar {
@@ -32,6 +33,13 @@ inline constexpr float kRecentGroupH = design::kRowXs; // 32
 inline constexpr float kShelfTileW = 82.f;
 inline constexpr float kShelfTileH = 96.f;
 inline constexpr float kShelfTileGap = design::kSpaceS; // 8
+inline constexpr size_t kShelfColumns = 4;               // 4 × 82 + 3 × 8 = 352
+inline constexpr float kShelfIcon = 56.f;
+inline constexpr float kShelfRemove = 20.f;
+inline constexpr float kSearchH = design::kControlFieldHeight; // 40
+inline constexpr float kSearchGap = design::kSpaceM;           // 12
+inline constexpr float kActionGap = design::kSpaceXs;          // 4
+inline constexpr float kConfirmNoteH = design::kTypeFootnoteLine + design::kSpaceXs; // the consequence under a confirming header
 inline constexpr float kShelfMinBodyH = kShelfTileH + design::kSpaceS; // 104: one row of tiles + bottom air
 inline constexpr float kMinBodyH = 64.f;
 inline constexpr float kFadeH = 16.f;
@@ -44,6 +52,7 @@ struct SectionConfig {
     std::array<bool, kSectionCount> enabled{true, true, true};
     std::array<bool, kSectionCount> collapsed{false, false, false};
     std::array<float, kSectionCount> weights = kDefaultWeights;
+    std::array<float, kSectionCount> headerExtra{}; // a header taller than kHeaderH (the in-place confirmation's note)
 };
 
 struct SectionRects {
@@ -69,6 +78,14 @@ struct Layout {
 float MinBodyHeight(Section section);
 Layout ComputeLayout(const SectionConfig& cfg, float left, float top, float width, float totalH);
 std::array<float, kSectionCount> DragSplitter(const SectionConfig& cfg, const Layout& layout, size_t splitterIndex, float deltaY);
+
+// Case-, width- and kana-insensitive substring match; an empty query matches everything.
+bool MatchesQuery(std::wstring_view text, std::wstring_view query);
+// The hover actions' buttons, right to left from `right`, centred on `midY` (slot 0 is the rightmost).
+D2D1_RECT_F ActionRect(float right, float midY, size_t slot);
+// Shelf's grid: the tile at `index`, and the height of `count` tiles.
+D2D1_RECT_F ShelfTileRect(size_t index, float left, float top);
+float ShelfContentHeight(size_t count);
 
 enum class RecentGroup : uint8_t { Today = 0, Yesterday = 1, ThisWeek = 2, Earlier = 3 };
 

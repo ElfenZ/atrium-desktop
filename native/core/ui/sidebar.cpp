@@ -9,6 +9,7 @@
 #include "shell/shell_icon.h"
 #include "shell/shell_launch.h"
 #include "shell/shell_taskbar.h"
+#include "shell/shelf_store.h"
 
 #include <shlobj.h>
 
@@ -18,101 +19,106 @@
 
 namespace atrium {
 
-namespace {
-
-void RevealInFolder(const std::wstring& path)
-{
-    PIDLIST_ABSOLUTE item = nullptr;
-    if (SUCCEEDED(SHParseDisplayName(path.c_str(), nullptr, &item, 0, nullptr)) && item) {
-        SHOpenFolderAndSelectItems(item, 0, nullptr, 0);
-        CoTaskMemFree(item);
-    }
-}
-
-std::wstring FolderLeafName(const std::wstring& folder)
-{
-    if (folder.empty())
-        return {};
-    std::wstring trimmed = folder;
-    while (trimmed.size() > 3 && (trimmed.back() == L'\\' || trimmed.back() == L'/'))
-        trimmed.pop_back();
-    const size_t slash = trimmed.find_last_of(L"\\/");
-    if (slash == std::wstring::npos || slash + 1 >= trimmed.size())
-        return trimmed;
-    return trimmed.substr(slash + 1);
-}
-
-std::wstring ClipMetaText(const clipboard::Item& item, const std::wstring& timeText)
-{
-    if (item.kind == clipboard::ItemKind::Image)
-        return TrFormat(L"%s · %s", Tr(L"Image"), timeText.c_str());
-    if (item.kind == clipboard::ItemKind::Files) {
-        if (item.files.size() > 1)
-            return TrFormat(L"%s · %d", Tr(L"Files"), static_cast<int>(item.files.size()));
-        return TrFormat(L"%s · %s", Tr(L"File"), timeText.c_str());
-    }
-    return TrFormat(L"%s · %s", Tr(L"Text"), timeText.c_str());
-}
-
-} // namespace
-
-Sidebar::Sidebar(HINSTANCE instance) : surface_(instance, L"Atrium Sidebar", true)
+Sidebar::Sidebar(HINSTANCE instance) : surface_(instance, L"Atrium Sidebar", true), search_(surface_, kSearchCaretTimer, {})
 {
     surface_.SetMaterial(MaterialSurface::Global);
     surface_.paint = [this](Canvas& c) { Paint(c); };
     surface_.message = [this](UINT m, WPARAM w, LPARAM l, LRESULT& r) { return Message(m, w, l, r); };
     surface_.onDismiss = [this] { Close(); };
+    search_.onChanged = [this] {
+        query_ = search_.Text();
+        scroll_ = scrollTarget_ = {};
+        RebuildAll();
+        surface_.Invalidate();
+    };
+    shelf_.Load();
+    dropTarget_ = std::make_unique<drop_target::DropTarget>(
+        surface_.Hwnd(), drop_target::Callbacks{[this](POINT p) { return OnDropOver(p); }, [this](POINT p) { return OnDropOver(p); },
+                                                [this] {
+                                                    dropHover_ = false;
+                                                    surface_.Invalidate();
+                                                },
+                                                [this](POINT p, const std::vector<std::wstring>& paths) { return OnDrop(p, paths); }});
+    recentSizer_ = std::make_unique<file_sizes::SizeCalculator>(surface_.Hwnd(), kRecentSizeMsg);
+    shelfSizer_ = std::make_unique<file_sizes::SizeCalculator>(surface_.Hwnd(), kShelfSizeMsg);
     workerThread_ = std::thread([this, ui = surface_.Hwnd()] { ShellWorker(ui); });
 }
 
 Sidebar::~Sidebar()
 {
-    KillTimer(surface_.Hwnd(), kEdgePollTimer);
-    KillTimer(surface_.Hwnd(), kLeaveCheckTimer);
-    KillTimer(surface_.Hwnd(), kScrollFadeTimer);
-    KillTimer(surface_.Hwnd(), kPasteSendTimer);
+    for (UINT_PTR id : {kEdgePollTimer, kLeaveCheckTimer, kScrollFadeTimer, kPasteSendTimer, kConfirmTimer})
+        KillTimer(surface_.Hwnd(), id);
     if (mouseWatcherToken_ > 0)
         KeyboardHook::Instance().RemoveMouseDownWatcher(std::exchange(mouseWatcherToken_, 0));
-    clipboardWatcher_.reset();
+    dropTarget_.reset();
+    recentSizer_.reset();
+    shelfSizer_.reset();
+    clipboard_.reset();
+    recentWatcher_.reset();
     {
         std::lock_guard lock(workerMu_);
         workerStop_ = true;
         iconJobs_.clear();
         iconResults_.clear();
-        revealJobs_.clear();
+        shellJobs_.clear();
     }
     workerCv_.notify_all();
     if (workerThread_.joinable())
         workerThread_.join();
 }
 
-void Sidebar::Configure(bool enabled, bool onLeft, bool showClipboard, bool showRecent, bool showShelf, bool remoteVisible, float radius)
+void Sidebar::Configure(const Options& o)
 {
-    const bool sideChanged = onLeft_ != onLeft;
-    const bool enabledChanged = enabled_ != enabled;
-    enabled_ = enabled;
-    onLeft_ = onLeft;
-    remoteVisible_ = remoteVisible;
-    radius_ = radius > 0.f ? std::min(radius, sidebar::kRadius) : sidebar::kRadius;
-    config_.enabled = {showClipboard, showRecent, showShelf};
-    if (!showClipboard && !showRecent && !showShelf)
+    const Options was = std::exchange(options_, o);
+    const bool sideChanged = onLeft_ != o.onLeft;
+    onLeft_ = o.onLeft;
+    radius_ = o.radius > 0.f ? std::min(o.radius, sidebar::kRadius) : sidebar::kRadius;
+    config_.enabled = o.sections;
+    if (!o.sections[0] && !o.sections[1] && !o.sections[2])
         config_.enabled[0] = true;
 
-    if (!enabled_) {
+    if (!o.enabled) {
         KillTimer(surface_.Hwnd(), kEdgePollTimer);
         edgeDwell_.Reset();
         edgeMonitor_ = nullptr;
         edgeCooldown_ = false;
-        clipboardWatcher_.reset();
+        clipboard_.reset();
+        recentWatcher_.reset();
         Close(false);
         return;
     }
 
-    if (!clipboardWatcher_) {
-        clipboardWatcher_ = std::make_unique<clipboard::Watcher>(surface_.Hwnd(), kClipboardReadyMsg, kClipboardPasteMsg);
-        clipboardWatcher_->RequestRefresh(std::max(1.f, surface_.Scale()));
+    const bool clipOn = SectionOn(sidebar::Section::Clipboard);
+    if (!clipOn || was.atriumClipboard != o.atriumClipboard)
+        clipboard_.reset();
+    if (clipOn && !clipboard_) {
+        clipSnap_ = {};
+        thumbsAsked_.clear();
+        if (o.atriumClipboard)
+            clipboard_ =
+                std::make_unique<clipboard::AtriumClipboard>(surface_.Hwnd(), kClipboardReadyMsg, kClipboardPasteMsg, o.clipboardLimit, o.clipboardPaused);
+        else
+            clipboard_ = std::make_unique<clipboard::Watcher>(surface_.Hwnd(), kClipboardReadyMsg, kClipboardPasteMsg);
+        clipboard_->RequestRefresh(std::max(1.f, surface_.Scale()));
+    } else if (clipboard_ && o.atriumClipboard) {
+        clipboard_->SetLimit(o.clipboardLimit);
+        clipboard_->SetPaused(o.clipboardPaused);
     }
-    if (enabledChanged || sideChanged) {
+
+    if (SectionOn(sidebar::Section::Recent)) {
+        if (!recentWatcher_)
+            recentWatcher_ = std::make_unique<recent::Watcher>(surface_.Hwnd(), kRecentChangedMsg);
+        {
+            std::lock_guard lock(workerMu_);
+            recentLimit_ = o.recentLimit;
+        }
+        if (was.recentLimit != o.recentLimit || !was.enabled)
+            RequestRecentRefresh();
+    } else {
+        recentWatcher_.reset();
+    }
+
+    if (!was.enabled || sideChanged) {
         edgeDwell_.Reset();
         edgeMonitor_ = nullptr;
         SetTimer(surface_.Hwnd(), kEdgePollTimer, 60, nullptr);
@@ -122,14 +128,14 @@ void Sidebar::Configure(bool enabled, bool onLeft, bool showClipboard, bool show
             Close(false);
             return;
         }
-        UpdateLayout();
+        RebuildAll();
         surface_.Invalidate();
     }
 }
 
 void Sidebar::Open(RECT work, HWND previous, RevealMode mode)
 {
-    if (!enabled_)
+    if (!options_.enabled)
         return;
     KillTimer(surface_.Hwnd(), kPasteSendTimer);
     if (previous && previous != surface_.Hwnd())
@@ -148,6 +154,11 @@ void Sidebar::Open(RECT work, HWND previous, RevealMode mode)
     winW_ = w_ + sidebar::kEdgeMargin;
     panelLeft_ = onLeft_ ? sidebar::kEdgeMargin : 0.f;
     iconPx_ = std::max(16, static_cast<int>(std::lround(design::kIconXlBox * s)));
+    shelfIconPx_ = std::max(16, static_cast<int>(std::lround(sidebar::kShelfIcon * s)));
+    search_.SetPlaceholder(Tr(L"Search"), false);
+    search_.Reset();
+    query_.clear();
+    CancelConfirm();
 
     const LONG topPx = work.top + std::lround(sidebar::kEdgeMargin * s);
     const LONG bottomPx = topPx + std::lround(h_ * s);
@@ -182,11 +193,16 @@ void Sidebar::Open(RECT work, HWND previous, RevealMode mode)
     else
         KillTimer(surface_.Hwnd(), kLeaveCheckTimer);
 
-    if (clipboardWatcher_ && config_.enabled[static_cast<size_t>(sidebar::Section::Clipboard)])
-        clipboardWatcher_->RequestRefresh(s);
-    if (config_.enabled[static_cast<size_t>(sidebar::Section::Recent)])
+    search_.SetFocused(activate);
+    if (clipboard_)
+        clipboard_->RequestRefresh(s);
+    if (SectionOn(sidebar::Section::Recent))
         RequestRecentRefresh();
-    RefreshMetaTimes();
+    if (SectionOn(sidebar::Section::Shelf)) {
+        shelf_.RefreshMissing();
+        ShelfChanged();
+    }
+    RebuildAll();
     surface_.Invalidate();
 }
 
@@ -209,6 +225,8 @@ void Sidebar::Close(bool animate)
             ReleaseCapture();
     }
     KillTimer(surface_.Hwnd(), kLeaveCheckTimer);
+    CancelConfirm();
+    search_.SetFocused(false);
     if (!animate) {
         FinishClose();
         return;
@@ -246,7 +264,8 @@ void Sidebar::PublishGlass(float slideX, float alpha, bool animating)
 
 void Sidebar::UpdateLayout()
 {
-    layout_ = sidebar::ComputeLayout(config_, panelLeft_ + sidebar::kPad, sidebar::kPad, sidebar::kContentWidth, std::max(0.f, h_ - 2.f * sidebar::kPad));
+    const float top = sidebar::kPad + sidebar::kSearchH + sidebar::kSearchGap;
+    layout_ = sidebar::ComputeLayout(config_, panelLeft_ + sidebar::kPad, top, sidebar::kContentWidth, std::max(0.f, h_ - top - sidebar::kPad));
     for (size_t i = 0; i < sidebar::kSectionCount; ++i) {
         const float maxS = MaxScroll(i);
         scrollTarget_[i] = std::clamp(scrollTarget_[i], 0.f, maxS);
@@ -254,113 +273,9 @@ void Sidebar::UpdateLayout()
     }
 }
 
-void Sidebar::RebuildClipboardMetrics()
-{
-    clipCards_.clear();
-    clipContentH_ = 0.f;
-    if (clipSnap_.status != clipboard::Status::Ok || clipSnap_.items.empty())
-        return;
-
-    Canvas metrics(surface_, nullptr, std::max(1.f, surface_.Scale()));
-    const int64_t nowFt = sidebar::NowFileTime();
-    const sidebar::LocalDateTime nowLocal = sidebar::FileTimeToLocal(nowFt);
-    const float innerW = sidebar::kContentWidth - 2.f * sidebar::kCardPad;
-    const float maxTextH = 3.f * design::kTypeBodyLine;
-    float y = 0.f;
-
-    clipCards_.reserve(clipSnap_.items.size());
-    for (size_t i = 0; i < clipSnap_.items.size(); ++i) {
-        const clipboard::Item& item = clipSnap_.items[i];
-        ClipCard card;
-        card.itemIndex = i;
-        card.y = y;
-
-        const sidebar::LocalDateTime itemLocal = sidebar::FileTimeToLocal(item.timestampFileTime);
-        const std::wstring timeStr = sidebar::FormatRelativeTime(item.timestampFileTime, nowFt, itemLocal, nowLocal);
-        card.metaText = ClipMetaText(item, timeStr);
-
-        if (item.kind == clipboard::ItemKind::Image) {
-            if (!item.image.Empty()) {
-                const float scale = std::max(1.f, surface_.Scale());
-                float iw = static_cast<float>(item.image.width) / scale;
-                float ih = static_cast<float>(item.image.height) / scale;
-                if (iw > innerW && iw > 0.f) {
-                    ih *= innerW / iw;
-                    iw = innerW;
-                }
-                if (ih > sidebar::kImageMaxH && ih > 0.f) {
-                    iw *= sidebar::kImageMaxH / ih;
-                    ih = sidebar::kImageMaxH;
-                }
-                card.imgW = std::max(1.f, iw);
-                card.imgH = std::max(24.f, ih);
-                card.contentH = card.imgH;
-            } else {
-                card.contentH = 48.f;
-            }
-        } else if (item.kind == clipboard::ItemKind::Files) {
-            if (!item.files.empty()) {
-                auto [name, folder] = recent::SplitFileNameAndFolder(item.files.front());
-                card.fileTitle = std::move(name);
-                card.fileFolder = FolderLeafName(folder);
-            }
-            card.contentH = design::kIconXlBox + 4.f;
-        } else {
-            const D2D1_SIZE_F sz = metrics.TextSize(item.text, design::kTypeBody, innerW);
-            card.contentH = std::clamp(std::ceil(sz.height), design::kTypeBodyLine, maxTextH);
-        }
-
-        card.h = sidebar::kCardPad + card.contentH + design::kSpaceS + design::kTypeFootnoteLine + sidebar::kCardPad;
-        y += card.h + sidebar::kCardGap;
-        clipCards_.push_back(std::move(card));
-    }
-    if (y >= sidebar::kCardGap)
-        y -= sidebar::kCardGap;
-    clipContentH_ = y;
-}
-
-void Sidebar::RebuildRecentRows()
-{
-    recentRows_.clear();
-    recentContentH_ = 0.f;
-    if (recentEntries_.empty())
-        return;
-
-    const int64_t nowFt = sidebar::NowFileTime();
-    const sidebar::LocalDateTime nowLocal = sidebar::FileTimeToLocal(nowFt);
-    std::optional<sidebar::RecentGroup> lastGroup;
-    float y = 0.f;
-
-    recentRows_.reserve(recentEntries_.size() + 4);
-    for (const recent::Entry& e : recentEntries_) {
-        const sidebar::LocalDateTime local = sidebar::FileTimeToLocal(e.modifiedFileTime);
-        const sidebar::RecentGroup group = sidebar::ClassifyRecentGroup(local, nowLocal);
-        if (!lastGroup || *lastGroup != group) {
-            lastGroup = group;
-            recentRows_.push_back({true, sidebar::RecentGroupLabel(group), {}, {}, y, sidebar::kRecentGroupH});
-            y += sidebar::kRecentGroupH;
-        }
-        const std::wstring timeStr = sidebar::FormatRelativeTime(e.modifiedFileTime, nowFt, local, nowLocal);
-        const std::wstring folderName = FolderLeafName(e.folder);
-        const std::wstring sub = folderName.empty() ? timeStr : TrFormat(L"%s · %s", folderName.c_str(), timeStr.c_str());
-        recentRows_.push_back({false, e.name, sub, e.path, y, sidebar::kRecentRowH});
-        y += sidebar::kRecentRowH;
-    }
-    recentContentH_ = y;
-}
-
-void Sidebar::RefreshMetaTimes()
-{
-    if (!clipSnap_.items.empty())
-        RebuildClipboardMetrics();
-    if (!recentEntries_.empty())
-        RebuildRecentRows();
-    UpdateLayout();
-}
-
 void Sidebar::PollEdgeSummon()
 {
-    if (!enabled_ || surface_.Visible() || retracting_) {
+    if (!options_.enabled || surface_.Visible() || retracting_) {
         edgeDwell_.Reset();
         return;
     }
@@ -379,7 +294,7 @@ void Sidebar::PollEdgeSummon()
 
     const BarEdge edge = onLeft_ ? BarEdge::Left : BarEdge::Right;
     const float scale = PopupScale(mi.rcWork);
-    const int stripPx = EdgeSummonThicknessPx(remoteVisible_, scale);
+    const int stripPx = EdgeSummonThicknessPx(options_.remoteVisible, scale);
     if (!InEdgeSummonZone(edge, pt, mi.rcMonitor, stripPx)) {
         edgeDwell_.Reset();
         edgeMonitor_ = nullptr;
@@ -423,7 +338,7 @@ void Sidebar::PollEdgeLeave()
         KillTimer(surface_.Hwnd(), kLeaveCheckTimer);
         return;
     }
-    if (scrollDraggingSec_ >= 0 || splitterDragging_ >= 0) {
+    if (Holding() || !search_.Empty()) {
         leaveSinceMs_ = 0;
         return;
     }
@@ -479,12 +394,20 @@ float Sidebar::MaxScroll(size_t secIdx) const
     const auto& sr = layout_.sections[secIdx];
     if (!sr.visible || sr.collapsed)
         return 0.f;
-    const float viewH = std::max(0.f, sr.body.bottom - sr.body.top);
-    const float contentH = secIdx == static_cast<size_t>(sidebar::Section::Clipboard) ? clipContentH_ :
-                           secIdx == static_cast<size_t>(sidebar::Section::Recent)    ? recentContentH_ :
-                                                                                        0.f;
-    return std::max(0.f, contentH - viewH);
+    return std::max(0.f, ContentHeight(secIdx) - (sr.body.bottom - sr.body.top));
 }
+
+float Sidebar::ContentHeight(size_t secIdx) const
+{
+    switch (static_cast<sidebar::Section>(secIdx)) {
+    case sidebar::Section::Clipboard: return clipContentH_;
+    case sidebar::Section::Recent: return recentContentH_;
+    case sidebar::Section::Shelf: return sidebar::ShelfContentHeight(shelfTiles_.size());
+    }
+    return 0.f;
+}
+
+bool Sidebar::Holding() const { return dragging_ || dropHover_ || press_.Item() || confirmSec_ >= 0 || scrollDraggingSec_ >= 0 || splitterDragging_ >= 0; }
 
 bool Sidebar::ScrollbarThumbRect(size_t secIdx, float& trackTop, float& trackBottom, float& thumbTop, float& thumbH) const
 {
@@ -537,33 +460,28 @@ void Sidebar::RequestRecentRefresh()
     workerCv_.notify_one();
 }
 
-void Sidebar::WantIcon(const std::wstring& path)
+void Sidebar::QueueShellJob(std::function<void()> job)
 {
-    const int px = std::max(16, iconPx_);
-    if (const auto it = fileIcons_.find(path); it != fileIcons_.end() && it->second.px == px)
-        return;
-    if (fileIcons_.size() >= 300) {
-        for (const auto& [oldPath, entry] : fileIcons_)
-            surface_.ForgetImage(L"sbf|" + oldPath + L"|" + std::to_wstring(entry.px));
-        fileIcons_.clear();
-    }
-    fileIcons_[path] = {{}, px};
-    {
-        std::lock_guard lock(workerMu_);
-        iconJobs_.push_back({path, px});
-    }
-    workerCv_.notify_one();
-}
-
-void Sidebar::QueueReveal(std::wstring path)
-{
-    if (path.empty())
-        return;
     {
         std::lock_guard lock(workerMu_);
         if (workerStop_)
             return;
-        revealJobs_.push_back(std::move(path));
+        shellJobs_.push_back(std::move(job));
+    }
+    workerCv_.notify_one();
+}
+
+void Sidebar::WantIcon(const std::wstring& path, int px)
+{
+    if (fileIcons_.size() >= 400) {
+        for (const auto& [key, image] : fileIcons_)
+            surface_.ForgetImage(L"sbf|" + key);
+        fileIcons_.clear();
+    }
+    fileIcons_.try_emplace(path + L"|" + std::to_wstring(px));
+    {
+        std::lock_guard lock(workerMu_);
+        iconJobs_.push_back({path, px});
     }
     workerCv_.notify_one();
 }
@@ -579,8 +497,8 @@ void Sidebar::OnIconsReady()
     for (IconRead& read : ready) {
         if (read.image.Empty())
             continue;
-        if (const auto it = fileIcons_.find(read.path); it != fileIcons_.end() && it->second.px == read.px) {
-            it->second.image = std::move(read.image);
+        if (const auto it = fileIcons_.find(read.path + L"|" + std::to_wstring(read.px)); it != fileIcons_.end()) {
+            it->second = std::move(read.image);
             updated = true;
         }
     }
@@ -588,65 +506,47 @@ void Sidebar::OnIconsReady()
         surface_.Invalidate();
 }
 
-void Sidebar::OnClipboardSnapshot(std::unique_ptr<clipboard::Snapshot> snap)
+void Sidebar::Launch(const std::wstring& path)
 {
-    if (!snap)
-        return;
-    for (const clipboard::Item& old : clipSnap_.items)
-        if (old.kind == clipboard::ItemKind::Image)
-            surface_.ForgetImage(L"sbc|" + old.id);
-    clipSnap_ = std::move(*snap);
-    RebuildClipboardMetrics();
-    UpdateLayout();
-    if (surface_.Visible())
-        surface_.Invalidate();
-}
-
-void Sidebar::OnRecentSnapshot(std::unique_ptr<std::vector<recent::Entry>> entries)
-{
-    if (!entries)
-        return;
-    recentEntries_ = std::move(*entries);
-    RebuildRecentRows();
-    UpdateLayout();
-    if (surface_.Visible())
-        surface_.Invalidate();
+    LaunchRequest req;
+    req.target = path;
+    req.verb = L"open";
+    req.kind = LaunchTargetKind::Document;
+    ShellLaunchAsync(std::move(req));
 }
 
 void Sidebar::ShellWorker(HWND ui)
 {
     const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     for (;;) {
+        std::function<void()> job;
         bool doRecent = false;
-        std::wstring revealPath;
-        IconJob job;
-        bool hasReveal = false;
-        bool hasIcon = false;
+        size_t limit = 0;
+        IconJob icon;
         {
             std::unique_lock lock(workerMu_);
-            workerCv_.wait(lock, [this] { return workerStop_ || recentRequested_ || !revealJobs_.empty() || !iconJobs_.empty(); });
+            workerCv_.wait(lock, [this] { return workerStop_ || recentRequested_ || !shellJobs_.empty() || !iconJobs_.empty(); });
             if (workerStop_)
                 break;
-            if (!revealJobs_.empty()) {
-                revealPath = std::move(revealJobs_.front());
-                revealJobs_.pop_front();
-                hasReveal = true;
+            if (!shellJobs_.empty()) {
+                job = std::move(shellJobs_.front());
+                shellJobs_.pop_front();
             } else if (recentRequested_) {
                 recentRequested_ = false;
                 doRecent = true;
-            } else if (!iconJobs_.empty()) {
-                job = std::move(iconJobs_.front());
+                limit = recentLimit_;
+            } else {
+                icon = std::move(iconJobs_.front());
                 iconJobs_.pop_front();
-                hasIcon = true;
             }
         }
-        if (hasReveal) {
-            RevealInFolder(revealPath);
+        if (job) {
+            job();
         } else if (doRecent) {
-            auto list = std::make_unique<std::vector<recent::Entry>>(recent::LoadRecentFiles(200));
-            PostOwned(ui, kRecentReadyMsg, 0, std::move(list));
-        } else if (hasIcon) {
-            IconRead read{std::move(job.path), job.px, {}};
+            auto snap = std::make_unique<RecentSnapshot>(RecentSnapshot{recent::Load(limit).entries, recent::Enabled()});
+            PostOwned(ui, kRecentReadyMsg, 0, std::move(snap));
+        } else {
+            IconRead read{std::move(icon.path), icon.px, {}};
             LoadShellImage(read.path, std::max(16, read.px), read.image);
             bool postWake = false;
             {

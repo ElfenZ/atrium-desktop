@@ -39,9 +39,9 @@ bool IsLocalDriveFilePath(std::wstring_view path);
 bool IsRecentEnabled(const PolicyState& policy);
 std::vector<Entry> OrderAndDedupeFallbackEntries(std::vector<Entry> candidates, size_t maxItems);
 
-// Loads up to `limit` recent files in File Explorer's "Recent" (Home) order without re-sorting,
-// falling back to %APPDATA%\Microsoft\Windows\Recent sorted by shortcut time only if the shell
-// list is unavailable. Safe to call from a background worker thread (initializes STA COM).
+// Loads up to `limit` recent files: File Explorer's "Recent" (Home) first, in its order, then the
+// rest of %APPDATA%\Microsoft\Windows\Recent newest first (Home lists only the latest twenty or so);
+// the Recent folder alone when the shell list is unavailable. Safe on a background worker thread.
 LoadResult Load(size_t limit = 100);
 std::vector<Entry> LoadRecentFiles(size_t maxItems = 200);
 

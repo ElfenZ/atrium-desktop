@@ -18,6 +18,7 @@
 #include <cstring>
 #include <cwchar>
 #include <deque>
+#include <future>
 #include <mutex>
 #include <thread>
 #include <unordered_set>
@@ -181,11 +182,12 @@ bool TryOpenClipboardForWrite(HWND hwnd)
 
 struct AtriumClipboard::Impl {
     struct Action {
-        enum class Kind { Remove, Clear, Activate, SetPaused, SetLimit };
+        enum class Kind { Remove, Clear, Activate, Fetch, SetPaused, SetLimit };
         Kind kind = Kind::Remove;
         std::wstring id;
         bool boolValue = false;
         size_t sizeValue = 0;
+        std::shared_ptr<std::promise<Content>> reply; // Fetch
     };
 
     Impl(HWND notify, UINT readyMsg, UINT pasteDoneMsg, size_t limit, bool paused, std::wstring storageDir)
@@ -471,6 +473,11 @@ struct AtriumClipboard::Impl {
             PostSnapshot();
         } else if (act.kind == Action::Kind::Activate) {
             ActivateEntry(act.id);
+        } else if (act.kind == Action::Kind::Fetch) {
+            Content content;
+            if (!store_.ReadEntryText(act.id, content.text))
+                store_.ReadEntryPng(act.id, content.png);
+            act.reply->set_value(std::move(content));
         } else if (act.kind == Action::Kind::SetPaused) {
             if (paused_ != act.boolValue) {
                 paused_ = act.boolValue;
@@ -803,6 +810,14 @@ void AtriumClipboard::Remove(std::wstring id) { impl_->QueueAction({Impl::Action
 void AtriumClipboard::Clear() { impl_->QueueAction({Impl::Action::Kind::Clear}); }
 
 void AtriumClipboard::Activate(std::wstring id) { impl_->QueueAction({Impl::Action::Kind::Activate, std::move(id)}); }
+
+Content AtriumClipboard::Fetch(const std::wstring& id)
+{
+    auto reply = std::make_shared<std::promise<Content>>();
+    auto answer = reply->get_future();
+    impl_->QueueAction({Impl::Action::Kind::Fetch, id, false, 0, std::move(reply)});
+    return answer.wait_for(std::chrono::seconds(2)) == std::future_status::ready ? answer.get() : Content{};
+}
 
 void AtriumClipboard::SetPaused(bool paused) { impl_->QueueAction({Impl::Action::Kind::SetPaused, {}, paused}); }
 

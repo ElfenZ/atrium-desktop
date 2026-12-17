@@ -498,7 +498,17 @@ void ExtrasHost::ApplySidebar(const Settings& s, float radius)
     else if (sidebarKeys_ == 0 && sidebarHook_ > 0)
         KeyboardHook::Instance().Remove(std::exchange(sidebarHook_, 0));
     const bool onLeft = s.stageManager ? s.stageOnRight : s.sidebarOnLeft;
-    sidebar_.Configure(s.sidebar, onLeft, s.sidebarClipboard, s.sidebarRecent, s.sidebarShelf, s.remoteVisible, radius);
+    Sidebar::Options o;
+    o.enabled = s.sidebar;
+    o.onLeft = onLeft;
+    o.remoteVisible = s.remoteVisible;
+    o.sections = {s.sidebarClipboard, s.sidebarRecent, s.sidebarShelf};
+    o.atriumClipboard = s.sidebarClipboardSource == L"atrium";
+    o.clipboardLimit = std::stoul(s.sidebarClipboardLimit);
+    o.clipboardPaused = s.sidebarClipboardPaused;
+    o.recentLimit = std::stoul(s.sidebarRecentLimit);
+    o.radius = radius;
+    sidebar_.Configure(o);
 }
 
 bool ExtrasHost::SidebarKey(void* context, DWORD vk, DWORD, bool, bool down, bool, ULONG_PTR extraInfo)

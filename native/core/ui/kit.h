@@ -63,6 +63,7 @@ enum class Style {
     Accent, // the accent, its content white
     Raised,   // a white disc over a picture, its content dark
     OnAccent, // over an accent fill (a picked row): white 18%, 32% hovered, its content white
+    Destructive, // red, its content white: an in-place confirmation of what cannot be undone (DESIGN §9)
 };
 
 // Secondary text over the accent or a function colour: white 80%.

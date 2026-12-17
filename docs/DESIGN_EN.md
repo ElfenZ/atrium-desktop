@@ -812,7 +812,7 @@ Sidebar is a single sheet of glass along one edge of the screen holding temporar
 
 The Atrium clipboard keeps 100, 200 (default), 500 or 1,000 items, dropping the oldest beyond that; items added to Shelf do not count. Text and images are stored as they are on this PC (files by path only); memory holds only the thumbnails in view. Content copied with a "do not record" mark (password managers and the like) is not recorded, nor is an image over 16 MB. Settings offers "Pause recording" and shows the space used. Switching source never changes Windows' own clipboard history setting.
 
-**Recent files source.** The same list as File Explorer's "Recent", in the system's order without re-sorting; limited to 50, 100 (default) or 200 items. Files opened through Atrium (Spotlight, Sidebar, File Stacks) are added to that list too.
+**Recent files source.** The same list as File Explorer's "Recent", in the system's order without re-sorting; File Explorer gives only the latest twenty or so, and the system's Recent folder fills the rest by time. Limited to 50, 100 (default) or 200 items. Files opened through Atrium (Spotlight, Sidebar, File Stacks) are added to that list too.
 
 **Remove and clear.** Removing in Sidebar never deletes the file itself:
 

@@ -355,7 +355,17 @@ LoadResult Load(size_t limit)
 
     const StaComScope com;
     if (LoadFromShellHome(limit, result.entries)) {
+        // Home lists only the latest twenty or so; the Recent folder fills the rest, newest first.
         result.source = Source::ShellHome;
+        std::unordered_set<std::wstring> seen;
+        for (const Entry& e : result.entries)
+            seen.insert(NormalizeCompareKey(e.path));
+        for (Entry& e : LoadFromRecentFolder(limit)) {
+            if (result.entries.size() >= limit)
+                break;
+            if (seen.insert(NormalizeCompareKey(e.path)).second)
+                result.entries.push_back(std::move(e));
+        }
         return result;
     }
 
@@ -410,12 +420,13 @@ bool Remove(std::wstring_view path)
                 continue;
 
             const std::wstring itemPath = ShellItemPath(item.get());
-            if (!itemPath.empty() && NormalizeCompareKey(itemPath) == targetKey)
-                return InvokeHomeRemoveVerb(item.get());
+            if (!itemPath.empty() && NormalizeCompareKey(itemPath) == targetKey) {
+                InvokeHomeRemoveVerb(item.get());
+                break;
+            }
         }
-        return false;
     }
-
+    // Its shortcut in the Recent folder goes too, or the list would bring it back from there.
     return RemoveFromRecentFolderFallback(targetKey);
 }
 

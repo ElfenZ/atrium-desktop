@@ -116,7 +116,9 @@ Layout ComputeLayout(const SectionConfig& cfg, float left, float top, float widt
         return out;
 
     const float splitterTotal = visible.size() > 1 ? static_cast<float>(visible.size() - 1) * kSplitterH : 0.f;
-    const float headerTotal = static_cast<float>(visible.size()) * kHeaderH;
+    float headerTotal = static_cast<float>(visible.size()) * kHeaderH;
+    for (const size_t idx : visible)
+        headerTotal += cfg.headerExtra[idx];
     const float bodyAvail = std::max(0.f, totalH - splitterTotal - headerTotal);
 
     std::array<float, kSectionCount> bodyH{};
@@ -129,8 +131,8 @@ Layout ComputeLayout(const SectionConfig& cfg, float left, float top, float widt
         SectionRects& sr = out.sections[idx];
         sr.visible = true;
         sr.collapsed = cfg.collapsed[idx];
-        sr.header = D2D1::RectF(left, y, right, y + kHeaderH);
-        y += kHeaderH;
+        sr.header = D2D1::RectF(left, y, right, y + kHeaderH + cfg.headerExtra[idx]);
+        y = sr.header.bottom;
         if (!sr.collapsed && bodyH[idx] > 0.f) {
             sr.body = D2D1::RectF(left, y, right, y + bodyH[idx]);
             y += bodyH[idx];
@@ -258,6 +260,36 @@ std::wstring FormatRelativeTime(int64_t itemFileTime, int64_t nowFileTime, const
     if (dayDiff == 1)
         return TrFormat(L"Yesterday %s", hhmm);
     return TrFormat(L"%s %d", ShortMonthLabel(itemLocal.month), itemLocal.day);
+}
+
+bool MatchesQuery(std::wstring_view text, std::wstring_view query)
+{
+    return query.empty() ||
+           FindNLSStringEx(LOCALE_NAME_USER_DEFAULT, FIND_FROMSTART | LINGUISTIC_IGNORECASE | NORM_IGNOREWIDTH | NORM_IGNOREKANATYPE, text.data(),
+                           static_cast<int>(text.size()), query.data(), static_cast<int>(query.size()), nullptr, nullptr, nullptr, 0) >= 0;
+}
+
+D2D1_RECT_F ActionRect(float right, float midY, size_t slot)
+{
+    const float d = design::kControlIconButtonSmall;
+    const float r = right - static_cast<float>(slot) * (d + kActionGap);
+    return D2D1::RectF(r - d, midY - d * 0.5f, r, midY + d * 0.5f);
+}
+
+D2D1_RECT_F ShelfTileRect(size_t index, float left, float top)
+{
+    const size_t row = index / kShelfColumns, column = index % kShelfColumns;
+    const float x = left + static_cast<float>(column) * (kShelfTileW + kShelfTileGap);
+    const float y = top + static_cast<float>(row) * (kShelfTileH + kShelfTileGap);
+    return D2D1::RectF(x, y, x + kShelfTileW, y + kShelfTileH);
+}
+
+float ShelfContentHeight(size_t count)
+{
+    if (count == 0)
+        return 0.f;
+    const size_t rows = (count + kShelfColumns - 1) / kShelfColumns;
+    return static_cast<float>(rows) * kShelfTileH + static_cast<float>(rows - 1) * kShelfTileGap;
 }
 
 } // namespace atrium::sidebar

@@ -23,7 +23,7 @@ D2D1_COLOR_F Ink(const Theme& t, Style style, const State& s, D2D1_COLOR_F norma
 {
     if (s.disabled)
         return t.faint;
-    if (style == Style::Accent || style == Style::OnAccent || s.selected)
+    if (style == Style::Accent || style == Style::OnAccent || style == Style::Destructive || s.selected)
         return t.accentText;
     return style == Style::Raised ? kRaisedInk : normal;
 }
@@ -38,6 +38,7 @@ D2D1_COLOR_F Face(const Theme& t, Style style, const State& s)
     switch (style) {
     case Style::Tinted: return Mix(Mix(t.card, t.cardHot, s.hover), t.press, s.press);
     case Style::OnAccent: return Alpha(t.accentText, 0.18f + 0.14f * s.hover + 0.14f * s.press);
+    case Style::Destructive: return Mix(Mix(Red(t), D2D1::ColorF(1, 1, 1, 1), 0.08f * s.hover), D2D1::ColorF(0, 0, 0, 1), 0.15f * s.press);
     case Style::Raised: {
         const float k = 1 - (1 - kRaisedHover) * s.hover - (kRaisedHover - kRaisedPress) * s.press;
         return D2D1::ColorF(k, k, k, kRaisedFace.a);
@@ -108,7 +109,7 @@ void Button(Canvas& c, const Theme& t, D2D1_RECT_F r, const std::wstring& label,
     const bool compact = h < (design::kControlButtonHeight + design::kControlButtonHeightSmall) / 2;
     const float size = compact ? design::kTypeFootnote : design::kTypeBody;
     c.Fill(r, radius, Face(t, style, s));
-    const NoHalo plain(c, style == Style::Accent || style == Style::Raised || s.selected);
+    const NoHalo plain(c, style == Style::Accent || style == Style::Raised || style == Style::Destructive || s.selected);
     const D2D1_COLOR_F ink = Ink(t, style, s, t.text);
     const float textW = c.TextWidth(label, size);
     const float iconW = icon ? design::kIconSmBox + (label.empty() ? 0 : design::kControlButtonIconGap) : 0;

@@ -161,5 +161,43 @@ TEST_F(SidebarModelTest, ClipboardAndRecentPureHelpers)
     EXPECT_FALSE(recent::IsLocalDriveFilePath(L"relative\\file.txt"));
 }
 
+TEST_F(SidebarModelTest, SearchMatchesIgnoringCaseAndWidth)
+{
+    EXPECT_TRUE(MatchesQuery(L"Quarterly Report.pdf", L""));
+    EXPECT_TRUE(MatchesQuery(L"Quarterly Report.pdf", L"report"));
+    EXPECT_TRUE(MatchesQuery(L"Ｒｅｐｏｒｔ", L"report"));
+    EXPECT_TRUE(MatchesQuery(L"季度合同.docx", L"合同"));
+    EXPECT_FALSE(MatchesQuery(L"Quarterly Report.pdf", L"invoice"));
+    EXPECT_FALSE(MatchesQuery(L"", L"a"));
+}
+
+TEST_F(SidebarModelTest, ShelfGridAndActions)
+{
+    EXPECT_FLOAT_EQ(ShelfContentHeight(0), 0.f);
+    EXPECT_FLOAT_EQ(ShelfContentHeight(4), kShelfTileH);
+    EXPECT_FLOAT_EQ(ShelfContentHeight(5), 2.f * kShelfTileH + kShelfTileGap);
+    const D2D1_RECT_F last = ShelfTileRect(3, 16.f, 0.f);
+    EXPECT_FLOAT_EQ(last.right, 16.f + kContentWidth); // four tiles fill the content width
+    const D2D1_RECT_F next = ShelfTileRect(4, 16.f, 0.f);
+    EXPECT_FLOAT_EQ(next.left, 16.f);
+    EXPECT_FLOAT_EQ(next.top, kShelfTileH + kShelfTileGap);
+
+    const D2D1_RECT_F a0 = ActionRect(300.f, 50.f, 0), a1 = ActionRect(300.f, 50.f, 1);
+    EXPECT_FLOAT_EQ(a0.right, 300.f);
+    EXPECT_FLOAT_EQ(a1.right, a0.left - kActionGap);
+    EXPECT_FLOAT_EQ((a0.top + a0.bottom) * 0.5f, 50.f);
+}
+
+TEST_F(SidebarModelTest, ConfirmingHeaderGrowsAndBodiesShrink)
+{
+    SectionConfig cfg;
+    const Layout plain = ComputeLayout(cfg, 0.f, 0.f, kContentWidth, 600.f);
+    cfg.headerExtra[1] = kConfirmNoteH;
+    const Layout confirming = ComputeLayout(cfg, 0.f, 0.f, kContentWidth, 600.f);
+    EXPECT_FLOAT_EQ(confirming.sections[1].header.bottom - confirming.sections[1].header.top, kHeaderH + kConfirmNoteH);
+    EXPECT_FLOAT_EQ(confirming.sections[1].body.top, confirming.sections[1].header.bottom);
+    EXPECT_NEAR(confirming.sections[2].body.bottom, plain.sections[2].body.bottom, 0.01f);
+}
+
 } // namespace
 } // namespace atrium

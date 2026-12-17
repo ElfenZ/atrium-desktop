@@ -18,6 +18,7 @@
 #include <cmath>
 #include <condition_variable>
 #include <deque>
+#include <future>
 #include <mutex>
 #include <thread>
 #include <unordered_map>
@@ -102,9 +103,10 @@ std::pair<int, int> FitImageBounds(int srcW, int srcH, int maxW, int maxH)
 
 struct Watcher::Impl {
     struct Action {
-        enum class Kind { Refresh, Remove, Clear, Activate };
+        enum class Kind { Refresh, Remove, Clear, Activate, Fetch };
         Kind kind = Kind::Refresh;
         std::wstring id;
+        std::shared_ptr<std::promise<Content>> reply; // Fetch
     };
 
     HWND notify = nullptr;
@@ -159,13 +161,34 @@ struct Watcher::Impl {
         cv.notify_one();
     }
 
-    void QueueAction(Action::Kind kind, std::wstring id = {})
+    void QueueAction(Action::Kind kind, std::wstring id = {}, std::shared_ptr<std::promise<Content>> reply = {})
     {
         {
             std::lock_guard lock(mu);
-            actions.push_back({kind, std::move(id)});
+            actions.push_back({kind, std::move(id), std::move(reply)});
         }
         cv.notify_one();
+    }
+
+    Content ReadContent(const std::wstring& id)
+    {
+        Content out;
+        dt::ClipboardHistoryItem target{nullptr};
+        if (!FindHistoryItem(id, target))
+            return out;
+        const auto view = target.Content();
+        if (view.Contains(dt::StandardDataFormats::Bitmap())) {
+            std::vector<uint8_t> bytes;
+            if (const auto ref = view.GetBitmapAsync().get(); ref && ReadBitmapStream(ref, bytes)) {
+                if (!wic)
+                    CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(wic.put()));
+                int w = 0, h = 0;
+                EncodeImageToPng(wic.get(), bytes.data(), bytes.size(), out.png, w, h);
+            }
+        } else if (view.Contains(dt::StandardDataFormats::Text())) {
+            out.text = std::wstring(view.GetTextAsync().get());
+        }
+        return out;
     }
 
     void ReadItem(const dt::ClipboardHistoryItem& raw, int maxW, int maxH, Item& out, uint64_t& itemBytes)
@@ -290,6 +313,8 @@ struct Watcher::Impl {
                 dt::Clipboard::ClearHistory();
                 imageCache.clear();
                 FetchAndPost(currentScale);
+            } else if (act.kind == Action::Kind::Fetch) {
+                act.reply->set_value(ReadContent(act.id));
             } else if (act.kind == Action::Kind::Activate) {
                 bool ok = false;
                 dt::ClipboardHistoryItem target{nullptr};
@@ -304,6 +329,8 @@ struct Watcher::Impl {
             Log(L"clipboard: action %d failed hr=0x%08X", static_cast<int>(act.kind), static_cast<unsigned>(e.code()));
             if (act.kind == Action::Kind::Activate && notify)
                 PostMessageW(notify, pasteDoneMsg, 0, 0);
+            if (act.kind == Action::Kind::Fetch)
+                act.reply->set_value({});
         }
     }
 
@@ -384,5 +411,13 @@ void Watcher::Remove(std::wstring id) { impl_->QueueAction(Impl::Action::Kind::R
 void Watcher::Clear() { impl_->QueueAction(Impl::Action::Kind::Clear); }
 
 void Watcher::Activate(std::wstring id) { impl_->QueueAction(Impl::Action::Kind::Activate, std::move(id)); }
+
+Content Watcher::Fetch(const std::wstring& id)
+{
+    auto reply = std::make_shared<std::promise<Content>>();
+    auto answer = reply->get_future();
+    impl_->QueueAction(Impl::Action::Kind::Fetch, id, std::move(reply));
+    return answer.wait_for(std::chrono::seconds(2)) == std::future_status::ready ? answer.get() : Content{};
+}
 
 } // namespace atrium::clipboard

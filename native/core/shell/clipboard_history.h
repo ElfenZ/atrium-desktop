@@ -52,6 +52,12 @@ bool ShouldExcludeClipboard(const std::vector<FormatEntry>& formats);
 ItemKind PickClipboardKind(const std::vector<FormatEntry>& formats);
 size_t NormalizeClipboardLimit(int limit);
 
+// An entry's full content, read when it is dragged out: the text, or the image as PNG.
+struct Content {
+    std::wstring text;
+    std::vector<uint8_t> png;
+};
+
 class Source {
 public:
     Source() = default;
@@ -68,6 +74,8 @@ public:
     virtual void Remove(std::wstring id) = 0;
     virtual void Clear() = 0;
     virtual void Activate(std::wstring id) = 0;
+    // Blocks for the worker's answer (at most a couple of seconds); empty when the entry is gone.
+    virtual Content Fetch(const std::wstring& id) = 0;
     virtual void SetPaused(bool paused) { static_cast<void>(paused); }
     virtual void SetLimit(size_t limit) { static_cast<void>(limit); }
 };
@@ -84,6 +92,7 @@ public:
     void Remove(std::wstring id) override;
     void Clear() override;
     void Activate(std::wstring id) override;
+    Content Fetch(const std::wstring& id) override;
 
 private:
     struct Impl;
@@ -106,6 +115,7 @@ public:
     void Remove(std::wstring id) override;
     void Clear() override;
     void Activate(std::wstring id) override;
+    Content Fetch(const std::wstring& id) override;
     void SetPaused(bool paused) override;
     void SetLimit(size_t limit) override;
 
