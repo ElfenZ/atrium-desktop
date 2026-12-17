@@ -66,6 +66,8 @@ add_library(atrium_core_lib STATIC
     shell/task_model_windows.cpp
     shell/app_processes.cpp
     shell/app_catalog.cpp
+    shell/clipboard_history.cpp
+    shell/recent_files.cpp
     shell/system_search.cpp
     shell/system_search_scope.cpp
     shell/file_search.cpp
@@ -156,6 +158,10 @@ add_library(atrium_core_lib STATIC
     ui/launchpad_input.cpp
     ui/launchpad_drag.cpp
     ui/now_playing_card.cpp
+    ui/sidebar.cpp
+    ui/sidebar_input.cpp
+    ui/sidebar_model.cpp
+    ui/sidebar_paint.cpp
     ui/spotlight.cpp
     ui/spotlight_input.cpp
     ui/spotlight_layout.cpp
