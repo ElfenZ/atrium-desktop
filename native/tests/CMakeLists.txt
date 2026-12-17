@@ -65,6 +65,7 @@ add_executable(atrium_unit_tests
     spotlight_results.cpp
     stage_displays.cpp
     stage_excluded.cpp
+    stage_rules.cpp
     stage_scroll.cpp
     stage_watch.cpp
     start_menu_sort.cpp
