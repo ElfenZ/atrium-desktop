@@ -13,7 +13,7 @@ namespace atrium::spotlight {
 
 namespace {
 
-bool StartsWith(std::wstring_view name, std::wstring_view query)
+bool StartsWith(const std::wstring& name, const std::wstring& query)
 {
     return !query.empty() && CompareStringEx(LOCALE_NAME_USER_DEFAULT, NORM_IGNORECASE, name.data(), int(std::min(name.size(), query.size())), query.data(),
                                              int(query.size()), nullptr, nullptr, 0) == CSTR_EQUAL;
@@ -49,7 +49,7 @@ int PickSelection(std::span<const Result> results, std::span<const Row> rows, co
 }
 
 // The answer first, as the calculator's on macOS: what was typed worked out.
-void AddAnswers(std::vector<Result>& results, std::vector<Row>& rows, std::wstring_view query, std::span<const quick::Answer> answers)
+void AddAnswers(std::vector<Result>& results, std::vector<Row>& rows, const std::wstring& query, std::span<const quick::Answer> answers)
 {
     for (const quick::Answer& a : answers) {
         if (rows.empty())
@@ -60,8 +60,8 @@ void AddAnswers(std::vector<Result>& results, std::vector<Row>& rows, std::wstri
 }
 
 // The top hit: the best app, else a setting or a file or folder named as typed (the index's best).
-const Result* TopHit(std::wstring_view query, const std::vector<const Result*>& apps, const std::vector<const Result*>& settings, std::span<const Result> files,
-                     bool hasAnswers)
+const Result* TopHit(const std::wstring& query, const std::vector<const Result*>& apps, const std::vector<const Result*>& settings,
+                     std::span<const Result> files, bool hasAnswers)
 {
     if (!apps.empty())
         return apps.front();

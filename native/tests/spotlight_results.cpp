@@ -147,6 +147,7 @@ TEST(SpotlightResultsTest, TopHitPriorityAndDeduplication)
 {
     // 1. App wins over setting and file; promoted app is excluded before applying the 7-item cap.
     std::vector<CatalogApp> catalog;
+    catalog.reserve(8);
     for (int i = 0; i < 8; ++i)
         catalog.push_back(MakeCatalogApp(L"App" + std::to_wstring(i), L"app." + std::to_wstring(i), false));
     catalog.push_back(MakeCatalogApp(L"Appearance", L"set.app", true));
@@ -193,11 +194,13 @@ TEST(SpotlightResultsTest, TopHitPriorityAndDeduplication)
 TEST(SpotlightResultsTest, CapsExpansionAndScopedLimits)
 {
     std::vector<CatalogApp> catalog;
+    catalog.reserve(90);
     for (int i = 0; i < 90; ++i)
         catalog.push_back(MakeCatalogApp(L"ToolX" + std::to_wstring(i), L"app." + std::to_wstring(i), false));
     for (int i = 0; i < 70; ++i)
         catalog.push_back(MakeCatalogApp(L"SettingX" + std::to_wstring(i), L"set." + std::to_wstring(i), true));
     std::vector<filesearch::Result> files;
+    files.reserve(210);
     for (int i = 0; i < 210; ++i)
         files.push_back(MakeFile(L"C:\\d\\DirX" + std::to_wstring(i), true));
     for (int i = 0; i < 210; ++i)
@@ -346,6 +349,7 @@ TEST(SpotlightResultsTest, EmptyQueryListsScopedCatalogSorted)
 TEST(SpotlightResultsTest, IncrementalFileBackfillKeepsSelectionAndExpansion)
 {
     std::vector<filesearch::Result> batch1;
+    batch1.reserve(12);
     for (int i = 0; i < 12; ++i)
         batch1.push_back(MakeFile(L"C:\\docs\\my_doc_" + std::to_wstring(i)));
 
@@ -407,6 +411,7 @@ TEST(SpotlightResultsTest, RefreshCatalogPreservesFilesExpansionAndSelection)
 {
     const std::vector<CatalogApp> catalog1 = {MakeCatalogApp(L"DocApp", L"app.doc", false)};
     std::vector<filesearch::Result> files;
+    files.reserve(12);
     for (int i = 0; i < 12; ++i)
         files.push_back(MakeFile(L"C:\\docs\\my_doc_" + std::to_wstring(i)));
 
@@ -458,6 +463,7 @@ TEST(SpotlightResultsTest, ScopeSwitchDropsOldFilesUntilNextSetFiles)
 TEST(SpotlightResultsTest, CollapseSectionWithSelectionFallsBackToFirstRow)
 {
     std::vector<filesearch::Result> files;
+    files.reserve(12);
     for (int i = 0; i < 12; ++i)
         files.push_back(MakeFile(L"C:\\docs\\my_doc_" + std::to_wstring(i)));
 
