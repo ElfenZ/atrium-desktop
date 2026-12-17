@@ -96,6 +96,8 @@ struct FieldText {
     bool reveal = false;                   // password: plain text shown
     const TextSelection* selection = nullptr;
     float scroll = 0;
+    std::optional<Icon> icon;        // overrides the leading icon when set
+    std::optional<bool> clearButton; // overrides whether the clear button shows when non-empty
 };
 struct FieldParts {
     float origin = 0, scroll = 0;
