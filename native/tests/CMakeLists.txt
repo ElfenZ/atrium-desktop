@@ -58,6 +58,7 @@ add_executable(atrium_unit_tests
     search_query_tests.cpp
     shell_launch.cpp
     shell_taskbar.cpp
+    shellkit_tests.cpp
     sidebar_model.cpp
     file_search_tests.cpp
     wsl_search_tests.cpp

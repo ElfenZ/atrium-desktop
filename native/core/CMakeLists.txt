@@ -67,7 +67,11 @@ add_library(atrium_core_lib STATIC
     shell/app_processes.cpp
     shell/app_catalog.cpp
     shell/clipboard_history.cpp
+    shell/drag_out.cpp
+    shell/drop_target.cpp
+    shell/file_sizes.cpp
     shell/recent_files.cpp
+    shell/shelf_store.cpp
     shell/system_search.cpp
     shell/system_search_scope.cpp
     shell/file_search.cpp

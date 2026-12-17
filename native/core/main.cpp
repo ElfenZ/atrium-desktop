@@ -22,6 +22,7 @@
 
 #include <windows.h>
 #include <dbt.h>
+#include <ole2.h>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <wtsapi32.h>
@@ -95,6 +96,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
         return instanceExit;
 
     winrt::init_apartment(winrt::apartment_type::single_threaded);
+    const HRESULT oleHr = OleInitialize(nullptr);
+    if (FAILED(oleHr))
+        Log(L"core: OleInitialize failed (0x%08lX)", static_cast<unsigned long>(oleHr));
     SetCurrentProcessExplicitAppUserModelID(kAppId);
     g_app.instance = instance;
     Log(L"core: starting");
@@ -141,5 +145,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
         DispatchMessageW(&msg);
     }
     ShutdownApp(mutex, startupThread);
+    if (SUCCEEDED(oleHr))
+        OleUninitialize();
     return 0;
 }

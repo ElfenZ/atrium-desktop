@@ -158,6 +158,7 @@ private:
     void WantIcon(const std::wstring& path);
     void OnIconsReady();
     void QueueReveal(std::wstring path);
+    void QueueRecentAdd(std::wstring path);
 
     Surface surface_;
     AppCatalog& catalog_;
@@ -201,6 +202,7 @@ private:
     std::deque<IconJob> iconJobs_;
     std::deque<IconRead> iconResults_;
     std::deque<std::wstring> revealJobs_;
+    std::deque<std::wstring> recentAddJobs_;
     bool iconStop_ = false;
     std::thread iconThread_;
 };
