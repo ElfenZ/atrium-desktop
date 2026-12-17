@@ -8,6 +8,9 @@
 // search to apps, files or settings, as macOS's do. The arrows pick a row, Enter opens it, Ctrl+Enter
 // shows a file in its folder, Esc clears the field and then closes; a click opens a row, a press outside
 // closes.
+// What was found, its rows and the picked one are spotlight::Results (ui/spotlight_results.h), measured by
+// ui/spotlight_layout.h; this class keeps the window, the field, the file searches' requests, scrolling
+// and the pointer, and calls ResultsChanged after every change of the rows.
 #pragma once
 
 #include "design_tokens.h"
