@@ -6,6 +6,7 @@
 #include "localization.h"
 #include "log.h"
 #include "shell/keyboard_hook.h"
+#include "shell/recent_files.h"
 #include "shell/shell_icon.h"
 #include "shell/shell_launch.h"
 #include "shell/shell_taskbar.h"
@@ -113,6 +114,7 @@ Spotlight::~Spotlight()
         iconJobs_.clear();
         iconResults_.clear();
         revealJobs_.clear();
+        recentAddJobs_.clear();
     }
     iconCv_.notify_all();
     if (iconThread_.joinable())
@@ -384,6 +386,8 @@ void Spotlight::OpenRow(int row, bool reveal)
         if (reveal) {
             QueueReveal(r.path);
         } else {
+            if (r.kind == Kind::File)
+                QueueRecentAdd(r.path);
             LaunchRequest req;
             req.target = r.path;
             req.verb = L"open";
@@ -672,6 +676,19 @@ void Spotlight::QueueReveal(std::wstring path)
     iconCv_.notify_one();
 }
 
+void Spotlight::QueueRecentAdd(std::wstring path)
+{
+    if (path.empty())
+        return;
+    {
+        std::lock_guard g(iconMu_);
+        if (iconStop_)
+            return;
+        recentAddJobs_.push_back(std::move(path));
+    }
+    iconCv_.notify_one();
+}
+
 void Spotlight::OnIconsReady()
 {
     std::deque<IconRead> ready;
@@ -697,17 +714,23 @@ void Spotlight::IconWorker(HWND ui)
     const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     for (;;) {
         std::wstring revealPath;
+        std::wstring recentAddPath;
         IconJob job;
         bool hasReveal = false;
+        bool hasRecentAdd = false;
         {
             std::unique_lock lock(iconMu_);
-            iconCv_.wait(lock, [this] { return iconStop_ || !revealJobs_.empty() || !iconJobs_.empty(); });
+            iconCv_.wait(lock, [this] { return iconStop_ || !revealJobs_.empty() || !recentAddJobs_.empty() || !iconJobs_.empty(); });
             if (iconStop_)
                 break;
             if (!revealJobs_.empty()) {
                 revealPath = std::move(revealJobs_.front());
                 revealJobs_.pop_front();
                 hasReveal = true;
+            } else if (!recentAddJobs_.empty()) {
+                recentAddPath = std::move(recentAddJobs_.front());
+                recentAddJobs_.pop_front();
+                hasRecentAdd = true;
             } else {
                 job = std::move(iconJobs_.front());
                 iconJobs_.pop_front();
@@ -715,6 +738,10 @@ void Spotlight::IconWorker(HWND ui)
         }
         if (hasReveal) {
             Reveal(revealPath);
+            continue;
+        }
+        if (hasRecentAdd) {
+            recent::Add(recentAddPath);
             continue;
         }
         IconRead read{std::move(job.path), job.px, {}};

@@ -1,8 +1,11 @@
-// Reads recently opened files from Windows' Recent folder (%APPDATA%\Microsoft\Windows\Recent),
-// resolving .lnk shortcuts to existing local files ordered newest first.
+// Reads, modifies and watches Windows' recent files list (File Explorer Home with Recent-folder fallback).
 #pragma once
 
+#include <windows.h>
+
 #include <cstdint>
+#include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -14,15 +17,53 @@ struct Entry {
     std::wstring path;
     std::wstring name;
     std::wstring folder;
-    int64_t modifiedFileTime = 0; // .lnk last-write UTC FILETIME
+    int64_t modifiedFileTime = 0; // UTC FILETIME ticks
+};
+
+enum class Source : uint8_t { ShellHome, RecentFolder };
+
+struct LoadResult {
+    Source source = Source::ShellHome;
+    std::vector<Entry> entries;
+};
+
+struct PolicyState {
+    std::optional<DWORD> startTrackDocs;
+    std::optional<DWORD> hkcuNoRecentDocsHistory;
+    std::optional<DWORD> hklmNoRecentDocsHistory;
 };
 
 // Pure helpers (unit-tested).
 std::pair<std::wstring, std::wstring> SplitFileNameAndFolder(std::wstring_view path);
 bool IsLocalDriveFilePath(std::wstring_view path);
+bool IsRecentEnabled(const PolicyState& policy);
+std::vector<Entry> OrderAndDedupeFallbackEntries(std::vector<Entry> candidates, size_t maxItems);
 
-// Enumerates and resolves up to `maxItems` existing files from Windows' Recent folder.
-// Safe to call from a background worker thread (initializes COM on that thread).
+// Loads up to `limit` recent files in File Explorer's "Recent" (Home) order without re-sorting,
+// falling back to %APPDATA%\Microsoft\Windows\Recent sorted by shortcut time only if the shell
+// list is unavailable. Safe to call from a background worker thread (initializes STA COM).
+LoadResult Load(size_t limit = 100);
 std::vector<Entry> LoadRecentFiles(size_t maxItems = 200);
+
+// True when Windows' "Show recently opened items" is enabled and not blocked by policy.
+bool Enabled();
+
+// Adds, removes or clears entries in Windows' Recent list; never touches the target file itself.
+bool Add(std::wstring_view path);
+bool Remove(std::wstring_view path);
+bool Clear();
+
+// Watches Windows' Recent folder (and AutomaticDestinations) and posts `msg` to `notify` on changes.
+class Watcher {
+public:
+    Watcher(HWND notify, UINT msg, std::wstring watchDirOverride = {});
+    ~Watcher();
+    Watcher(const Watcher&) = delete;
+    Watcher& operator=(const Watcher&) = delete;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
 
 } // namespace atrium::recent

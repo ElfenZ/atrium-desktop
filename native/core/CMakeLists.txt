@@ -70,7 +70,11 @@ add_library(atrium_core_lib STATIC
     shell/clipboard_codec.cpp
     shell/clipboard_history.cpp
     shell/clipboard_store.cpp
+    shell/drag_out.cpp
+    shell/drop_target.cpp
+    shell/file_sizes.cpp
     shell/recent_files.cpp
+    shell/shelf_store.cpp
     shell/system_search.cpp
     shell/system_search_scope.cpp
     shell/file_search.cpp
