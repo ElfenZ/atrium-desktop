@@ -17,6 +17,7 @@
 #include "shell/app_catalog.h"
 #include "shell/file_search.h"
 #include "ui/kit.h"
+#include "ui/spotlight_layout.h"
 #include "ui/spotlight_results.h"
 #include "ui/surface.h"
 
@@ -60,19 +61,15 @@ public:
     using Row = spotlight::Row;
 
 private:
-// The field and the rows (DIP), after macOS's Spotlight.
-    static constexpr float kW = 768, kFieldH = design::kControlFieldHeightLarge,
-                           kTextX = design::kControlFieldIconInsetLarge + design::kIconMdBox + design::kControlFieldTextGapLarge;
-    static constexpr float kRowH = design::kRowS, kHeaderH = 24, kListPad = design::kSpaceS, kMaxList = 600, kFooterH = 28, kIcon = design::kIconLgBox,
-                           kRowInset = design::kSpaceS;
+// Paint and input constants (DIP); panel/list geometry lives in ui/spotlight_layout.h.
+    static constexpr float kTextX = design::kControlFieldIconInsetLarge + design::kIconMdBox + design::kControlFieldTextGapLarge;
+    static constexpr float kIcon = design::kIconLgBox;
     static constexpr float kFromTop = 0.14f; // of the work area, where the field sits
     static constexpr UINT kQueryDelayMs = 40; // the files are asked once the typing pauses this long
     static constexpr size_t kFilesMax = 200;
     static constexpr float kScopeR = design::kControlChipHeight / 2, kScopeStep = design::kControlChipHeight + design::kSpaceXs,
                            kAnswerText = design::kTypeTitle;
     static constexpr float kScrollHitW = design::kControlScrollbarHit;
-    static constexpr float kScrollTrackPad = 4.f;
-    static constexpr float kScrollMinThumb = 28.f;
     static constexpr float kScrollWheelRows = 2.5f;
 // The buttons at the field's end, after macOS's: apps, files, settings.
     static constexpr std::array<Icon, 3> kScopeIcons{Icon::LayoutGrid, Icon::Folder, Icon::Settings};
@@ -100,11 +97,11 @@ private:
 
     void Paint(Canvas& c);
     void PaintField(Canvas& c, const Theme& t);
-    void PaintRows(Canvas& c, const Theme& t);
+    void PaintRows(Canvas& c, const Theme& t, const spotlight::FrameLayout& frame);
     void PaintHeaderRow(Canvas& c, const Theme& t, size_t index, const Row& row, float y, float plateR);
     void PaintResultRow(Canvas& c, const Theme& t, size_t index, float y, float plateR);
     void PaintScrollbar(Canvas& c, const Theme& t);
-    void PaintFooter(Canvas& c, const Theme& t);
+    void PaintFooter(Canvas& c, const Theme& t, const spotlight::FrameLayout& frame);
     void PaintIcon(Canvas& c, const Theme& t, const Result& r, D2D1_RECT_F at);
     void PaintRowBody(Canvas& c, const Theme& t, const Result& r, D2D1_RECT_F at, D2D1_COLOR_F ink, D2D1_COLOR_F sub, bool picked);
     bool Message(UINT m, WPARAM w, LPARAM l, LRESULT& result);
@@ -136,9 +133,6 @@ private:
     void Move(int delta);
     void OpenRow(int row, bool reveal);
     int RowAt(POINT pt) const;
-    float ContentHeight() const;
-    float ViewHeight() const;
-    float MaxScroll() const;
     bool ScrollbarThumbRect(float& trackTop, float& trackBottom, float& thumbTop, float& thumbH) const;
     bool OnScrollbar(POINT pt) const;
     void NoteScrollActivity(double durationMs = 950.0);
@@ -146,16 +140,11 @@ private:
     // Where a result is on disk (a file, a folder, an app's program or shortcut); empty when nowhere (a
     // packaged app, a setting). Such a row has a button at its end that shows it in File Explorer.
     static std::wstring LocationOf(const Result& r);
-    D2D1_RECT_F RevealButton(float rowTop) const;
+    static D2D1_RECT_F RevealButton(float rowTop, float plateRight);
     bool OnReveal(POINT pt, int row) const;
     void OutsideMouseDown(POINT screen);
     void Finish();
     void PlaceIme();
-    float TargetHeight() const;
-    float ListTop() const;
-    float ListBottom() const;
-    float FooterHeight() const;
-    float PlateRight() const;
     void Publish(); // the glass's shape and the window's region, at the height shown
     void IconWorker(HWND ui);
     void WantIcon(const std::wstring& path);
@@ -181,6 +170,7 @@ private:
     std::optional<D2D1_RECT_F> clearRect_;
     bool clearHover_ = false;
     spotlight::Results results_;
+    spotlight::ContentLayout content_;
     std::vector<D2D1_RECT_F> headerActionRects_;
     int scopeHover_ = -1;
     int hover_ = -1, headerActionHover_ = -1;

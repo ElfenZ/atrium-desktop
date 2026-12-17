@@ -60,6 +60,7 @@ add_executable(atrium_unit_tests
     shell_taskbar.cpp
     file_search_tests.cpp
     wsl_search_tests.cpp
+    spotlight_layout.cpp
     spotlight_results.cpp
     stage_displays.cpp
     stage_excluded.cpp

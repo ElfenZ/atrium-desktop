@@ -25,13 +25,13 @@ void Spotlight::Paint(Canvas& c)
     const float dt = float(std::clamp(c.now - lastPaint_, 0.0, 100.0));
     lastPaint_ = c.now;
     // The glass follows the results down and back up, quickly.
-    const float target = TargetHeight();
+    const float target = content_.targetH;
     shownH_ = motion::Approach(shownH_, target, dt, 70);
     if (std::abs(shownH_ - target) < 0.5f)
         shownH_ = target;
     else
         c.Continue();
-    const float maxS = MaxScroll();
+    const float maxS = content_.maxScroll;
     scrollTarget_ = std::clamp(scrollTarget_, 0.f, maxS);
     if (!scrollDragging_ && std::abs(scroll_ - scrollTarget_) > 0.25f) {
         scroll_ = motion::Approach(scroll_, scrollTarget_, dt, 45.f);
@@ -47,15 +47,15 @@ void Spotlight::Paint(Canvas& c)
         c.Fill(D2D1::RectF(0, 0, w_, shownH_), std::max(radius_, design::kRadiusXl), t.panel);
     visibleIcons_.clear();
     PaintField(c, t);
-    if (!results_.Rows().empty() && shownH_ > kFieldH + 1) {
-        const float footerTop = std::max(kFieldH, shownH_ - FooterHeight());
-        c.Clip(D2D1::RectF(0, kFieldH, w_, footerTop));
-        c.Line(16, kFieldH, w_ - 16, kFieldH, t.divider, 1);
-        PaintRows(c, t);
+    if (!results_.Rows().empty() && shownH_ > spotlight::kFieldH + 1) {
+        const spotlight::FrameLayout frame = spotlight::Frame(content_, w_, shownH_);
+        c.Clip(D2D1::RectF(0, spotlight::kFieldH, w_, frame.footerTop));
+        c.Line(16, spotlight::kFieldH, w_ - 16, spotlight::kFieldH, t.divider, 1);
+        PaintRows(c, t, frame);
         PaintScrollbar(c, t);
         c.Unclip();
-        if (!results_.Empty() && shownH_ > kFieldH + FooterHeight() + 1)
-            PaintFooter(c, t);
+        if (content_.footer && shownH_ > spotlight::kFieldH + spotlight::kFooterH + 1)
+            PaintFooter(c, t, frame);
     }
     catalog_.SetVisibleIcons(VisibleIconsOwner::Spotlight, visibleIcons_);
 }
@@ -71,7 +71,7 @@ void Spotlight::PaintField(Canvas& c, const Theme& t)
     kit::FieldText field{query_, composition_, placeholder, true, caretOn};
     field.selection = &selection_;
     field.scroll = textScroll_;
-    const auto parts = kit::Field(c, t, D2D1::RectF(0, 0, ScopeButton(0).left, kFieldH), field, true, {}, clear);
+    const auto parts = kit::Field(c, t, D2D1::RectF(0, 0, ScopeButton(0).left, spotlight::kFieldH), field, true, {}, clear);
     textScroll_ = parts.scroll;
     textOrigin_ = parts.origin;
     caretX_ = parts.caretX;
@@ -84,35 +84,35 @@ void Spotlight::PaintHeaderRow(Canvas& c, const Theme& t, size_t index, const Ro
     if (!row.actionText.empty() && row.section != 0) {
         const float tw = c.TextWidth(row.actionText, design::kTypeFootnote);
         const float pillRight = plateR - 2.f;
-        const float pillLeft = std::max(kRowInset + 110.f, pillRight - tw - 14.f);
+        const float pillLeft = std::max(spotlight::kRowInset + 110.f, pillRight - tw - 14.f);
         D2D1_RECT_F& actionRect = headerActionRects_[index];
-        actionRect = D2D1::RectF(pillLeft, y + 4, pillRight, y + kHeaderH - 1);
+        actionRect = D2D1::RectF(pillLeft, y + 4, pillRight, y + spotlight::kHeaderH - 1);
         titleRight = pillLeft - 8.f;
         const kit::State s = states_.Of(c, L"hdr:" + std::to_wstring(index), int(index) == headerActionHover_);
         if (s.hover > 0.001f)
             c.Fill(actionRect, (actionRect.bottom - actionRect.top) / 2, kit::Plate(t, s));
         c.Text(row.actionText, actionRect, design::kTypeFootnote, kit::Mix(t.subtext, t.text, s.hover), DWRITE_FONT_WEIGHT_NORMAL, 1);
     }
-    kit::SectionHeader(c, t, D2D1::RectF(kRowInset + 12, y + 6, titleRight, y + kHeaderH), row.text);
+    kit::SectionHeader(c, t, D2D1::RectF(spotlight::kRowInset + 12, y + 6, titleRight, y + spotlight::kHeaderH), row.text);
 }
 
 void Spotlight::PaintResultRow(Canvas& c, const Theme& t, size_t index, float y, float plateR)
 {
     const Result& r = results_.At(int(index));
-    const D2D1_RECT_F plate = D2D1::RectF(kRowInset, y + 1, plateR, y + kRowH - 1);
+    const D2D1_RECT_F plate = D2D1::RectF(spotlight::kRowInset, y + 1, plateR, y + spotlight::kRowH - 1);
     const bool picked = int(index) == results_.Selected();
     kit::State s = states_.Of(c, L"row:" + std::to_wstring(index), int(index) == hover_);
     s.selected = picked;
-    const float rowR = std::max(std::max(radius_, design::kRadiusXl) - kRowInset, design::kRadiusConcentricMin);
+    const float rowR = std::max(std::max(radius_, design::kRadiusXl) - spotlight::kRowInset, design::kRadiusConcentricMin);
     kit::Row(c, t, plate, rowR, {}, s);
     const D2D1_COLOR_F ink = picked ? t.accentText : t.text;
     const D2D1_COLOR_F sub = picked ? kit::AccentSubtext(t) : t.subtext;
-    const float iconL = kRowInset + 12;
+    const float iconL = spotlight::kRowInset + 12;
     // A result somewhere on disk, under the pointer or picked: a button at its end that shows where it is.
     const bool reveal = (picked || int(index) == hover_) && !LocationOf(r).empty();
-    PaintRowBody(c, t, r, D2D1::RectF(iconL, y, plateR - (reveal ? 40.f : 12.f), y + kRowH), ink, sub, picked);
+    PaintRowBody(c, t, r, D2D1::RectF(iconL, y, plateR - (reveal ? 40.f : 12.f), y + spotlight::kRowH), ink, sub, picked);
     if (reveal) {
-        const D2D1_RECT_F b = RevealButton(y);
+        const D2D1_RECT_F b = RevealButton(y, plateR);
         const D2D1_POINT_2F centre{(b.left + b.right) / 2, (b.top + b.bottom) / 2};
         const bool on = revealHover_ && int(index) == hover_;
         const kit::State rs = states_.Of(c, L"rev:" + std::to_wstring(index), on);
@@ -120,23 +120,20 @@ void Spotlight::PaintResultRow(Canvas& c, const Theme& t, size_t index, float y,
     }
 }
 
-void Spotlight::PaintRows(Canvas& c, const Theme& t)
+void Spotlight::PaintRows(Canvas& c, const Theme& t, const spotlight::FrameLayout& frame)
 {
-    const float bottom = ListBottom();
-    const float plateR = PlateRight();
     const auto& rows = results_.Rows();
-    float y = ListTop() - scroll_;
     for (size_t i = 0; i < rows.size(); ++i) {
         const Row& row = rows[i];
-        const float h = row.header ? kHeaderH : kRowH;
+        const float y = frame.listTop + content_.rowTops[i] - scroll_;
+        const float h = row.header ? spotlight::kHeaderH : spotlight::kRowH;
         headerActionRects_[i] = {};
-        if (y + h >= kFieldH && y <= bottom) {
+        if (y + h >= spotlight::kFieldH && y <= frame.listBottom) {
             if (row.header)
-                PaintHeaderRow(c, t, i, row, y, plateR);
+                PaintHeaderRow(c, t, i, row, y, frame.plateRight);
             else
-                PaintResultRow(c, t, i, y, plateR);
+                PaintResultRow(c, t, i, y, frame.plateRight);
         }
-        y += h;
     }
 }
 
@@ -154,9 +151,9 @@ void Spotlight::PaintScrollbar(Canvas& c, const Theme& t)
     kit::Scrollbar(c, t, w_, thumbTop, thumbH, vis, scrollDragging_, s);
 }
 
-void Spotlight::PaintFooter(Canvas& c, const Theme& t)
+void Spotlight::PaintFooter(Canvas& c, const Theme& t, const spotlight::FrameLayout& frame)
 {
-    const float top = shownH_ - kFooterH;
+    const float top = frame.footerTop;
     c.Clip(D2D1::RectF(0, top, w_, shownH_));
     c.Line(16, top, w_ - 16, top, t.divider, 1);
 
@@ -186,7 +183,7 @@ void Spotlight::PaintFooter(Canvas& c, const Theme& t)
     const float rightL = std::max(w_ * 0.38f, w_ - 18.f - rightW);
     if (!leftText.empty())
         c.Text(leftText, D2D1::RectF(18.f, top, rightL - 12.f, shownH_), design::kTypeFootnote, t.subtext);
-    kit::KeyHints(c, t, D2D1::Point2F(rightL, top), kFooterH, hints);
+    kit::KeyHints(c, t, D2D1::Point2F(rightL, top), spotlight::kFooterH, hints);
     c.Unclip();
 }
 

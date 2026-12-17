@@ -158,6 +158,7 @@ add_library(atrium_core_lib STATIC
     ui/now_playing_card.cpp
     ui/spotlight.cpp
     ui/spotlight_input.cpp
+    ui/spotlight_layout.cpp
     ui/spotlight_paint.cpp
     ui/spotlight_results.cpp
     ui/stage_host.cpp

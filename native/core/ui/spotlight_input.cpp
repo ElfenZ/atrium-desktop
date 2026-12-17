@@ -85,9 +85,9 @@ void Spotlight::OnMouseDown(POINT pt)
         SetScope(Scope(scope + 1));
         return;
     }
-    if (float(pt.y) < kFieldH * surface_.Scale()) {
+    if (float(pt.y) < spotlight::kFieldH * surface_.Scale()) {
         Canvas metrics(surface_, nullptr, surface_.Scale());
-        const auto bounds = D2D1::RectF(textOrigin_, 0, textOrigin_ + 100000, kFieldH);
+        const auto bounds = D2D1::RectF(textOrigin_, 0, textOrigin_ + 100000, spotlight::kFieldH);
         const auto point = D2D1::Point2F(float(pt.x) / surface_.Scale(), 0);
         selection_.MoveTo(metrics.TextPosition(query_, bounds, design::kTypeTitle, DWRITE_FONT_WEIGHT_NORMAL, point), (GetKeyState(VK_SHIFT) & 0x8000) != 0);
         surface_.Invalidate();
@@ -168,9 +168,9 @@ bool Spotlight::Message(UINT m, WPARAM w, LPARAM l, LRESULT& result)
         result = 0;
         return true;
     case WM_MOUSEWHEEL: {
-        const float maxS = MaxScroll();
+        const float maxS = content_.maxScroll;
         if (maxS > 0.5f) {
-            scrollTarget_ = std::clamp(scrollTarget_ - float(GET_WHEEL_DELTA_WPARAM(w)) / 120.f * kRowH * kScrollWheelRows, 0.f, maxS);
+            scrollTarget_ = std::clamp(scrollTarget_ - float(GET_WHEEL_DELTA_WPARAM(w)) / 120.f * spotlight::kRowH * kScrollWheelRows, 0.f, maxS);
             NoteScrollActivity();
             surface_.Invalidate();
         }
@@ -314,7 +314,7 @@ void Spotlight::PlaceIme()
         const RECT content = surface_.Rect();
         const float s = surface_.Scale();
         const float x = caretX_ > 0 ? caretX_ : kTextX;
-        const POINT pos{content.left - win.left + LONG(x * s), content.top - win.top + LONG((kFieldH - 8) * s)};
+        const POINT pos{content.left - win.left + LONG(x * s), content.top - win.top + LONG((spotlight::kFieldH - 8) * s)};
         COMPOSITIONFORM cf{};
         cf.dwStyle = CFS_POINT;
         cf.ptCurrentPos = pos;

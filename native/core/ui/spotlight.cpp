@@ -140,6 +140,7 @@ void Spotlight::Open(RECT work, HWND previous)
     wslInstalled_ = filesearch::WslInstalled();
     results_ = {};
     headerActionRects_.clear();
+    content_ = {};
     hover_ = headerActionHover_ = -1;
     clearRect_.reset();
     clearHover_ = false;
@@ -152,17 +153,17 @@ void Spotlight::Open(RECT work, HWND previous)
     const float s = PopupScale(work);
     const float workWDip = float(work.right - work.left) / s;
     const float workHDip = float(work.bottom - work.top) / s;
-    w_ = std::min(kW, std::max(480.f, workWDip - 80.f));
-    maxListH_ = std::min(kMaxList, std::max(280.f, workHDip * 0.72f - kFieldH - 2 * kListPad - kFooterH));
-    maxH_ = kFieldH + 2 * kListPad + maxListH_ + kFooterH;
-    shownH_ = kFieldH;
+    w_ = std::min(spotlight::kW, std::max(480.f, workWDip - 80.f));
+    maxListH_ = std::min(spotlight::kMaxList, std::max(280.f, workHDip * 0.72f - spotlight::kFieldH - 2 * spotlight::kListPad - spotlight::kFooterH));
+    maxH_ = spotlight::kFieldH + 2 * spotlight::kListPad + maxListH_ + spotlight::kFooterH;
+    shownH_ = spotlight::kFieldH;
     iconPx_ = int(std::lround(kIcon * s));
     const LONG cx = (work.left + work.right) / 2, halfW = std::lround(w_ * s / 2);
     const LONG top = work.top + LONG(float(work.bottom - work.top) * kFromTop);
     const RECT rect{cx - halfW, top, cx + halfW, top + std::lround(maxH_ * s)};
     surface_.SetRadius(std::max(radius_, design::kRadiusXl));
     Publish();
-    surface_.Show(rect, true, POINT{cx, top + std::lround(kFieldH * s / 2)});
+    surface_.Show(rect, true, POINT{cx, top + std::lround(spotlight::kFieldH * s / 2)});
     // From the shortcut the keys belong to the app in front: borrow its input to take them.
     if (const HWND fg = GetForegroundWindow(); fg != surface_.Hwnd()) {
         ForegroundAttach attach(fg);
@@ -219,6 +220,7 @@ void Spotlight::Finish()
     catalog_.SetVisibleIcons(VisibleIconsOwner::Spotlight, {});
     results_ = {};
     headerActionRects_.clear();
+    content_ = {};
     if (previous_ && IsWindow(previous_)) {
         const HWND fg = GetForegroundWindow();
         if (!fg || fg == surface_.Hwnd())
@@ -283,16 +285,17 @@ spotlight::Context Spotlight::SearchContext() const
 
 void Spotlight::ResultsChanged(bool noteScroll)
 {
-    headerActionRects_.assign(results_.Rows().size(), {});
+    const auto& rows = results_.Rows();
+    headerActionRects_.assign(rows.size(), {});
     headerActionHover_ = -1;
-    if (results_.Rows().empty()) {
+    content_ = spotlight::MeasureContent(rows, !results_.Empty(), maxListH_);
+    if (rows.empty()) {
         scroll_ = scrollTarget_ = 0;
         return;
     }
-    const float maxS = MaxScroll();
-    scrollTarget_ = std::clamp(scrollTarget_, 0.f, maxS);
-    scroll_ = std::clamp(scroll_, 0.f, maxS);
-    if (noteScroll && maxS > 1.f)
+    scrollTarget_ = std::clamp(scrollTarget_, 0.f, content_.maxScroll);
+    scroll_ = std::clamp(scroll_, 0.f, content_.maxScroll);
+    if (noteScroll && content_.maxScroll > 1.f)
         NoteScrollActivity(1100.0);
 }
 
@@ -419,7 +422,7 @@ void Spotlight::SetScope(Scope scope) { QueryChanged(results_.GetScope() == scop
 
 D2D1_RECT_F Spotlight::ScopeButton(int i) const
 {
-    const float cx = w_ - 20 - kScopeR - float(2 - i) * kScopeStep, cy = kFieldH / 2;
+    const float cx = w_ - 20 - kScopeR - float(2 - i) * kScopeStep, cy = spotlight::kFieldH / 2;
     return D2D1::RectF(cx - kScopeR, cy - kScopeR, cx + kScopeR, cy + kScopeR);
 }
 
@@ -445,62 +448,30 @@ bool Spotlight::OnClear(POINT pt) const
 // The three round buttons, macOS's: a plate under the pointer, the one chosen filled with the accent.
 // ---- Layout ----
 
-float Spotlight::ListTop() const { return kFieldH + kListPad; }
-
-float Spotlight::FooterHeight() const { return results_.Empty() ? 0.f : kFooterH; }
-
-float Spotlight::ListBottom() const { return std::max(ListTop(), shownH_ - FooterHeight() - kListPad); }
-
-float Spotlight::PlateRight() const { return MaxScroll() > 1.f ? (w_ - 16.f) : (w_ - kRowInset); }
-
-float Spotlight::ContentHeight() const
-{
-    float h = 0;
-    for (const Row& r : results_.Rows())
-        h += r.header ? kHeaderH : kRowH;
-    return h;
-}
-
-float Spotlight::ViewHeight() const
-{
-    if (results_.Rows().empty())
-        return 0.f;
-    return std::min(maxListH_, std::max(0.f, TargetHeight() - kFieldH - 2 * kListPad - FooterHeight()));
-}
-
-float Spotlight::MaxScroll() const { return std::max(0.f, ContentHeight() - ViewHeight()); }
-
-float Spotlight::TargetHeight() const
-{
-    if (results_.Rows().empty())
-        return kFieldH;
-    return kFieldH + 2 * kListPad + std::min(ContentHeight(), maxListH_) + FooterHeight();
-}
-
 bool Spotlight::ScrollbarThumbRect(float& trackTop, float& trackBottom, float& thumbTop, float& thumbH) const
 {
-    const float maxS = MaxScroll();
-    if (maxS <= 1.f)
+    if (content_.maxScroll <= 1.f)
         return false;
-    trackTop = ListTop() + kScrollTrackPad;
-    trackBottom = ListBottom() - kScrollTrackPad;
+    const spotlight::FrameLayout frame = spotlight::Frame(content_, w_, shownH_);
+    trackTop = frame.listTop + spotlight::kScrollTrackPad;
+    trackBottom = frame.listBottom - spotlight::kScrollTrackPad;
     const float trackH = trackBottom - trackTop;
-    if (trackH < kScrollMinThumb)
+    if (trackH < spotlight::kScrollMinThumb)
         return false;
-    const float contentH = ContentHeight();
-    const float viewH = std::max(1.f, ListBottom() - ListTop());
-    thumbH = std::clamp(trackH * (viewH / std::max(contentH, viewH)), kScrollMinThumb, trackH);
-    const float frac = std::clamp(scroll_ / maxS, 0.f, 1.f);
+    const float viewH = std::max(1.f, frame.listBottom - frame.listTop);
+    thumbH = std::clamp(trackH * (viewH / std::max(content_.contentH, viewH)), spotlight::kScrollMinThumb, trackH);
+    const float frac = std::clamp(scroll_ / content_.maxScroll, 0.f, 1.f);
     thumbTop = trackTop + (trackH - thumbH) * frac;
     return true;
 }
 
 bool Spotlight::OnScrollbar(POINT pt) const
 {
-    if (MaxScroll() <= 1.f)
+    if (content_.maxScroll <= 1.f)
         return false;
+    const spotlight::FrameLayout frame = spotlight::Frame(content_, w_, shownH_);
     const float s = surface_.Scale(), x = float(pt.x) / s, y = float(pt.y) / s;
-    return x >= w_ - kScrollHitW && x <= w_ && y >= ListTop() && y <= ListBottom();
+    return x >= w_ - kScrollHitW && x <= w_ && y >= frame.listTop && y <= frame.listBottom;
 }
 
 void Spotlight::NoteScrollActivity(double durationMs)
@@ -520,14 +491,15 @@ void Spotlight::DragScrollTo(float dipY)
     if (travel <= 0.5f)
         return;
     const float nextTop = std::clamp(dipY - scrollDragOffset_, trackTop, trackBottom - thumbH);
-    scroll_ = scrollTarget_ = (nextTop - trackTop) / travel * MaxScroll();
+    scroll_ = scrollTarget_ = (nextTop - trackTop) / travel * content_.maxScroll;
     surface_.Invalidate();
 }
 
 int Spotlight::HeaderActionAt(POINT pt) const
 {
+    const spotlight::FrameLayout frame = spotlight::Frame(content_, w_, shownH_);
     const float s = surface_.Scale(), x = float(pt.x) / s, y = float(pt.y) / s;
-    if (y < ListTop() || y > ListBottom())
+    if (y < frame.listTop || y > frame.listBottom)
         return -1;
     const auto& rows = results_.Rows();
     for (size_t i = 0; i < rows.size(); ++i) {
@@ -545,7 +517,7 @@ void Spotlight::Publish()
 {
     const D2D1_RECT_F glass = D2D1::RectF(0, 0, w_, shownH_);
     ShapeDip shape{glass, std::max(radius_, design::kRadiusXl)};
-    surface_.SetShapes({shape}, std::abs(shownH_ - TargetHeight()) > 0.5f);
+    surface_.SetShapes({shape}, std::abs(shownH_ - content_.targetH) > 0.5f);
     surface_.SetRegion(glass);
 }
 
@@ -562,9 +534,9 @@ std::wstring Spotlight::LocationOf(const Result& r)
     return {};
 }
 
-D2D1_RECT_F Spotlight::RevealButton(float rowTop) const
+D2D1_RECT_F Spotlight::RevealButton(float rowTop, float plateRight)
 {
-    const float mid = rowTop + kRowH / 2, right = PlateRight() - 6.f;
+    const float mid = rowTop + spotlight::kRowH / 2, right = plateRight - 6.f;
     return D2D1::RectF(right - 28, mid - 14, right, mid + 14);
 }
 
@@ -573,26 +545,25 @@ bool Spotlight::OnReveal(POINT pt, int row) const
     const auto& rows = results_.Rows();
     if (row < 0 || row >= int(rows.size()) || rows[size_t(row)].header || LocationOf(results_.At(row)).empty())
         return false;
-    float top = ListTop() - scroll_;
-    for (int i = 0; i < row; ++i)
-        top += rows[size_t(i)].header ? kHeaderH : kRowH;
+    const spotlight::FrameLayout frame = spotlight::Frame(content_, w_, shownH_);
+    const float top = frame.listTop + content_.rowTops[size_t(row)] - scroll_;
     const float s = surface_.Scale(), x = float(pt.x) / s, y = float(pt.y) / s;
-    const D2D1_RECT_F b = RevealButton(top);
+    const D2D1_RECT_F b = RevealButton(top, frame.plateRight);
     return x >= b.left && x < b.right && y >= b.top && y < b.bottom;
 }
 
 int Spotlight::RowAt(POINT pt) const
 {
+    const spotlight::FrameLayout frame = spotlight::Frame(content_, w_, shownH_);
     const float s = surface_.Scale(), x = float(pt.x) / s, y = float(pt.y) / s;
-    if (x < 0 || x > PlateRight() || y < ListTop() || y > ListBottom())
+    if (x < 0 || x > frame.plateRight || y < frame.listTop || y > frame.listBottom)
         return -1;
     const auto& rows = results_.Rows();
-    float top = ListTop() - scroll_;
     for (size_t i = 0; i < rows.size(); ++i) {
-        const float h = rows[i].header ? kHeaderH : kRowH;
+        const float top = frame.listTop + content_.rowTops[i] - scroll_;
+        const float h = rows[i].header ? spotlight::kHeaderH : spotlight::kRowH;
         if (y >= top && y < top + h)
             return rows[i].header ? -1 : int(i);
-        top += h;
     }
     return -1;
 }
@@ -604,18 +575,16 @@ void Spotlight::Select(int row)
         return;
     results_.Select(row);
     // Into view: the row (and its section's header above it, when that is the row before).
-    float top = 0;
-    for (int i = 0; i < row; ++i)
-        top += rows[size_t(i)].header ? kHeaderH : kRowH;
-    const float view = ViewHeight();
-    const float headerAbove = row > 0 && rows[size_t(row - 1)].header ? kHeaderH : 0;
+    const float top = content_.rowTops[size_t(row)];
+    const float view = content_.viewH;
+    const float headerAbove = row > 0 && rows[size_t(row - 1)].header ? spotlight::kHeaderH : 0;
     const float prev = scrollTarget_;
     if (top - headerAbove < scrollTarget_)
         scrollTarget_ = top - headerAbove;
-    else if (top + kRowH > scrollTarget_ + view)
-        scrollTarget_ = top + kRowH - view;
-    scrollTarget_ = std::clamp(scrollTarget_, 0.f, MaxScroll());
-    if (std::abs(scrollTarget_ - prev) > 0.5f && MaxScroll() > 1.f)
+    else if (top + spotlight::kRowH > scrollTarget_ + view)
+        scrollTarget_ = top + spotlight::kRowH - view;
+    scrollTarget_ = std::clamp(scrollTarget_, 0.f, content_.maxScroll);
+    if (std::abs(scrollTarget_ - prev) > 0.5f && content_.maxScroll > 1.f)
         NoteScrollActivity();
     surface_.Invalidate();
 }
