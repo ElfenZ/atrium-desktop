@@ -283,7 +283,7 @@ void Sidebar::OnMouseDown(POINT pt)
         if (!clipboardWatcher_)
             return;
         if (del) {
-            clipboardWatcher_->Delete(item.id);
+            clipboardWatcher_->Remove(item.id);
         } else {
             pasteTarget_ = previous_;
             clipboardWatcher_->Activate(item.id);

@@ -25,6 +25,7 @@ add_executable(atrium_unit_tests
     bar_shutdown.cpp
     buoy_model.cpp
     capture_policy.cpp
+    clipboard_atrium.cpp
     desktop_backdrop_target.cpp
     desktop_icons.cpp
     desktop_shelf.cpp
