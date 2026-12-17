@@ -16,7 +16,6 @@
 #include "motion.h"
 #include "shell/app_catalog.h"
 #include "shell/file_search.h"
-#include "shell/quick_answer.h"
 #include "ui/kit.h"
 #include "ui/spotlight_results.h"
 #include "ui/surface.h"
@@ -102,8 +101,8 @@ private:
     void Paint(Canvas& c);
     void PaintField(Canvas& c, const Theme& t);
     void PaintRows(Canvas& c, const Theme& t);
-    void PaintHeaderRow(Canvas& c, const Theme& t, size_t index, Row& row, float y, float plateR);
-    void PaintResultRow(Canvas& c, const Theme& t, size_t index, const Row& row, float y, float plateR);
+    void PaintHeaderRow(Canvas& c, const Theme& t, size_t index, const Row& row, float y, float plateR);
+    void PaintResultRow(Canvas& c, const Theme& t, size_t index, float y, float plateR);
     void PaintScrollbar(Canvas& c, const Theme& t);
     void PaintFooter(Canvas& c, const Theme& t);
     void PaintIcon(Canvas& c, const Theme& t, const Result& r, D2D1_RECT_F at);
@@ -117,10 +116,12 @@ private:
     void Type(wchar_t ch);
     void ClearQuery();
     void QueryChanged();
+    void QueryChanged(Scope scope);
     void ReplaceSelection(std::wstring_view value);
     bool EditKey(WPARAM key, bool ctrl);
     void DeleteText(bool forward);
-    void Search();          // the catalog's matches now, the files' after a pause in the typing
+    spotlight::Context SearchContext() const;
+    void ResultsChanged(bool noteScroll = false);
     void AskFiles();
     void SetScope(Scope scope); // that one, or all again when it already is
     D2D1_RECT_F ScopeButton(int i) const; // i: Apps, Files, Settings less one
@@ -129,11 +130,9 @@ private:
     void PaintScopes(Canvas& c, const Theme& t);
     bool CopyText(const std::wstring& value);
     void OnFiles(uint32_t id);
-    void BuildRows();
     void ToggleSection(uint8_t section);
     int HeaderActionAt(POINT pt) const;
-    std::wstring RowKey(int row) const; // what a row opens (an app's id, a path), empty for a header
-    void Select(int row);   // a result's row (headers skipped), kept in view
+    void Select(int row); // a result's row (headers skipped), kept in view
     void Move(int delta);
     void OpenRow(int row, bool reveal);
     int RowAt(POINT pt) const;
@@ -171,7 +170,7 @@ private:
     double lastPaint_ = 0;
     std::unique_ptr<filesearch::FileSearch> fileSearch_; // started at the first opening
     uint32_t fileQuery_ = 0;                             // the search whose answer is wanted
-    bool includeWsl_ = true, wslInstalled_ = false, filesReady_ = false;
+    bool includeWsl_ = true, wslInstalled_ = false;
     bool closing_ = false, opened_ = false;
     ULONGLONG lastClosed_ = 0;
     std::wstring query_, composition_;
@@ -181,15 +180,10 @@ private:
     float caretX_ = 0;
     std::optional<D2D1_RECT_F> clearRect_;
     bool clearHover_ = false;
-    std::vector<Result> results_;
-    std::vector<Result> apps_, files_; // the catalog's matches, the files' (for query_)
-    uint64_t fileTotalMatches_ = 0;    // total hits reported by indexer for query_
-    uint8_t expandedSections_ = 0;     // bitmask of sections expanded inline in All scope
-    std::vector<quick::Answer> answers_; // the sum or the conversions query_ asks for
-    Scope scope_ = Scope::All;
+    spotlight::Results results_;
+    std::vector<D2D1_RECT_F> headerActionRects_;
     int scopeHover_ = -1;
-    std::vector<Row> rows_;
-    int sel_ = -1, hover_ = -1, headerActionHover_ = -1;
+    int hover_ = -1, headerActionHover_ = -1;
     bool revealHover_ = false; // the pointer is on hover_'s reveal button
     float scroll_ = 0, scrollTarget_ = 0;
     double scrollActiveUntil_ = 0;

@@ -137,16 +137,10 @@ void Spotlight::Open(RECT work, HWND previous)
     textScroll_ = 0;
     pendingHigh_ = 0;
     composition_.clear();
-    scope_ = Scope::All;
     wslInstalled_ = filesearch::WslInstalled();
-    answers_.clear();
-    apps_.clear();
-    files_.clear();
-    fileTotalMatches_ = 0;
-    expandedSections_ = 0;
-    results_.clear();
-    rows_.clear();
-    sel_ = hover_ = headerActionHover_ = -1;
+    results_ = {};
+    headerActionRects_.clear();
+    hover_ = headerActionHover_ = -1;
     clearRect_.reset();
     clearHover_ = false;
     scroll_ = scrollTarget_ = 0;
@@ -223,10 +217,8 @@ void Spotlight::Finish()
     KillTimer(surface_.Hwnd(), kCloseTimer);
     closing_ = false;
     catalog_.SetVisibleIcons(VisibleIconsOwner::Spotlight, {});
-    apps_.clear();
-    files_.clear();
-    results_.clear();
-    rows_.clear();
+    results_ = {};
+    headerActionRects_.clear();
     if (previous_ && IsWindow(previous_)) {
         const HWND fg = GetForegroundWindow();
         if (!fg || fg == surface_.Hwnd())
@@ -250,8 +242,11 @@ void Spotlight::Refresh()
 {
     if (!Visible() || closing_)
         return;
-    if (!query_.empty())
-        Search(); // the catalog's matches again (a list that came late)
+    if (!query_.empty()) {
+        const auto index = catalog_.StartIndex();
+        results_.RefreshCatalog(*index, SearchContext()); // the catalog's matches again (a list that came late)
+        ResultsChanged();
+    }
     surface_.Invalidate();
 }
 
@@ -270,16 +265,47 @@ void Spotlight::ClearQuery()
     QueryChanged();
 }
 
-void Spotlight::QueryChanged()
+spotlight::Context Spotlight::SearchContext() const
 {
-    filesReady_ = false;
+    if (query_.empty())
+        return {};
+    if (filesearch::IsWslQuery(query_)) {
+        if (!wslInstalled_)
+            return {spotlight::FileHint::WslMissing};
+        if (!includeWsl_)
+            return {spotlight::FileHint::EnableWsl};
+        return {};
+    }
+    if (fileSearch_ && fileSearch_->GetStatus().source == filesearch::Source::UserFolders)
+        return {spotlight::FileHint::EnableEnhanced};
+    return {};
+}
+
+void Spotlight::ResultsChanged(bool noteScroll)
+{
+    headerActionRects_.assign(results_.Rows().size(), {});
+    headerActionHover_ = -1;
+    if (results_.Rows().empty()) {
+        scroll_ = scrollTarget_ = 0;
+        return;
+    }
+    const float maxS = MaxScroll();
+    scrollTarget_ = std::clamp(scrollTarget_, 0.f, maxS);
+    scroll_ = std::clamp(scroll_, 0.f, maxS);
+    if (noteScroll && maxS > 1.f)
+        NoteScrollActivity(1100.0);
+}
+
+void Spotlight::QueryChanged() { QueryChanged(results_.GetScope()); }
+
+void Spotlight::QueryChanged(Scope scope)
+{
     scroll_ = scrollTarget_ = 0;
-    sel_ = hover_ = headerActionHover_ = -1;
-    files_.clear();
-    fileTotalMatches_ = 0;
-    expandedSections_ = 0;
+    hover_ = headerActionHover_ = -1;
     fileQuery_ = 0;
-    Search();
+    const auto index = catalog_.StartIndex();
+    results_.SetQuery(query_, scope, *index, SearchContext());
+    ResultsChanged();
     KillTimer(surface_.Hwnd(), kQueryTimer);
     if (fileSearch_ && !query_.empty())
         SetTimer(surface_.Hwnd(), kQueryTimer, kQueryDelayMs, nullptr);
@@ -287,25 +313,10 @@ void Spotlight::QueryChanged()
     PlaceIme();
 }
 
-void Spotlight::Search()
-{
-    apps_.clear();
-    if ((scope_ == Scope::Files || scope_ == Scope::All) && filesearch::IsWslQuery(query_)) {
-        answers_.clear();
-        BuildRows();
-        return;
-    }
-    answers_ = scope_ == Scope::All ? quick::Answers(query_) : std::vector<quick::Answer>{};
-    const auto index = catalog_.StartIndex();
-    apps_ = spotlight::MatchApps(*index, query_, scope_);
-    BuildRows();
-}
-
 void Spotlight::AskFiles()
 {
-    if (fileSearch_ && !query_.empty() && Visible() && ((scope_ == Scope::All && answers_.empty()) || scope_ == Scope::Files) &&
-        (includeWsl_ || !filesearch::IsWslQuery(query_)))
-        fileQuery_ = fileSearch_->Query(query_, kFilesMax, false, includeWsl_);
+    if (fileSearch_ && Visible() && results_.WantsFiles() && (includeWsl_ || !filesearch::IsWslQuery(results_.Query())))
+        fileQuery_ = fileSearch_->Query(results_.Query(), kFilesMax, false, includeWsl_);
 }
 
 void Spotlight::OnFiles(uint32_t id)
@@ -315,74 +326,28 @@ void Spotlight::OnFiles(uint32_t id)
     if (!fileSearch_ || id != fileQuery_ || !fileSearch_->Take(id, found, &totalMatches))
         return;
     // In the index's order: the names as typed first, the places people keep things before the rest.
-    filesReady_ = true;
-    fileTotalMatches_ = totalMatches;
-    files_ = spotlight::FileResults(std::move(found), FriendlyFolder);
-    BuildRows();
-    if (MaxScroll() > 1.f)
-        NoteScrollActivity(1100.0);
+    results_.SetFiles(std::move(found), totalMatches, FriendlyFolder, SearchContext());
+    ResultsChanged(true);
     surface_.Invalidate();
 }
-
-std::wstring Spotlight::RowKey(int row) const { return spotlight::RowKey(results_, rows_, row); }
 
 void Spotlight::ToggleSection(uint8_t section)
 {
     if (section == 0)
         return;
-    expandedSections_ ^= uint8_t(1u << section);
-    BuildRows();
-    if (MaxScroll() > 1.f)
-        NoteScrollActivity(1100.0);
+    results_.ToggleSection(section, SearchContext());
+    ResultsChanged(true);
     surface_.Invalidate();
-}
-
-void Spotlight::BuildRows()
-{
-    const std::wstring wasKey = RowKey(sel_);
-    results_.clear();
-    rows_.clear();
-    sel_ = -1;
-    headerActionHover_ = -1;
-    if (query_.empty() && apps_.empty()) {
-        scroll_ = scrollTarget_ = 0;
-        return;
-    }
-    spotlight::FileHint hint = spotlight::FileHint::None;
-    const bool filesAsked = (scope_ == Scope::All && answers_.empty()) || scope_ == Scope::Files;
-    if (!query_.empty() && filesAsked) {
-        if (filesearch::IsWslQuery(query_))
-            hint = !wslInstalled_ ? spotlight::FileHint::WslMissing : (!includeWsl_ ? spotlight::FileHint::EnableWsl : spotlight::FileHint::None);
-        else if (fileSearch_ && fileSearch_->GetStatus().source == filesearch::Source::UserFolders)
-            hint = spotlight::FileHint::EnableEnhanced;
-    }
-    spotlight::Built built = spotlight::BuildRows({
-        scope_,
-        query_,
-        &apps_,
-        &files_,
-        &answers_,
-        fileTotalMatches_,
-        expandedSections_,
-        filesReady_,
-        hint,
-    });
-    const int picked = spotlight::SelectFirst(built, wasKey);
-    results_ = std::move(built.results);
-    rows_ = std::move(built.rows);
-    const float maxS = MaxScroll();
-    scrollTarget_ = std::clamp(scrollTarget_, 0.f, maxS);
-    scroll_ = std::clamp(scroll_, 0.f, maxS);
-    sel_ = picked;
 }
 
 // ---- Opening ----
 
 void Spotlight::OpenRow(int row, bool reveal)
 {
-    if (row < 0 || row >= int(rows_.size()) || rows_[size_t(row)].header)
+    const auto& rows = results_.Rows();
+    if (row < 0 || row >= int(rows.size()) || rows[size_t(row)].header)
         return;
-    const Result r = results_[size_t(rows_[size_t(row)].result)];
+    const Result r = results_.At(row);
     previous_ = nullptr; // what opens takes the focus
     AllowSetForegroundWindow(ASFW_ANY);
     switch (r.kind) {
@@ -450,11 +415,7 @@ bool Spotlight::CopyText(const std::wstring& value)
 
 // ---- Scopes ----
 
-void Spotlight::SetScope(Scope scope)
-{
-    scope_ = scope_ == scope ? Scope::All : scope;
-    QueryChanged();
-}
+void Spotlight::SetScope(Scope scope) { QueryChanged(results_.GetScope() == scope ? Scope::All : scope); }
 
 D2D1_RECT_F Spotlight::ScopeButton(int i) const
 {
@@ -486,7 +447,7 @@ bool Spotlight::OnClear(POINT pt) const
 
 float Spotlight::ListTop() const { return kFieldH + kListPad; }
 
-float Spotlight::FooterHeight() const { return results_.empty() ? 0.f : kFooterH; }
+float Spotlight::FooterHeight() const { return results_.Empty() ? 0.f : kFooterH; }
 
 float Spotlight::ListBottom() const { return std::max(ListTop(), shownH_ - FooterHeight() - kListPad); }
 
@@ -495,14 +456,14 @@ float Spotlight::PlateRight() const { return MaxScroll() > 1.f ? (w_ - 16.f) : (
 float Spotlight::ContentHeight() const
 {
     float h = 0;
-    for (const Row& r : rows_)
+    for (const Row& r : results_.Rows())
         h += r.header ? kHeaderH : kRowH;
     return h;
 }
 
 float Spotlight::ViewHeight() const
 {
-    if (rows_.empty())
+    if (results_.Rows().empty())
         return 0.f;
     return std::min(maxListH_, std::max(0.f, TargetHeight() - kFieldH - 2 * kListPad - FooterHeight()));
 }
@@ -511,7 +472,7 @@ float Spotlight::MaxScroll() const { return std::max(0.f, ContentHeight() - View
 
 float Spotlight::TargetHeight() const
 {
-    if (rows_.empty())
+    if (results_.Rows().empty())
         return kFieldH;
     return kFieldH + 2 * kListPad + std::min(ContentHeight(), maxListH_) + FooterHeight();
 }
@@ -568,11 +529,13 @@ int Spotlight::HeaderActionAt(POINT pt) const
     const float s = surface_.Scale(), x = float(pt.x) / s, y = float(pt.y) / s;
     if (y < ListTop() || y > ListBottom())
         return -1;
-    for (size_t i = 0; i < rows_.size(); ++i) {
-        const Row& row = rows_[i];
-        if (!row.header || row.section == 0 || row.actionRect.right <= row.actionRect.left)
+    const auto& rows = results_.Rows();
+    for (size_t i = 0; i < rows.size(); ++i) {
+        const Row& row = rows[i];
+        const D2D1_RECT_F& r = headerActionRects_[i];
+        if (!row.header || row.section == 0 || r.right <= r.left)
             continue;
-        if (x >= row.actionRect.left && x < row.actionRect.right && y >= row.actionRect.top && y < row.actionRect.bottom)
+        if (x >= r.left && x < r.right && y >= r.top && y < r.bottom)
             return int(i);
     }
     return -1;
@@ -607,11 +570,12 @@ D2D1_RECT_F Spotlight::RevealButton(float rowTop) const
 
 bool Spotlight::OnReveal(POINT pt, int row) const
 {
-    if (row < 0 || row >= int(rows_.size()) || rows_[size_t(row)].header || LocationOf(results_[size_t(rows_[size_t(row)].result)]).empty())
+    const auto& rows = results_.Rows();
+    if (row < 0 || row >= int(rows.size()) || rows[size_t(row)].header || LocationOf(results_.At(row)).empty())
         return false;
     float top = ListTop() - scroll_;
     for (int i = 0; i < row; ++i)
-        top += rows_[size_t(i)].header ? kHeaderH : kRowH;
+        top += rows[size_t(i)].header ? kHeaderH : kRowH;
     const float s = surface_.Scale(), x = float(pt.x) / s, y = float(pt.y) / s;
     const D2D1_RECT_F b = RevealButton(top);
     return x >= b.left && x < b.right && y >= b.top && y < b.bottom;
@@ -622,11 +586,12 @@ int Spotlight::RowAt(POINT pt) const
     const float s = surface_.Scale(), x = float(pt.x) / s, y = float(pt.y) / s;
     if (x < 0 || x > PlateRight() || y < ListTop() || y > ListBottom())
         return -1;
+    const auto& rows = results_.Rows();
     float top = ListTop() - scroll_;
-    for (size_t i = 0; i < rows_.size(); ++i) {
-        const float h = rows_[i].header ? kHeaderH : kRowH;
+    for (size_t i = 0; i < rows.size(); ++i) {
+        const float h = rows[i].header ? kHeaderH : kRowH;
         if (y >= top && y < top + h)
-            return rows_[i].header ? -1 : int(i);
+            return rows[i].header ? -1 : int(i);
         top += h;
     }
     return -1;
@@ -634,15 +599,16 @@ int Spotlight::RowAt(POINT pt) const
 
 void Spotlight::Select(int row)
 {
-    if (row < 0 || row >= int(rows_.size()) || rows_[size_t(row)].header)
+    const auto& rows = results_.Rows();
+    if (row < 0 || row >= int(rows.size()) || rows[size_t(row)].header)
         return;
-    sel_ = row;
+    results_.Select(row);
     // Into view: the row (and its section's header above it, when that is the row before).
     float top = 0;
     for (int i = 0; i < row; ++i)
-        top += rows_[size_t(i)].header ? kHeaderH : kRowH;
+        top += rows[size_t(i)].header ? kHeaderH : kRowH;
     const float view = ViewHeight();
-    const float headerAbove = row > 0 && rows_[size_t(row - 1)].header ? kHeaderH : 0;
+    const float headerAbove = row > 0 && rows[size_t(row - 1)].header ? kHeaderH : 0;
     const float prev = scrollTarget_;
     if (top - headerAbove < scrollTarget_)
         scrollTarget_ = top - headerAbove;
@@ -656,7 +622,7 @@ void Spotlight::Select(int row)
 
 void Spotlight::Move(int delta)
 {
-    if (const int target = spotlight::MoveTarget(rows_, sel_, delta); target >= 0)
+    if (const int target = results_.MoveTarget(delta); target >= 0)
         Select(target);
 }
 

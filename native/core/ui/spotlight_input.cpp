@@ -106,11 +106,11 @@ void Spotlight::OnMouseDown(POINT pt)
         return;
     }
     if (const int hdr = HeaderActionAt(pt); hdr >= 0) {
-        ToggleSection(rows_[size_t(hdr)].section);
+        ToggleSection(results_.Rows()[size_t(hdr)].section);
         return;
     }
     if (const int row = RowAt(pt); row >= 0) {
-        sel_ = row;
+        results_.Select(row);
         OpenRow(row, (GetKeyState(VK_CONTROL) & 0x8000) != 0 || OnReveal(pt, row)); // the button at its end: where it is
     }
 }
@@ -235,9 +235,9 @@ bool Spotlight::Key(WPARAM key)
     case VK_UP: Move(-1); return true;
     case VK_NEXT: Move(8); return true;
     case VK_PRIOR: Move(-8); return true;
-    case VK_RETURN: OpenRow(sel_, ctrl); return true;
+    case VK_RETURN: OpenRow(results_.Selected(), ctrl); return true;
     case VK_TAB: // the next scope, round to all again (Shift: back)
-        SetScope((GetKeyState(VK_SHIFT) & 0x8000) ? Scope((int(scope_) + 3) % 4) : Scope((int(scope_) + 1) % 4));
+        SetScope((GetKeyState(VK_SHIFT) & 0x8000) ? Scope((int(results_.GetScope()) + 3) % 4) : Scope((int(results_.GetScope()) + 1) % 4));
         return true;
     case '1':
     case '2':

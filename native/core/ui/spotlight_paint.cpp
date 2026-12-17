@@ -9,9 +9,10 @@ namespace atrium {
 
 void Spotlight::PaintScopes(Canvas& c, const Theme& t)
 {
+    const Scope scope = results_.GetScope();
     for (int i = 0; i < 3; ++i) {
         kit::State s = states_.Of(c, L"scope:" + std::to_wstring(i), i == scopeHover_);
-        s.selected = int(scope_) == i + 1;
+        s.selected = int(scope) == i + 1;
         kit::Chip(c, t, ScopeButton(i), L"", kScopeIcons[size_t(i)], s);
     }
 }
@@ -46,14 +47,14 @@ void Spotlight::Paint(Canvas& c)
         c.Fill(D2D1::RectF(0, 0, w_, shownH_), std::max(radius_, design::kRadiusXl), t.panel);
     visibleIcons_.clear();
     PaintField(c, t);
-    if (!rows_.empty() && shownH_ > kFieldH + 1) {
+    if (!results_.Rows().empty() && shownH_ > kFieldH + 1) {
         const float footerTop = std::max(kFieldH, shownH_ - FooterHeight());
         c.Clip(D2D1::RectF(0, kFieldH, w_, footerTop));
         c.Line(16, kFieldH, w_ - 16, kFieldH, t.divider, 1);
         PaintRows(c, t);
         PaintScrollbar(c, t);
         c.Unclip();
-        if (!results_.empty() && shownH_ > kFieldH + FooterHeight() + 1)
+        if (!results_.Empty() && shownH_ > kFieldH + FooterHeight() + 1)
             PaintFooter(c, t);
     }
     catalog_.SetVisibleIcons(VisibleIconsOwner::Spotlight, visibleIcons_);
@@ -64,7 +65,8 @@ void Spotlight::PaintField(Canvas& c, const Theme& t)
     PaintScopes(c, t);
     const UINT blink = GetCaretBlinkTime();
     const bool caretOn = blink == INFINITE || (ULONGLONG(c.now) / std::max(1u, blink)) % 2 == 0;
-    const std::wstring placeholder = Tr(scope_ == Scope::All ? L"Spotlight Search" : kScopeHints[size_t(scope_) - 1]);
+    const Scope scope = results_.GetScope();
+    const std::wstring placeholder = Tr(scope == Scope::All ? L"Spotlight Search" : kScopeHints[size_t(scope) - 1]);
     const kit::State clear = states_.Of(c, L"clear", clearHover_);
     kit::FieldText field{query_, composition_, placeholder, true, caretOn};
     field.selection = &selection_;
@@ -76,28 +78,29 @@ void Spotlight::PaintField(Canvas& c, const Theme& t)
     clearRect_ = parts.clear;
 }
 
-void Spotlight::PaintHeaderRow(Canvas& c, const Theme& t, size_t index, Row& row, float y, float plateR)
+void Spotlight::PaintHeaderRow(Canvas& c, const Theme& t, size_t index, const Row& row, float y, float plateR)
 {
     float titleRight = plateR - 8.f;
     if (!row.actionText.empty() && row.section != 0) {
         const float tw = c.TextWidth(row.actionText, design::kTypeFootnote);
         const float pillRight = plateR - 2.f;
         const float pillLeft = std::max(kRowInset + 110.f, pillRight - tw - 14.f);
-        row.actionRect = D2D1::RectF(pillLeft, y + 4, pillRight, y + kHeaderH - 1);
+        D2D1_RECT_F& actionRect = headerActionRects_[index];
+        actionRect = D2D1::RectF(pillLeft, y + 4, pillRight, y + kHeaderH - 1);
         titleRight = pillLeft - 8.f;
         const kit::State s = states_.Of(c, L"hdr:" + std::to_wstring(index), int(index) == headerActionHover_);
         if (s.hover > 0.001f)
-            c.Fill(row.actionRect, (row.actionRect.bottom - row.actionRect.top) / 2, kit::Plate(t, s));
-        c.Text(row.actionText, row.actionRect, design::kTypeFootnote, kit::Mix(t.subtext, t.text, s.hover), DWRITE_FONT_WEIGHT_NORMAL, 1);
+            c.Fill(actionRect, (actionRect.bottom - actionRect.top) / 2, kit::Plate(t, s));
+        c.Text(row.actionText, actionRect, design::kTypeFootnote, kit::Mix(t.subtext, t.text, s.hover), DWRITE_FONT_WEIGHT_NORMAL, 1);
     }
     kit::SectionHeader(c, t, D2D1::RectF(kRowInset + 12, y + 6, titleRight, y + kHeaderH), row.text);
 }
 
-void Spotlight::PaintResultRow(Canvas& c, const Theme& t, size_t index, const Row& row, float y, float plateR)
+void Spotlight::PaintResultRow(Canvas& c, const Theme& t, size_t index, float y, float plateR)
 {
-    const Result& r = results_[size_t(row.result)];
+    const Result& r = results_.At(int(index));
     const D2D1_RECT_F plate = D2D1::RectF(kRowInset, y + 1, plateR, y + kRowH - 1);
-    const bool picked = int(index) == sel_;
+    const bool picked = int(index) == results_.Selected();
     kit::State s = states_.Of(c, L"row:" + std::to_wstring(index), int(index) == hover_);
     s.selected = picked;
     const float rowR = std::max(std::max(radius_, design::kRadiusXl) - kRowInset, design::kRadiusConcentricMin);
@@ -121,16 +124,17 @@ void Spotlight::PaintRows(Canvas& c, const Theme& t)
 {
     const float bottom = ListBottom();
     const float plateR = PlateRight();
+    const auto& rows = results_.Rows();
     float y = ListTop() - scroll_;
-    for (size_t i = 0; i < rows_.size(); ++i) {
-        Row& row = rows_[i];
+    for (size_t i = 0; i < rows.size(); ++i) {
+        const Row& row = rows[i];
         const float h = row.header ? kHeaderH : kRowH;
-        row.actionRect = {};
+        headerActionRects_[i] = {};
         if (y + h >= kFieldH && y <= bottom) {
             if (row.header)
                 PaintHeaderRow(c, t, i, row, y, plateR);
             else
-                PaintResultRow(c, t, i, row, y, plateR);
+                PaintResultRow(c, t, i, y, plateR);
         }
         y += h;
     }
@@ -157,18 +161,19 @@ void Spotlight::PaintFooter(Canvas& c, const Theme& t)
     c.Line(16, top, w_ - 16, top, t.divider, 1);
 
     std::wstring leftText;
-    const bool filesAsked = (scope_ == Scope::All && answers_.empty()) || scope_ == Scope::Files;
-    if (filesAsked && !query_.empty() && fileTotalMatches_ > 0) {
-        const std::wstring countStr = spotlight::FormatCount(fileTotalMatches_);
+    if (results_.WantsFiles() && results_.FileTotal() > 0) {
+        const std::wstring countStr = spotlight::FormatCount(results_.FileTotal());
         leftText = TrFormat(L"%s matches", countStr.c_str());
-    } else if (const size_t shown = spotlight::ShownCount(results_); shown > 0) {
+    } else if (const size_t shown = results_.ShownCount(); shown > 0) {
         const std::wstring countStr = spotlight::FormatCount(shown);
         leftText = TrFormat(L"%s results", countStr.c_str());
     }
 
     std::vector<kit::KeyHint> hints;
-    if (sel_ >= 0 && sel_ < int(rows_.size()) && !rows_[size_t(sel_)].header) {
-        const Result& r = results_[size_t(rows_[size_t(sel_)].result)];
+    const auto& rows = results_.Rows();
+    const int sel = results_.Selected();
+    if (sel >= 0 && sel < int(rows.size()) && !rows[size_t(sel)].header) {
+        const Result& r = results_.At(sel);
         if (r.kind == Kind::Answer) {
             hints = {kit::KeyHint{{L"Enter"}, Tr(L"Copy")}, kit::KeyHint{{L"Tab"}, Tr(L"Scope")}};
         } else if (!LocationOf(r).empty()) {

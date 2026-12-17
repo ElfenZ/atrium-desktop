@@ -1,18 +1,15 @@
-// Pure result assembly for Spotlight: matches catalog entries, converts file hits, arranges
-// sections and headers, and tracks row selection and navigation without touching windows or D2D.
+// Spotlight's result model: owns the query, scope, catalog matches, file hits, sections and
+// selection, keeping rows ready after every mutation without touching windows or D2D.
 #pragma once
 
 #include "shell/app_catalog.h"
 #include "shell/file_search.h"
 #include "shell/quick_answer.h"
 
-#include <d2d1_1.h>
-
 #include <cstdint>
 #include <functional>
 #include <span>
 #include <string>
-#include <string_view>
 #include <vector>
 
 namespace atrium::spotlight {
@@ -31,9 +28,8 @@ struct Row {
     bool header = false;
     std::wstring text;
     std::wstring actionText; // right-aligned expand/collapse label on a header
-    int result = -1;         // into Built::results
+    int result = -1;         // into Results::results_
     uint8_t section = 0;     // non-zero when header toggles section expansion
-    D2D1_RECT_F actionRect{};
 };
 
 inline constexpr size_t kMaxApps = 7, kMaxSettings = 4, kMaxFolders = 8, kMaxFiles = 10;
@@ -43,33 +39,53 @@ inline constexpr uint8_t kSecApps = 1, kSecSettings = 2, kSecFolders = 3, kSecFi
 // What hint sits at the end of the file area (chosen by Spotlight from backend state).
 enum class FileHint { None, EnableEnhanced, EnableWsl, WslMissing };
 
-using FolderNamer = std::function<std::wstring(const std::wstring& folder)>;
-
-struct BuildInput {
-    Scope scope = Scope::All;
-    std::wstring_view query;
-    const std::vector<Result>* apps = nullptr;
-    const std::vector<Result>* files = nullptr;
-    const std::vector<quick::Answer>* answers = nullptr;
-    uint64_t fileTotal = 0;
-    uint8_t expanded = 0; // bitmask of sections expanded inline in All scope
-    bool filesReady = false;
+struct Context {
     FileHint hint = FileHint::None;
 };
 
-struct Built {
-    std::vector<Result> results;
-    std::vector<Row> rows;
-};
+using FolderNamer = std::function<std::wstring(const std::wstring& folder)>;
 
 std::wstring FormatCount(uint64_t n);
-std::vector<Result> MatchApps(std::span<const CatalogApp> catalog, const std::wstring& query, Scope scope);
-std::vector<Result> FileResults(std::vector<filesearch::Result> found, const FolderNamer& namer);
-Built BuildRows(const BuildInput& in);
-std::wstring RowKey(std::span<const Result> results, std::span<const Row> rows, int row);
-inline std::wstring RowKey(const Built& b, int row) { return RowKey(b.results, b.rows, row); }
-int SelectFirst(const Built& b, const std::wstring& wasKey);
-int MoveTarget(const std::vector<Row>& rows, int sel, int delta);
-size_t ShownCount(const std::vector<Result>& results);
+
+class Results {
+public:
+    // Query or scope changed: drops file results, expansion and selection, recomputes answers and catalog matches.
+    void SetQuery(std::wstring query, Scope scope, std::span<const CatalogApp> catalog, const Context& context);
+    // Catalog refreshed: recomputes catalog matches and answers; keeps file results, expansion and selection by key.
+    void RefreshCatalog(std::span<const CatalogApp> catalog, const Context& context);
+    // File hits arrived (may be called again with merged WSL results): replaces files, keeps expansion and selection.
+    void SetFiles(std::vector<filesearch::Result> found, uint64_t total, const FolderNamer& namer, const Context& context);
+    // Expands or collapses a section in All scope; keeps selection by key.
+    void ToggleSection(uint8_t section, const Context& context);
+
+    bool WantsFiles() const;
+    const std::wstring& Query() const { return query_; }
+    Scope GetScope() const { return scope_; }
+    bool HasAnswers() const { return !answers_.empty(); }
+    const std::vector<Row>& Rows() const { return rows_; }
+    const Result& At(int row) const { return results_[size_t(rows_[size_t(row)].result)]; }
+    std::wstring RowKey(int row) const;
+    int Selected() const { return sel_; }
+    void Select(int row);
+    int MoveTarget(int delta) const;
+    uint64_t FileTotal() const { return fileTotal_; }
+    size_t ShownCount() const;
+    bool Empty() const { return results_.empty(); }
+
+private:
+    void MatchApps(std::span<const CatalogApp> catalog);
+    void Rebuild(const Context& context);
+
+    std::wstring query_;
+    Scope scope_ = Scope::All;
+    std::vector<Result> apps_, files_;
+    std::vector<quick::Answer> answers_;
+    uint64_t fileTotal_ = 0;
+    uint8_t expanded_ = 0; // bitmask of sections expanded inline in All scope
+    bool filesReady_ = false;
+    std::vector<Result> results_;
+    std::vector<Row> rows_;
+    int sel_ = -1;
+};
 
 } // namespace atrium::spotlight

@@ -15,59 +15,52 @@ CatalogApp MakeCatalogApp(std::wstring name, std::wstring id, bool searchOnly = 
 {
     CatalogApp a;
     a.name = std::move(name);
-    a.id = std::move(id);
+    if (searchOnly && target.empty()) {
+        a.target = L"ms-settings:" + id;
+        a.id = L"system-setting:" + id;
+    } else {
+        a.id = std::move(id);
+        a.target = std::move(target);
+    }
     a.searchOnly = searchOnly;
-    a.target = std::move(target);
     return a;
 }
 
-Result MakeAppResult(std::wstring name, std::wstring id)
-{
-    CatalogApp a = MakeCatalogApp(name, std::move(id), false);
-    return {Kind::App, std::move(name), {}, std::move(a), {}};
-}
+filesearch::Result MakeFile(std::wstring path, bool folder = false) { return {std::move(path), folder, 0, {}}; }
 
-Result MakeSettingResult(std::wstring name, std::wstring id)
-{
-    CatalogApp a = MakeCatalogApp(name, std::move(id), true);
-    return {Kind::Setting, std::move(name), {}, std::move(a), {}};
-}
+std::wstring PlainNamer(const std::wstring& folder) { return folder; }
 
-Result MakeFileResult(std::wstring name, std::wstring path, bool folder = false)
-{
-    return {folder ? Kind::Folder : Kind::File, std::move(name), L"dir", {}, std::move(path)};
-}
-
-std::vector<std::wstring> HeaderTitles(const Built& b)
+std::vector<std::wstring> HeaderTitles(const Results& r)
 {
     std::vector<std::wstring> out;
-    for (const Row& r : b.rows)
-        if (r.header)
-            out.push_back(r.text);
+    for (const Row& row : r.Rows())
+        if (row.header)
+            out.push_back(row.text);
     return out;
 }
 
-const Row* FindHeader(const Built& b, const std::wstring& title)
+const Row* FindHeader(const Results& r, const std::wstring& title)
 {
-    for (const Row& r : b.rows)
-        if (r.header && r.text == title)
-            return &r;
+    for (const Row& row : r.Rows())
+        if (row.header && row.text == title)
+            return &row;
     return nullptr;
 }
 
-size_t CountRowsInSection(const Built& b, const std::wstring& title)
+size_t CountRowsInSection(const Results& r, const std::wstring& title)
 {
     bool inSection = false;
     size_t count = 0;
-    for (const Row& r : b.rows) {
-        if (r.header) {
+    const auto& rows = r.Rows();
+    for (int i = 0; i < int(rows.size()); ++i) {
+        if (rows[size_t(i)].header) {
             if (inSection)
                 break;
-            inSection = r.text == title;
+            inSection = rows[size_t(i)].text == title;
             continue;
         }
         if (inSection) {
-            const Kind k = b.results[size_t(r.result)].kind;
+            const Kind k = r.At(i).kind;
             if (k == Kind::ShowAll || k == Kind::Enhance)
                 break;
             ++count;
@@ -76,117 +69,144 @@ size_t CountRowsInSection(const Built& b, const std::wstring& title)
     return count;
 }
 
+int FindRowByKey(const Results& r, const std::wstring& key)
+{
+    for (int i = 0; i < int(r.Rows().size()); ++i)
+        if (r.RowKey(i) == key)
+            return i;
+    return -1;
+}
+
 TEST(SpotlightResultsTest, AllScopeSectionOrder)
 {
-    const std::vector<Result> apps = {
-        MakeAppResult(L"Notes", L"app.notes"),
-        MakeAppResult(L"Notepad", L"app.notepad"),
-        MakeSettingResult(L"Notifications", L"set.notif"),
+    const std::vector<CatalogApp> catalog = {
+        MakeCatalogApp(L"Notes", L"app.notes", false),
+        MakeCatalogApp(L"Notepad", L"app.notepad", false),
+        MakeCatalogApp(L"Notifications", L"set.notif", true),
     };
-    const std::vector<Result> files = {
-        MakeFileResult(L"notes_dir", L"C:\\work\\notes_dir", true),
-        MakeFileResult(L"notes.txt", L"C:\\work\\notes.txt", false),
+    const std::vector<filesearch::Result> files = {
+        MakeFile(L"C:\\work\\notes_dir", true),
+        MakeFile(L"C:\\work\\notes.txt", false),
     };
-    const Built b = BuildRows({Scope::All, L"not", &apps, &files, nullptr, files.size(), 0, true, FileHint::None});
+    Results model;
+    model.SetQuery(L"not", Scope::All, catalog, {});
+    EXPECT_TRUE(model.WantsFiles());
+    model.SetFiles(files, files.size(), PlainNamer, {});
+
     const std::vector<std::wstring> expectedHeaders = {L"Top Hit", L"Applications", L"System Settings", L"Folders", L"Documents"};
-    EXPECT_EQ(HeaderTitles(b), expectedHeaders);
-    ASSERT_FALSE(b.rows.empty());
-    const Row& last = b.rows.back();
-    EXPECT_FALSE(last.header);
-    EXPECT_EQ(b.results[size_t(last.result)].kind, Kind::ShowAll);
-    EXPECT_EQ(b.results[size_t(last.result)].title, L"Search in File Explorer");
+    EXPECT_EQ(HeaderTitles(model), expectedHeaders);
+    ASSERT_FALSE(model.Rows().empty());
+    const int lastIdx = int(model.Rows().size()) - 1;
+    EXPECT_FALSE(model.Rows().back().header);
+    EXPECT_EQ(model.At(lastIdx).kind, Kind::ShowAll);
+    EXPECT_EQ(model.At(lastIdx).title, L"Search in File Explorer");
 }
 
 TEST(SpotlightResultsTest, AnswersAppearFirstAndSuppressFiles)
 {
-    const std::vector<Result> apps = {MakeAppResult(L"CalcHelper", L"app.calc")};
-    const std::vector<Result> files = {
-        MakeFileResult(L"12_folder", L"C:\\12_folder", true),
-        MakeFileResult(L"12_file.txt", L"C:\\12_file.txt", false),
+    const std::vector<CatalogApp> catalog = {MakeCatalogApp(L"12*(3+4) Helper", L"app.calc", false)};
+    const std::vector<filesearch::Result> files = {
+        MakeFile(L"C:\\12_folder", true),
+        MakeFile(L"C:\\12_file.txt", false),
     };
-    const std::vector<quick::Answer> calcAnswers = {{L"84", L"12*(3+4)"}};
-    const Built calc = BuildRows({Scope::All, L"12*(3+4)", &apps, &files, &calcAnswers, files.size(), 0, true, FileHint::EnableEnhanced});
+    Results calc;
+    calc.SetQuery(L"12*(3+4)", Scope::All, catalog, {FileHint::EnableEnhanced});
+    EXPECT_TRUE(calc.HasAnswers());
+    EXPECT_FALSE(calc.WantsFiles());
+    calc.SetFiles(files, files.size(), PlainNamer, {FileHint::EnableEnhanced});
     const std::vector<std::wstring> calcHeaders = HeaderTitles(calc);
     ASSERT_FALSE(calcHeaders.empty());
     EXPECT_EQ(calcHeaders.front(), L"Calculator");
     EXPECT_EQ(FindHeader(calc, L"Folders"), nullptr);
     EXPECT_EQ(FindHeader(calc, L"Documents"), nullptr);
-    for (const Result& r : calc.results) {
-        EXPECT_NE(r.kind, Kind::Folder);
-        EXPECT_NE(r.kind, Kind::File);
-        EXPECT_NE(r.kind, Kind::ShowAll);
-        EXPECT_NE(r.kind, Kind::Enhance);
+    for (int i = 0; i < int(calc.Rows().size()); ++i) {
+        if (calc.Rows()[size_t(i)].header)
+            continue;
+        const Kind k = calc.At(i).kind;
+        EXPECT_NE(k, Kind::Folder);
+        EXPECT_NE(k, Kind::File);
+        EXPECT_NE(k, Kind::ShowAll);
+        EXPECT_NE(k, Kind::Enhance);
     }
 
-    const std::vector<quick::Answer> convAnswers = {{L"3.107 mi", L"5 km"}};
-    const Built conv = BuildRows({Scope::All, L"5 km", nullptr, &files, &convAnswers, files.size(), 0, true, FileHint::None});
+    Results conv;
+    conv.SetQuery(L"5 km to mi", Scope::All, {}, {});
+    EXPECT_TRUE(conv.HasAnswers());
+    EXPECT_FALSE(conv.WantsFiles());
+    conv.SetFiles(files, files.size(), PlainNamer, {});
     const std::vector<std::wstring> convHeaders = HeaderTitles(conv);
     ASSERT_EQ(convHeaders.size(), 1u);
     EXPECT_EQ(convHeaders.front(), L"Conversion");
-    ASSERT_EQ(conv.results.size(), 1u);
-    EXPECT_EQ(conv.results.front().kind, Kind::Answer);
-    EXPECT_EQ(conv.results.front().title, L"3.107 mi");
-    EXPECT_EQ(conv.results.front().detail, L"5 km");
+    ASSERT_EQ(conv.Rows().size(), 2u);
+    EXPECT_EQ(conv.At(1).kind, Kind::Answer);
+    EXPECT_EQ(conv.At(1).detail, L"5 km to mi");
+    EXPECT_FALSE(conv.At(1).title.empty());
 }
 
 TEST(SpotlightResultsTest, TopHitPriorityAndDeduplication)
 {
     // 1. App wins over setting and file; promoted app is excluded before applying the 7-item cap.
-    std::vector<Result> apps;
+    std::vector<CatalogApp> catalog;
     for (int i = 0; i < 8; ++i)
-        apps.push_back(MakeAppResult(L"App" + std::to_wstring(i), L"app." + std::to_wstring(i)));
-    apps.push_back(MakeSettingResult(L"Appearance", L"set.app"));
-    const std::vector<Result> files = {MakeFileResult(L"apple.txt", L"C:\\apple.txt")};
-    const Built withApp = BuildRows({Scope::All, L"app", &apps, &files, nullptr, files.size(), 0, true, FileHint::None});
+        catalog.push_back(MakeCatalogApp(L"App" + std::to_wstring(i), L"app." + std::to_wstring(i), false));
+    catalog.push_back(MakeCatalogApp(L"Appearance", L"set.app", true));
+    Results withApp;
+    withApp.SetQuery(L"app", Scope::All, catalog, {});
+    withApp.SetFiles({MakeFile(L"C:\\apple.txt")}, 1, PlainNamer, {});
     ASSERT_EQ(CountRowsInSection(withApp, L"Top Hit"), 1u);
-    EXPECT_EQ(withApp.results[0].app.id, L"app.0");
+    EXPECT_EQ(withApp.At(1).app.id, L"app.0");
     EXPECT_EQ(CountRowsInSection(withApp, L"Applications"), 7u);
     const Row* appsHeader = FindHeader(withApp, L"Applications");
     ASSERT_NE(appsHeader, nullptr);
     EXPECT_EQ(appsHeader->section, 0u) << "7 remaining apps fit cap without expansion";
     EXPECT_TRUE(appsHeader->actionText.empty());
     int app0Count = 0;
-    for (const Result& r : withApp.results)
-        if (r.kind == Kind::App && r.app.id == L"app.0")
+    for (int i = 0; i < int(withApp.Rows().size()); ++i)
+        if (!withApp.Rows()[size_t(i)].header && withApp.At(i).kind == Kind::App && withApp.At(i).app.id == L"app.0")
             ++app0Count;
     EXPECT_EQ(app0Count, 1);
 
     // 2. Without apps, prefix-matching setting becomes Top Hit; non-prefix setting does not.
-    const std::vector<Result> settingsPrefix = {MakeSettingResult(L"Bluetooth", L"set.bt")};
-    const Built withSetting = BuildRows({Scope::All, L"blue", &settingsPrefix, &files, nullptr, files.size(), 0, true, FileHint::None});
+    const std::vector<CatalogApp> settingsPrefix = {MakeCatalogApp(L"Bluetooth", L"set.bt", true)};
+    Results withSetting;
+    withSetting.SetQuery(L"blue", Scope::All, settingsPrefix, {});
+    withSetting.SetFiles({MakeFile(L"C:\\blueprint.pdf")}, 1, PlainNamer, {});
     ASSERT_EQ(CountRowsInSection(withSetting, L"Top Hit"), 1u);
-    EXPECT_EQ(withSetting.results[0].app.id, L"set.bt");
+    EXPECT_EQ(withSetting.At(1).app.id, L"system-setting:set.bt");
     EXPECT_EQ(FindHeader(withSetting, L"System Settings"), nullptr);
 
-    const std::vector<Result> settingsNonPrefix = {MakeSettingResult(L"Add Bluetooth", L"set.addbt")};
-    const std::vector<Result> filesPrefix = {MakeFileResult(L"blueprint.pdf", L"C:\\blueprint.pdf")};
-    const Built fileWins = BuildRows({Scope::All, L"blue", &settingsNonPrefix, &filesPrefix, nullptr, filesPrefix.size(), 0, true, FileHint::None});
+    const std::vector<CatalogApp> settingsNonPrefix = {MakeCatalogApp(L"Add Bluetooth", L"set.addbt", true)};
+    Results fileWins;
+    fileWins.SetQuery(L"blue", Scope::All, settingsNonPrefix, {});
+    fileWins.SetFiles({MakeFile(L"C:\\blueprint.pdf")}, 1, PlainNamer, {});
     ASSERT_EQ(CountRowsInSection(fileWins, L"Top Hit"), 1u);
-    EXPECT_EQ(fileWins.results[0].path, L"C:\\blueprint.pdf");
+    EXPECT_EQ(fileWins.At(1).path, L"C:\\blueprint.pdf");
     EXPECT_EQ(FindHeader(fileWins, L"Documents"), nullptr);
 
     // 3. With answers present, no file is promoted to Top Hit.
-    const std::vector<quick::Answer> answers = {{L"4", L"2+2"}};
-    const std::vector<Result> mathFiles = {MakeFileResult(L"2+2.txt", L"C:\\2+2.txt")};
-    const Built withAnswer = BuildRows({Scope::All, L"2+2", nullptr, &mathFiles, &answers, mathFiles.size(), 0, true, FileHint::None});
+    Results withAnswer;
+    withAnswer.SetQuery(L"2+2", Scope::All, {}, {});
+    withAnswer.SetFiles({MakeFile(L"C:\\2+2.txt")}, 1, PlainNamer, {});
     EXPECT_EQ(FindHeader(withAnswer, L"Top Hit"), nullptr);
 }
 
 TEST(SpotlightResultsTest, CapsExpansionAndScopedLimits)
 {
-    std::vector<Result> apps;
+    std::vector<CatalogApp> catalog;
     for (int i = 0; i < 90; ++i)
-        apps.push_back(MakeAppResult(L"Tool" + std::to_wstring(i), L"app." + std::to_wstring(i)));
+        catalog.push_back(MakeCatalogApp(L"ToolX" + std::to_wstring(i), L"app." + std::to_wstring(i), false));
     for (int i = 0; i < 70; ++i)
-        apps.push_back(MakeSettingResult(L"Setting" + std::to_wstring(i), L"set." + std::to_wstring(i)));
-    std::vector<Result> files;
+        catalog.push_back(MakeCatalogApp(L"SettingX" + std::to_wstring(i), L"set." + std::to_wstring(i), true));
+    std::vector<filesearch::Result> files;
     for (int i = 0; i < 210; ++i)
-        files.push_back(MakeFileResult(L"Dir" + std::to_wstring(i), L"C:\\d\\Dir" + std::to_wstring(i), true));
+        files.push_back(MakeFile(L"C:\\d\\DirX" + std::to_wstring(i), true));
     for (int i = 0; i < 210; ++i)
-        files.push_back(MakeFileResult(L"Doc" + std::to_wstring(i), L"C:\\f\\Doc" + std::to_wstring(i), false));
+        files.push_back(MakeFile(L"C:\\f\\DocX" + std::to_wstring(i), false));
 
     // All scope collapsed, fileTotal == files.size() -> "Show all (N)".
-    const Built allExact = BuildRows({Scope::All, L"x", &apps, &files, nullptr, files.size(), 0, true, FileHint::None});
+    Results allExact;
+    allExact.SetQuery(L"x", Scope::All, catalog, {});
+    allExact.SetFiles(files, files.size(), PlainNamer, {});
     EXPECT_EQ(CountRowsInSection(allExact, L"Applications"), kMaxApps);
     EXPECT_EQ(CountRowsInSection(allExact, L"System Settings"), kMaxSettings);
     EXPECT_EQ(CountRowsInSection(allExact, L"Folders"), kMaxFolders);
@@ -198,30 +218,35 @@ TEST(SpotlightResultsTest, CapsExpansionAndScopedLimits)
     EXPECT_EQ(FindHeader(allExact, L"Documents")->actionText, L"Show all (210)");
 
     // fileTotal > files.size() -> "Show more (N)" on file sections and "(N total)" on ShowAll.
-    const Built allMore = BuildRows({Scope::All, L"x", &apps, &files, nullptr, 1500, 0, true, FileHint::None});
-    EXPECT_EQ(FindHeader(allMore, L"Folders")->actionText, L"Show more (210)");
-    EXPECT_EQ(FindHeader(allMore, L"Documents")->actionText, L"Show more (210)");
-    EXPECT_EQ(allMore.results[size_t(allMore.rows.back().result)].title, L"Search in File Explorer (1,500 total)");
+    allExact.SetFiles(files, 1500, PlainNamer, {});
+    EXPECT_EQ(allExact.FileTotal(), 1500u);
+    EXPECT_EQ(FindHeader(allExact, L"Folders")->actionText, L"Show more (210)");
+    EXPECT_EQ(FindHeader(allExact, L"Documents")->actionText, L"Show more (210)");
+    EXPECT_EQ(allExact.At(int(allExact.Rows().size()) - 1).title, L"Search in File Explorer (1,500 total)");
 
-    // Expanded bit -> "Show less" and all items shown.
-    const uint8_t expanded = uint8_t((1u << kSecSettings) | (1u << kSecFiles));
-    const Built allExpanded = BuildRows({Scope::All, L"x", &apps, &files, nullptr, 1500, expanded, true, FileHint::None});
-    EXPECT_EQ(FindHeader(allExpanded, L"System Settings")->actionText, L"Show less");
-    EXPECT_EQ(CountRowsInSection(allExpanded, L"System Settings"), 70u);
-    EXPECT_EQ(FindHeader(allExpanded, L"Documents")->actionText, L"Show less");
-    EXPECT_EQ(CountRowsInSection(allExpanded, L"Documents"), 210u);
+    // Toggle sections -> "Show less" and all items shown.
+    allExact.ToggleSection(kSecSettings, {});
+    allExact.ToggleSection(kSecFiles, {});
+    EXPECT_EQ(FindHeader(allExact, L"System Settings")->actionText, L"Show less");
+    EXPECT_EQ(CountRowsInSection(allExact, L"System Settings"), 70u);
+    EXPECT_EQ(FindHeader(allExact, L"Documents")->actionText, L"Show less");
+    EXPECT_EQ(CountRowsInSection(allExact, L"Documents"), 210u);
 
     // Scoped limits: 80 / 60 / 200 / 200 and not expandable.
-    const Built appsOnly = BuildRows({Scope::Apps, L"x", &apps, &files, nullptr, 1500, 0, true, FileHint::None});
+    Results appsOnly;
+    appsOnly.SetQuery(L"x", Scope::Apps, catalog, {});
     EXPECT_EQ(CountRowsInSection(appsOnly, L"Applications"), kScopedApps);
     EXPECT_EQ(FindHeader(appsOnly, L"Applications")->section, 0u);
     EXPECT_TRUE(FindHeader(appsOnly, L"Applications")->actionText.empty());
 
-    const Built settingsOnly = BuildRows({Scope::Settings, L"x", &apps, &files, nullptr, 1500, 0, true, FileHint::None});
+    Results settingsOnly;
+    settingsOnly.SetQuery(L"x", Scope::Settings, catalog, {});
     EXPECT_EQ(CountRowsInSection(settingsOnly, L"System Settings"), kScopedSettings);
     EXPECT_EQ(FindHeader(settingsOnly, L"System Settings")->section, 0u);
 
-    const Built filesOnly = BuildRows({Scope::Files, L"x", &apps, &files, nullptr, 1500, 0, true, FileHint::None});
+    Results filesOnly;
+    filesOnly.SetQuery(L"x", Scope::Files, catalog, {});
+    filesOnly.SetFiles(files, 1500, PlainNamer, {});
     EXPECT_EQ(CountRowsInSection(filesOnly, L"Folders"), kScopedFolders);
     EXPECT_EQ(CountRowsInSection(filesOnly, L"Documents"), kScopedFiles);
     EXPECT_EQ(FindHeader(filesOnly, L"Folders")->section, 0u);
@@ -230,47 +255,63 @@ TEST(SpotlightResultsTest, CapsExpansionAndScopedLimits)
 
 TEST(SpotlightResultsTest, WslQueryHintsAndEmptyStates)
 {
-    const Built missing = BuildRows({Scope::All, L"wsl:foo", nullptr, nullptr, nullptr, 0, 0, false, FileHint::WslMissing});
-    EXPECT_TRUE(missing.results.empty());
-    ASSERT_EQ(missing.rows.size(), 1u);
-    EXPECT_TRUE(missing.rows[0].header);
-    EXPECT_EQ(missing.rows[0].text, L"WSL is not installed");
+    Results missing;
+    missing.SetQuery(L"wsl:foo", Scope::All, {}, {FileHint::WslMissing});
+    EXPECT_TRUE(missing.Empty());
+    EXPECT_EQ(missing.Selected(), -1);
+    EXPECT_EQ(missing.ShownCount(), 0u);
+    ASSERT_EQ(missing.Rows().size(), 1u);
+    EXPECT_TRUE(missing.Rows()[0].header);
+    EXPECT_EQ(missing.Rows()[0].text, L"WSL is not installed");
 
-    const Built disabled = BuildRows({Scope::All, L"wsl:foo", nullptr, nullptr, nullptr, 0, 0, false, FileHint::EnableWsl});
-    ASSERT_EQ(disabled.rows.size(), 1u);
-    EXPECT_FALSE(disabled.rows[0].header);
-    ASSERT_EQ(disabled.results.size(), 1u);
-    EXPECT_EQ(disabled.results[0].kind, Kind::Enhance);
-    EXPECT_EQ(disabled.results[0].title, L"Turn on WSL search in Settings");
+    Results disabled;
+    disabled.SetQuery(L"wsl:foo", Scope::All, {}, {FileHint::EnableWsl});
+    ASSERT_EQ(disabled.Rows().size(), 1u);
+    EXPECT_FALSE(disabled.Rows()[0].header);
+    EXPECT_FALSE(disabled.Empty());
+    EXPECT_EQ(disabled.Selected(), 0);
+    EXPECT_EQ(disabled.At(0).kind, Kind::Enhance);
+    EXPECT_EQ(disabled.At(0).title, L"Turn on WSL search in Settings");
 
-    const Built searching = BuildRows({Scope::All, L"wsl:foo", nullptr, nullptr, nullptr, 0, 0, false, FileHint::None});
-    EXPECT_TRUE(searching.results.empty());
-    ASSERT_EQ(searching.rows.size(), 1u);
-    EXPECT_TRUE(searching.rows[0].header);
-    EXPECT_EQ(searching.rows[0].text, L"Searching WSL…");
+    Results wsl;
+    wsl.SetQuery(L"wsl:foo", Scope::All, {}, {});
+    wsl.SetFiles({MakeFile(L"\\\\wsl.localhost\\Ubuntu\\etc\\foo.conf")}, 1, PlainNamer, {});
+    for (int i = 0; i < int(wsl.Rows().size()); ++i)
+        if (!wsl.Rows()[size_t(i)].header)
+            EXPECT_NE(wsl.At(i).kind, Kind::ShowAll);
+    ASSERT_NE(FindHeader(wsl, L"Documents"), nullptr);
+}
 
-    const Built empty = BuildRows({Scope::All, L"wsl:foo", nullptr, nullptr, nullptr, 0, 0, true, FileHint::None});
-    EXPECT_TRUE(empty.results.empty());
-    ASSERT_EQ(empty.rows.size(), 1u);
-    EXPECT_TRUE(empty.rows[0].header);
-    EXPECT_EQ(empty.rows[0].text, L"No WSL matches. Check that a distribution is running.");
+TEST(SpotlightResultsTest, WslStatusHeaderOnlyEmptyAndSelectionSemantics)
+{
+    Results model;
+    model.SetQuery(L"wsl:foo", Scope::All, {}, {FileHint::None});
+    EXPECT_TRUE(model.WantsFiles());
+    ASSERT_EQ(model.Rows().size(), 1u);
+    EXPECT_TRUE(model.Rows()[0].header);
+    EXPECT_EQ(model.Rows()[0].text, L"Searching WSL…");
+    EXPECT_EQ(model.Selected(), -1);
+    EXPECT_EQ(model.ShownCount(), 0u);
+    EXPECT_TRUE(model.Empty()) << "footer is suppressed when only a status header exists";
 
-    const std::vector<Result> wslFiles = {MakeFileResult(L"foo.conf", L"\\\\wsl.localhost\\Ubuntu\\etc\\foo.conf")};
-    const Built found = BuildRows({Scope::All, L"wsl:foo", nullptr, &wslFiles, nullptr, 1, 0, true, FileHint::None});
-    for (const Result& r : found.results)
-        EXPECT_NE(r.kind, Kind::ShowAll);
-    EXPECT_EQ(FindHeader(found, L"Documents")->text, L"Documents");
+    model.SetFiles({}, 0, PlainNamer, {FileHint::None});
+    ASSERT_EQ(model.Rows().size(), 1u);
+    EXPECT_TRUE(model.Rows()[0].header);
+    EXPECT_EQ(model.Rows()[0].text, L"No WSL matches. Check that a distribution is running.");
+    EXPECT_EQ(model.Selected(), -1);
+    EXPECT_EQ(model.ShownCount(), 0u);
+    EXPECT_TRUE(model.Empty());
 }
 
 TEST(SpotlightResultsTest, NonWslEnableEnhancedHint)
 {
-    const Built b = BuildRows({Scope::All, L"report", nullptr, nullptr, nullptr, 0, 0, true, FileHint::EnableEnhanced});
-    ASSERT_EQ(b.rows.size(), 2u);
-    ASSERT_EQ(b.results.size(), 2u);
-    EXPECT_EQ(b.results[0].kind, Kind::ShowAll);
-    EXPECT_EQ(b.results[0].title, L"Search in File Explorer");
-    EXPECT_EQ(b.results[1].kind, Kind::Enhance);
-    EXPECT_EQ(b.results[1].title, L"Turn on enhanced search in Settings to search every drive");
+    Results model;
+    model.SetQuery(L"report", Scope::All, {}, {FileHint::EnableEnhanced});
+    ASSERT_EQ(model.Rows().size(), 2u);
+    EXPECT_EQ(model.At(0).kind, Kind::ShowAll);
+    EXPECT_EQ(model.At(0).title, L"Search in File Explorer");
+    EXPECT_EQ(model.At(1).kind, Kind::Enhance);
+    EXPECT_EQ(model.At(1).title, L"Turn on enhanced search in Settings to search every drive");
 }
 
 TEST(SpotlightResultsTest, EmptyQueryListsScopedCatalogSorted)
@@ -281,131 +322,231 @@ TEST(SpotlightResultsTest, EmptyQueryListsScopedCatalogSorted)
         MakeCatalogApp(L"Sound", L"set.sound", true),
         MakeCatalogApp(L"Display", L"set.display", true),
     };
-    EXPECT_TRUE(MatchApps(catalog, L"", Scope::All).empty());
-    const Built allEmpty = BuildRows({Scope::All, L"", nullptr, nullptr, nullptr, 0, 0, false, FileHint::None});
-    EXPECT_TRUE(allEmpty.rows.empty());
-    EXPECT_TRUE(allEmpty.results.empty());
+    Results allEmpty;
+    allEmpty.SetQuery(L"", Scope::All, catalog, {});
+    EXPECT_TRUE(allEmpty.Rows().empty());
+    EXPECT_TRUE(allEmpty.Empty());
+    EXPECT_FALSE(allEmpty.WantsFiles());
 
-    const std::vector<Result> apps = MatchApps(catalog, L"", Scope::Apps);
-    ASSERT_EQ(apps.size(), 2u);
-    EXPECT_EQ(apps[0].title, L"Alpha");
-    EXPECT_EQ(apps[1].title, L"Zed");
-    const Built appsBuilt = BuildRows({Scope::Apps, L"", &apps, nullptr, nullptr, 0, 0, false, FileHint::None});
+    Results appsBuilt;
+    appsBuilt.SetQuery(L"", Scope::Apps, catalog, {});
     EXPECT_EQ(HeaderTitles(appsBuilt), std::vector<std::wstring>{L"Applications"});
-    EXPECT_EQ(appsBuilt.results.size(), 2u);
+    ASSERT_EQ(appsBuilt.Rows().size(), 3u);
+    EXPECT_EQ(appsBuilt.At(1).title, L"Alpha");
+    EXPECT_EQ(appsBuilt.At(2).title, L"Zed");
 
-    const std::vector<Result> settings = MatchApps(catalog, L"", Scope::Settings);
-    ASSERT_EQ(settings.size(), 2u);
-    EXPECT_EQ(settings[0].title, L"Display");
-    EXPECT_EQ(settings[1].title, L"Sound");
-    const Built settingsBuilt = BuildRows({Scope::Settings, L"", &settings, nullptr, nullptr, 0, 0, false, FileHint::None});
+    Results settingsBuilt;
+    settingsBuilt.SetQuery(L"", Scope::Settings, catalog, {});
     EXPECT_EQ(HeaderTitles(settingsBuilt), std::vector<std::wstring>{L"System Settings"});
-    EXPECT_EQ(settingsBuilt.results.size(), 2u);
+    ASSERT_EQ(settingsBuilt.Rows().size(), 3u);
+    EXPECT_EQ(settingsBuilt.At(1).title, L"Display");
+    EXPECT_EQ(settingsBuilt.At(2).title, L"Sound");
 }
 
 TEST(SpotlightResultsTest, IncrementalFileBackfillKeepsSelectionAndExpansion)
 {
-    std::vector<Result> batch1;
+    std::vector<filesearch::Result> batch1;
     for (int i = 0; i < 12; ++i)
-        batch1.push_back(MakeFileResult(L"my_doc_" + std::to_wstring(i), L"C:\\docs\\my_doc_" + std::to_wstring(i)));
-    const uint8_t expanded = uint8_t(1u << kSecFiles);
-    const Built b1 = BuildRows({Scope::All, L"doc", nullptr, &batch1, nullptr, batch1.size(), expanded, true, FileHint::None});
-    EXPECT_EQ(FindHeader(b1, L"Documents")->actionText, L"Show less");
+        batch1.push_back(MakeFile(L"C:\\docs\\my_doc_" + std::to_wstring(i)));
 
-    // Pick item 10 (only visible because Documents is expanded).
-    int sel1 = -1;
-    for (int i = 0; i < int(b1.rows.size()); ++i)
-        if (RowKey(b1, i) == L"C:\\docs\\my_doc_10")
-            sel1 = i;
+    Results model;
+    model.SetQuery(L"doc", Scope::All, {}, {});
+    model.SetFiles(batch1, batch1.size(), PlainNamer, {});
+    model.ToggleSection(kSecFiles, {});
+    EXPECT_EQ(FindHeader(model, L"Documents")->actionText, L"Show less");
+
+    // Pick item 10 (visible because Documents is expanded).
+    const int sel1 = FindRowByKey(model, L"C:\\docs\\my_doc_10");
     ASSERT_GE(sel1, 0);
-    const std::wstring wasKey = RowKey(b1, sel1);
+    model.Select(sel1);
+    const std::wstring wasKey = model.RowKey(model.Selected());
 
     // Second merged batch inserts new entries ahead of my_doc_10.
-    std::vector<Result> batch2 = {
-        MakeFileResult(L"extra_doc_a", L"C:\\docs\\extra_doc_a"),
-        MakeFileResult(L"extra_doc_b", L"C:\\docs\\extra_doc_b"),
+    std::vector<filesearch::Result> batch2 = {
+        MakeFile(L"C:\\docs\\extra_doc_a"),
+        MakeFile(L"C:\\docs\\extra_doc_b"),
     };
     batch2.insert(batch2.end(), batch1.begin(), batch1.end());
-    const Built b2 = BuildRows({Scope::All, L"doc", nullptr, &batch2, nullptr, batch2.size(), expanded, true, FileHint::None});
-    EXPECT_EQ(FindHeader(b2, L"Documents")->actionText, L"Show less");
-    EXPECT_EQ(CountRowsInSection(b2, L"Documents"), 14u);
+    model.SetFiles(batch2, batch2.size(), PlainNamer, {});
+    EXPECT_EQ(FindHeader(model, L"Documents")->actionText, L"Show less");
+    EXPECT_EQ(CountRowsInSection(model, L"Documents"), 14u);
 
     std::set<std::wstring> seenPaths;
-    for (const Result& r : b2.results)
-        if (!r.path.empty())
-            EXPECT_TRUE(seenPaths.insert(r.path).second) << "no duplicate file rows";
+    for (int i = 0; i < int(model.Rows().size()); ++i)
+        if (!model.Rows()[size_t(i)].header && !model.At(i).path.empty())
+            EXPECT_TRUE(seenPaths.insert(model.At(i).path).second) << "no duplicate file rows";
 
-    const int sel2 = SelectFirst(b2, wasKey);
-    ASSERT_GE(sel2, 0);
-    EXPECT_EQ(RowKey(b2, sel2), wasKey);
-    EXPECT_NE(sel2, sel1);
+    ASSERT_GE(model.Selected(), 0);
+    EXPECT_EQ(model.RowKey(model.Selected()), wasKey);
+    EXPECT_NE(model.Selected(), sel1);
 
     // Third batch drops the previously selected file -> falls back to the first non-header row.
-    const std::vector<Result> batch3 = {MakeFileResult(L"other_doc", L"C:\\docs\\other_doc")};
-    const Built b3 = BuildRows({Scope::All, L"doc", nullptr, &batch3, nullptr, 1, expanded, true, FileHint::None});
-    const int sel3 = SelectFirst(b3, wasKey);
-    ASSERT_GE(sel3, 0);
-    EXPECT_FALSE(b3.rows[size_t(sel3)].header);
-    EXPECT_EQ(RowKey(b3, sel3), L"C:\\docs\\other_doc");
+    model.SetFiles({MakeFile(L"C:\\docs\\other_doc")}, 1, PlainNamer, {});
+    ASSERT_GE(model.Selected(), 0);
+    EXPECT_FALSE(model.Rows()[size_t(model.Selected())].header);
+    EXPECT_EQ(model.RowKey(model.Selected()), L"C:\\docs\\other_doc");
 }
 
 TEST(SpotlightResultsTest, SelectionTracksFilePromotedToTopHit)
 {
-    const std::vector<Result> batch1 = {
-        MakeFileResult(L"note_first.txt", L"C:\\notes\\note_first.txt"),
-        MakeFileResult(L"note_target.txt", L"C:\\notes\\note_target.txt"),
-    };
-    const Built b1 = BuildRows({Scope::All, L"note", nullptr, &batch1, nullptr, 2, 0, true, FileHint::None});
-    int sel1 = -1;
-    for (int i = 0; i < int(b1.rows.size()); ++i)
-        if (RowKey(b1, i) == L"C:\\notes\\note_target.txt")
-            sel1 = i;
+    Results model;
+    model.SetQuery(L"note", Scope::All, {}, {});
+    model.SetFiles({MakeFile(L"C:\\notes\\note_first.txt"), MakeFile(L"C:\\notes\\note_target.txt")}, 2, PlainNamer, {});
+    const int sel1 = FindRowByKey(model, L"C:\\notes\\note_target.txt");
     ASSERT_GT(sel1, 1) << "note_target.txt starts in Documents, below Top Hit";
-    const std::wstring wasKey = RowKey(b1, sel1);
+    model.Select(sel1);
+    const std::wstring wasKey = model.RowKey(model.Selected());
 
     // Second batch ranks note_target.txt first so it promotes from Documents into Top Hit.
-    const std::vector<Result> batch2 = {
-        MakeFileResult(L"note_target.txt", L"C:\\notes\\note_target.txt"),
-        MakeFileResult(L"note_first.txt", L"C:\\notes\\note_first.txt"),
+    model.SetFiles({MakeFile(L"C:\\notes\\note_target.txt"), MakeFile(L"C:\\notes\\note_first.txt")}, 2, PlainNamer, {});
+    ASSERT_EQ(model.Selected(), 1) << "row 0 is Top Hit header, row 1 is promoted Top Hit";
+    EXPECT_EQ(model.RowKey(model.Selected()), wasKey);
+}
+
+TEST(SpotlightResultsTest, RefreshCatalogPreservesFilesExpansionAndSelection)
+{
+    const std::vector<CatalogApp> catalog1 = {MakeCatalogApp(L"DocApp", L"app.doc", false)};
+    std::vector<filesearch::Result> files;
+    for (int i = 0; i < 12; ++i)
+        files.push_back(MakeFile(L"C:\\docs\\my_doc_" + std::to_wstring(i)));
+
+    Results model;
+    model.SetQuery(L"doc", Scope::All, catalog1, {});
+    model.SetFiles(files, 50, PlainNamer, {});
+    model.ToggleSection(kSecFiles, {});
+    const int picked = FindRowByKey(model, L"C:\\docs\\my_doc_11");
+    ASSERT_GE(picked, 0);
+    model.Select(picked);
+
+    const std::vector<CatalogApp> catalog2 = {
+        MakeCatalogApp(L"DocApp", L"app.doc", false),
+        MakeCatalogApp(L"DocViewer", L"app.docviewer", false),
     };
-    const Built b2 = BuildRows({Scope::All, L"note", nullptr, &batch2, nullptr, 2, 0, true, FileHint::None});
-    const int sel2 = SelectFirst(b2, wasKey);
-    ASSERT_EQ(sel2, 1) << "row 0 is Top Hit header, row 1 is promoted Top Hit";
-    EXPECT_EQ(RowKey(b2, sel2), wasKey);
+    model.RefreshCatalog(catalog2, {});
+    EXPECT_EQ(model.FileTotal(), 50u);
+    EXPECT_EQ(FindHeader(model, L"Documents")->actionText, L"Show less");
+    EXPECT_EQ(CountRowsInSection(model, L"Documents"), 12u);
+    EXPECT_EQ(model.RowKey(model.Selected()), L"C:\\docs\\my_doc_11");
+
+    // Contrast: SetQuery clears files, expansion and selection.
+    model.SetQuery(L"doc", Scope::All, catalog2, {});
+    EXPECT_EQ(model.FileTotal(), 0u);
+    EXPECT_EQ(FindHeader(model, L"Documents"), nullptr);
+    EXPECT_EQ(model.RowKey(model.Selected()), L"app.doc");
+}
+
+TEST(SpotlightResultsTest, ScopeSwitchDropsOldFilesUntilNextSetFiles)
+{
+    const std::vector<CatalogApp> catalog = {MakeCatalogApp(L"Notes", L"app.notes", false)};
+    Results model;
+    model.SetQuery(L"note", Scope::All, catalog, {});
+    model.SetFiles({MakeFile(L"C:\\notes\\old.txt")}, 1, PlainNamer, {});
+    ASSERT_NE(FindHeader(model, L"Documents"), nullptr);
+
+    // Switching scope with the same query drops previous file hits until a fresh SetFiles arrives.
+    model.SetQuery(L"note", Scope::Files, catalog, {});
+    EXPECT_EQ(model.GetScope(), Scope::Files);
+    EXPECT_EQ(model.FileTotal(), 0u);
+    EXPECT_EQ(FindHeader(model, L"Documents"), nullptr);
+
+    model.SetFiles({MakeFile(L"C:\\notes\\fresh.txt")}, 1, PlainNamer, {});
+    ASSERT_NE(FindHeader(model, L"Documents"), nullptr);
+    EXPECT_EQ(FindRowByKey(model, L"C:\\notes\\old.txt"), -1);
+    EXPECT_GE(FindRowByKey(model, L"C:\\notes\\fresh.txt"), 0);
+}
+
+TEST(SpotlightResultsTest, CollapseSectionWithSelectionFallsBackToFirstRow)
+{
+    std::vector<filesearch::Result> files;
+    for (int i = 0; i < 12; ++i)
+        files.push_back(MakeFile(L"C:\\docs\\my_doc_" + std::to_wstring(i)));
+
+    Results model;
+    model.SetQuery(L"doc", Scope::All, {}, {});
+    model.SetFiles(files, files.size(), PlainNamer, {});
+    model.ToggleSection(kSecFiles, {});
+    const int hiddenRow = FindRowByKey(model, L"C:\\docs\\my_doc_11");
+    ASSERT_GE(hiddenRow, 0);
+    model.Select(hiddenRow);
+    EXPECT_EQ(model.RowKey(model.Selected()), L"C:\\docs\\my_doc_11");
+
+    // Collapsing hides my_doc_11 -> selection falls back to the first non-header row.
+    model.ToggleSection(kSecFiles, {});
+    EXPECT_EQ(FindRowByKey(model, L"C:\\docs\\my_doc_11"), -1);
+    EXPECT_EQ(model.Selected(), 1);
+    EXPECT_FALSE(model.Rows()[1].header);
+    EXPECT_EQ(model.RowKey(model.Selected()), L"C:\\docs\\my_doc_0");
 }
 
 TEST(SpotlightResultsTest, MoveTargetSkipsHeadersAndClamps)
 {
-    const std::vector<Row> rows = {
-        {true, L"Top Hit", {}, -1, 0, {}}, {false, {}, {}, 0, 0, {}}, {true, L"Applications", {}, -1, 0, {}},
-        {false, {}, {}, 1, 0, {}},         {false, {}, {}, 2, 0, {}}, {true, L"Documents", {}, -1, 0, {}},
-        {false, {}, {}, 3, 0, {}},
+    const std::vector<CatalogApp> catalog = {
+        MakeCatalogApp(L"Alpha", L"app.a", false),
+        MakeCatalogApp(L"Alpha Two", L"app.a2", false),
+        MakeCatalogApp(L"Alpha Three", L"app.a3", false),
     };
-    EXPECT_EQ(MoveTarget(rows, 1, 1), 3);
-    EXPECT_EQ(MoveTarget(rows, 3, -1), 1);
-    EXPECT_EQ(MoveTarget(rows, 1, 8), 6);
-    EXPECT_EQ(MoveTarget(rows, 6, -8), 1);
-    EXPECT_EQ(MoveTarget(rows, 6, 1), -1);
-    EXPECT_EQ(MoveTarget(rows, 1, -1), -1);
-    EXPECT_EQ(MoveTarget(rows, 1, 0), -1);
+    Results model;
+    model.SetQuery(L"alp", Scope::All, catalog, {});
+    model.SetFiles({MakeFile(L"C:\\alpha.txt")}, 1, PlainNamer, {});
+    // Rows: [0] H:Top Hit, [1] app.a, [2] H:Applications, [3] app.a2, [4] app.a3, [5] H:Documents, [6] alpha.txt, [7] ShowAll
+    ASSERT_EQ(model.Selected(), 1);
+    EXPECT_EQ(model.MoveTarget(1), 3);
+    model.Select(3);
+    EXPECT_EQ(model.MoveTarget(-1), 1);
+    model.Select(1);
+    EXPECT_EQ(model.MoveTarget(8), 7);
+    model.Select(7);
+    EXPECT_EQ(model.MoveTarget(-8), 1);
+    EXPECT_EQ(model.MoveTarget(1), -1);
+    model.Select(1);
+    EXPECT_EQ(model.MoveTarget(-1), -1);
+    EXPECT_EQ(model.MoveTarget(0), -1);
 
-    const std::vector<Row> headersOnly = {{true, L"Searching WSL…", {}, -1, 0, {}}};
-    EXPECT_EQ(MoveTarget(headersOnly, -1, 1), -1);
-    EXPECT_EQ(MoveTarget({}, -1, 1), -1);
+    Results headersOnly;
+    headersOnly.SetQuery(L"wsl:foo", Scope::All, {}, {});
+    EXPECT_EQ(headersOnly.MoveTarget(1), -1);
+
+    Results empty;
+    EXPECT_EQ(empty.MoveTarget(1), -1);
+}
+
+TEST(SpotlightResultsTest, SelectAndMoveTargetDoNotMutateRows)
+{
+    const std::vector<CatalogApp> catalog = {
+        MakeCatalogApp(L"Alpha", L"app.a", false),
+        MakeCatalogApp(L"Alpha Two", L"app.a2", false),
+    };
+    Results model;
+    model.SetQuery(L"alp", Scope::All, catalog, {});
+    model.SetFiles({MakeFile(L"C:\\alpha.txt")}, 1, PlainNamer, {});
+
+    const std::vector<Row> before = model.Rows();
+    const int target = model.MoveTarget(1);
+    ASSERT_GE(target, 0);
+    model.Select(target);
+    model.Select(0); // header ignored
+    const auto& after = model.Rows();
+    ASSERT_EQ(after.size(), before.size());
+    for (size_t i = 0; i < before.size(); ++i) {
+        EXPECT_EQ(after[i].header, before[i].header);
+        EXPECT_EQ(after[i].text, before[i].text);
+        EXPECT_EQ(after[i].actionText, before[i].actionText);
+        EXPECT_EQ(after[i].result, before[i].result);
+        EXPECT_EQ(after[i].section, before[i].section);
+    }
 }
 
 TEST(SpotlightResultsTest, ShownCountAndFormatCount)
 {
-    const std::vector<Result> results = {
-        MakeAppResult(L"A", L"a"),
-        MakeSettingResult(L"S", L"s"),
-        MakeFileResult(L"F", L"C:\\F", true),
-        MakeFileResult(L"D", L"C:\\D", false),
-        {Kind::Answer, L"4", L"2+2", {}, {}},
-        {Kind::ShowAll, L"Search in File Explorer", {}, {}, {}},
-        {Kind::Enhance, L"Turn on enhanced search", {}, {}, {}},
+    const std::vector<CatalogApp> catalog = {
+        MakeCatalogApp(L"Alpha", L"app.a", false),
+        MakeCatalogApp(L"Alpha Setting", L"set.a", true),
     };
-    EXPECT_EQ(ShownCount(results), 5u);
+    Results model;
+    model.SetQuery(L"alp", Scope::All, catalog, {FileHint::EnableEnhanced});
+    model.SetFiles({MakeFile(L"C:\\AlphaDir", true), MakeFile(L"C:\\alpha.txt", false)}, 2, PlainNamer, {FileHint::EnableEnhanced});
+    // 1 app + 1 setting + 1 folder + 1 file = 4 shown (ShowAll and Enhance excluded).
+    EXPECT_EQ(model.ShownCount(), 4u);
 
     EXPECT_EQ(FormatCount(0), L"0");
     EXPECT_EQ(FormatCount(9), L"9");
@@ -424,33 +565,37 @@ TEST(SpotlightResultsTest, MatchAppsPrefixPartitionAndSystemDeduplication)
         MakeCatalogApp(L"Taskbar Helper", L"app.taskbar", false),
         MakeCatalogApp(L"Other Task", L"app.othertask", false),
     };
-    const std::vector<Result> matched = MatchApps(catalog, L"task", Scope::All);
+    Results model;
+    model.SetQuery(L"task", Scope::Apps, catalog, {});
     // "Task Alias" (searchOnly) shares taskmgr.exe target with ordinary "Task Manager" and is deduplicated.
-    ASSERT_EQ(matched.size(), 4u);
-    EXPECT_EQ(matched[0].title, L"Task Manager");
-    EXPECT_EQ(matched[1].title, L"Taskbar Helper");
-    EXPECT_EQ(matched[2].title, L"My Task Tool");
-    EXPECT_EQ(matched[3].title, L"Other Task");
+    ASSERT_EQ(model.Rows().size(), 5u); // 1 header + 4 apps
+    EXPECT_EQ(model.At(1).title, L"Task Manager");
+    EXPECT_EQ(model.At(2).title, L"Taskbar Helper");
+    EXPECT_EQ(model.At(3).title, L"My Task Tool");
+    EXPECT_EQ(model.At(4).title, L"Other Task");
 }
 
 TEST(SpotlightResultsTest, FileResultsSplitsPathAndUsesNamer)
 {
-    std::vector<filesearch::Result> found = {
-        {L"C:\\Users\\demo\\report.pdf", false, 100, {}},
-        {L"C:\\Projects", true, 0, {}},
-        {L"plain", false, 0, {}},
-    };
-    const std::vector<Result> out = FileResults(std::move(found), [](const std::wstring& folder) { return L"[" + folder + L"]"; });
-    ASSERT_EQ(out.size(), 3u);
-    EXPECT_EQ(out[0].kind, Kind::File);
-    EXPECT_EQ(out[0].title, L"report.pdf");
-    EXPECT_EQ(out[0].detail, L"[C:\\Users\\demo]");
-    EXPECT_EQ(out[0].path, L"C:\\Users\\demo\\report.pdf");
-    EXPECT_EQ(out[1].kind, Kind::Folder);
-    EXPECT_EQ(out[1].title, L"Projects");
-    EXPECT_EQ(out[1].detail, L"[C:\\]");
-    EXPECT_EQ(out[2].title, L"plain");
-    EXPECT_EQ(out[2].detail, L"[]");
+    Results model;
+    model.SetQuery(L"p", Scope::Files, {}, {});
+    model.SetFiles({MakeFile(L"C:\\Users\\demo\\report.pdf", false), MakeFile(L"C:\\Projects", true), MakeFile(L"plain", false)}, 3,
+                   [](const std::wstring& folder) { return L"[" + folder + L"]"; }, {});
+    const int folderRow = FindRowByKey(model, L"C:\\Projects");
+    const int pdfRow = FindRowByKey(model, L"C:\\Users\\demo\\report.pdf");
+    const int plainRow = FindRowByKey(model, L"plain");
+    ASSERT_GE(folderRow, 0);
+    ASSERT_GE(pdfRow, 0);
+    ASSERT_GE(plainRow, 0);
+    EXPECT_EQ(model.At(folderRow).kind, Kind::Folder);
+    EXPECT_EQ(model.At(folderRow).title, L"Projects");
+    EXPECT_EQ(model.At(folderRow).detail, L"[C:\\]");
+    EXPECT_EQ(model.At(pdfRow).kind, Kind::File);
+    EXPECT_EQ(model.At(pdfRow).title, L"report.pdf");
+    EXPECT_EQ(model.At(pdfRow).detail, L"[C:\\Users\\demo]");
+    EXPECT_EQ(model.At(plainRow).kind, Kind::File);
+    EXPECT_EQ(model.At(plainRow).title, L"plain");
+    EXPECT_EQ(model.At(plainRow).detail, L"[]");
 }
 
 } // namespace
