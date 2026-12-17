@@ -54,6 +54,7 @@ internal sealed partial class BarSettings
             ["launchpadHideLabels"] = LaunchpadHideLabels,
             ["spotlight"] = Spotlight,
             ["showSpotlight"] = ShowSpotlight,
+            ["spotlightWsl"] = SpotlightWsl,
             ["spotlightShortcut"] = SpotlightShortcut,
             ["showNowPlaying"] = ShowNowPlaying,
             ["nowPlayingShowPaused"] = NowPlayingShowPaused,
@@ -503,6 +504,7 @@ internal sealed partial class BarSettings
         s.LaunchpadHideLabels = Flag("launchpadHideLabels", f.LaunchpadHideLabels);
         s.Spotlight = Flag("spotlight", f.Spotlight);
         s.ShowSpotlight = Flag("showSpotlight", f.ShowSpotlight);
+        s.SpotlightWsl = Flag("spotlightWsl", f.SpotlightWsl);
         s.SpotlightShortcut = Str("spotlightShortcut", f.SpotlightShortcut) switch { "ctrl+space" => "ctrl+space", "off" => "off", _ => "alt+space" };
         s.ShowNowPlaying = Flag("showNowPlaying", f.ShowNowPlaying);
         s.NowPlayingShowPaused = Flag("nowPlayingShowPaused", f.NowPlayingShowPaused);

@@ -84,6 +84,7 @@ internal sealed partial class BarSettings
     public bool LaunchpadHideLabels { get; set; }      // hide app/folder names under Launchpad tiles
     public bool Spotlight { get; set; } = true;            // Spotlight: apps, settings, files and folders
     public bool ShowSpotlight { get; set; } = true;
+    public bool SpotlightWsl { get; set; } = true;
     public bool SpotlightOnTaskbar => Spotlight && ShowSpotlight;
     public string SpotlightShortcut { get; set; } = "alt+space"; // alt+space | ctrl+space | off
     public bool ShowNowPlaying { get; set; } = true;
@@ -301,7 +302,7 @@ internal sealed partial class BarSettings
         ShowRunning == o.ShowRunning && Launchpad == o.Launchpad && ShowLaunchpad == o.ShowLaunchpad &&
         LaunchpadMaterial == o.LaunchpadMaterial && LaunchpadLayout == o.LaunchpadLayout &&
         LaunchpadShortcut == o.LaunchpadShortcut && LaunchpadHideLabels == o.LaunchpadHideLabels &&
-        Spotlight == o.Spotlight && ShowSpotlight == o.ShowSpotlight && SpotlightShortcut == o.SpotlightShortcut &&
+        Spotlight == o.Spotlight && ShowSpotlight == o.ShowSpotlight && SpotlightWsl == o.SpotlightWsl && SpotlightShortcut == o.SpotlightShortcut &&
         ShowNowPlaying == o.ShowNowPlaying &&
         NowPlayingShowPaused == o.NowPlayingShowPaused && NowPlayingMotion == o.NowPlayingMotion && NowPlayingRhythm == o.NowPlayingRhythm &&
         NowPlayingAppMode == o.NowPlayingAppMode && NowPlayingApps.SequenceEqual(o.NowPlayingApps, StringComparer.OrdinalIgnoreCase) &&

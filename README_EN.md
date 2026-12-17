@@ -110,6 +110,12 @@ Out of the box, Spotlight searches your own folders (desktop, documents, downloa
 - **Precise**: Everything-style terms work too: `ext:pdf` by extension, `size:>10mb` by size, `dm:7d` by date modified, `folder:` / `file:` for only one kind, `-word` to exclude, `*` wildcards, and a term with `\` matches the path.
 - **Safe**: the service runs as `LocalSystem` from `%ProgramFiles%\Atrium\Indexer` and answers only on the local named pipe `\\.\pipe\AtriumIndexer`, refusing remote clients. Every query is filtered for the user asking, so other users' personal folders stay out of the results, and Atrium checks that it is really talking to the system service. Turning Enhanced search off in Settings, or uninstalling Atrium, removes the service.
 
+#### Search WSL files
+
+Spotlight includes Windows files and the home folders of running WSL distributions by default, with or without Enhanced search. Use `wsl: report ext:pdf` to search only WSL by name and type, or `wsl: /home/alice/projects/` to search by path. Type `wsl:` alone to list available home folders. Press Enter to open a result or Ctrl + Enter to reveal it in File Explorer. Turn off **Search WSL files** under Settings → Spotlight and Atrium stops reading WSL entirely, `wsl:` included. The switch is hidden when WSL is not installed.
+
+Atrium reads the current user's Linux home folders on demand and caches names and metadata in memory for 30 seconds. The next search after that refreshes the list. Distributions need GNU `find` and `realpath`. The scan skips stopped distributions, Docker and Rancher internal distributions, hidden directories, `node_modules`, `__pycache__`, symbolic links and other mounted filesystems. Search terms stay in Atrium and WSL paths stay out of the Windows indexing service.
+
 ### Start menu
 
 <p align="center">

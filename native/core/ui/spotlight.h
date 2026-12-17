@@ -50,8 +50,9 @@ public:
     bool Visible() const { return surface_.Visible(); }
     ULONGLONG LastClosed() const { return lastClosed_; }
     void SetRadius(float dip) { radius_ = dip; }
+    void SetIncludeWsl(bool on);
     void Refresh(); // the catalog changed: the apps, an icon
-    std::function<void()> onEnhance; // the hint under the files: the settings' Spotlight page
+    std::function<void()> onEnhance; // a hint under the files (enhanced search, WSL): the settings' Spotlight page
 
     enum class Kind { App, Setting, Folder, File, ShowAll, Enhance, Answer };
     enum class Scope { All, Apps, Files, Settings }; // what the field searches (the buttons at its end)
@@ -146,6 +147,7 @@ private:
     void BuildRows();
     void SelectFirst(const std::wstring& wasKey);
     void AddAnswers();
+    void AddFileActions(bool moreFilesBeyondLoaded);
     const Result* TopHit(const std::vector<const Result*>& apps, const std::vector<const Result*>& settings) const;
     void AddSection(const wchar_t* title, uint8_t section, const std::vector<const Result*>& list, size_t max, const Result* top, bool moreBeyondLoaded);
     void ToggleSection(uint8_t section);
@@ -189,6 +191,7 @@ private:
     double lastPaint_ = 0;
     std::unique_ptr<filesearch::FileSearch> fileSearch_; // started at the first opening
     uint32_t fileQuery_ = 0;                             // the search whose answer is wanted
+    bool includeWsl_ = true, wslInstalled_ = false, filesReady_ = false;
     bool closing_ = false, opened_ = false;
     ULONGLONG lastClosed_ = 0;
     std::wstring query_, composition_;

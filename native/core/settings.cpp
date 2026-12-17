@@ -317,6 +317,7 @@ void ReadExtrasSettingsJson(const json::JsonObject& o, Settings& s)
     flag(L"launchpadHideLabels", s.launchpadHideLabels);
     flag(L"spotlight", s.spotlight);
     flag(L"showSpotlight", s.showSpotlight);
+    flag(L"spotlightWsl", s.spotlightWsl);
     str(L"spotlightShortcut", s.spotlightShortcut);
     flag(L"showNowPlaying", s.showNowPlaying);
     flag(L"nowPlayingShowPaused", s.nowPlayingShowPaused);
@@ -478,6 +479,7 @@ void WriteExtrasJson(const json::JsonObject& o, const Settings& s)
     flag(L"launchpadHideLabels", s.launchpadHideLabels);
     flag(L"spotlight", s.spotlight);
     flag(L"showSpotlight", s.showSpotlight);
+    flag(L"spotlightWsl", s.spotlightWsl);
     str(L"spotlightShortcut", s.spotlightShortcut);
     flag(L"showNowPlaying", s.showNowPlaying);
     flag(L"nowPlayingShowPaused", s.nowPlayingShowPaused);

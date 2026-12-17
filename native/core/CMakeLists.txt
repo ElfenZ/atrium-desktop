@@ -69,6 +69,8 @@ add_library(atrium_core_lib STATIC
     shell/system_search.cpp
     shell/system_search_scope.cpp
     shell/file_search.cpp
+    shell/wsl_snapshot.cpp
+    shell/wsl_search.cpp
     shell/quick_answer.cpp
     shell/system_settings.cpp
     shell/system_settings_index.cpp

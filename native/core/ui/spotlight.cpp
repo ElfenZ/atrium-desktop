@@ -48,6 +48,12 @@ std::wstring ExplorerSearch(const std::wstring& query)
 // profile left out, the middle of a deep path folded away: "文档 › Codex › … › refs".
 std::wstring FriendlyFolder(const std::wstring& folder)
 {
+    if (filesearch::IsWslPath(folder)) {
+        // No shell lookups on WSL shares while showing results.
+        std::wstring path = folder.substr(folder.find(L'\\', 2) + 1);
+        std::ranges::replace(path, L'\\', L'/');
+        return L"WSL · " + path;
+    }
     static constexpr size_t kMaxFriendlyFolders = 256;
     static std::map<std::wstring, std::wstring> shown; // the shell's name for each folder asked (UI thread)
     auto name = [](const std::wstring& path) {
@@ -156,6 +162,7 @@ void Spotlight::Open(RECT work, HWND previous)
     pendingHigh_ = 0;
     composition_.clear();
     scope_ = Scope::All;
+    wslInstalled_ = filesearch::WslInstalled();
     answers_.clear();
     apps_.clear();
     files_.clear();
@@ -252,6 +259,17 @@ void Spotlight::Finish()
     previous_ = nullptr;
 }
 
+void Spotlight::SetIncludeWsl(bool on)
+{
+    if (std::exchange(includeWsl_, on) == on)
+        return;
+    if (!on && fileSearch_)
+        fileSearch_->ForgetWsl();
+    fileQuery_ = 0; // an answer still on its way may hold WSL's names
+    if (Visible() && !closing_)
+        QueryChanged();
+}
+
 void Spotlight::Refresh()
 {
     if (!Visible() || closing_)
@@ -278,6 +296,7 @@ void Spotlight::ClearQuery()
 
 void Spotlight::QueryChanged()
 {
+    filesReady_ = false;
     scroll_ = scrollTarget_ = 0;
     sel_ = hover_ = headerActionHover_ = -1;
     files_.clear();
@@ -295,6 +314,11 @@ void Spotlight::QueryChanged()
 void Spotlight::Search()
 {
     apps_.clear();
+    if ((scope_ == Scope::Files || scope_ == Scope::All) && filesearch::IsWslQuery(query_)) {
+        answers_.clear();
+        BuildRows();
+        return;
+    }
     answers_ = scope_ == Scope::All ? quick::Answers(query_) : std::vector<quick::Answer>{};
     // With nothing typed, the apps or the settings asked for are all listed, by name.
     const bool listAll = query_.empty() && (scope_ == Scope::Apps || scope_ == Scope::Settings);
@@ -319,8 +343,9 @@ void Spotlight::Search()
 
 void Spotlight::AskFiles()
 {
-    if (fileSearch_ && !query_.empty() && Visible() && ((scope_ == Scope::All && answers_.empty()) || scope_ == Scope::Files))
-        fileQuery_ = fileSearch_->Query(query_, kFilesMax);
+    if (fileSearch_ && !query_.empty() && Visible() && ((scope_ == Scope::All && answers_.empty()) || scope_ == Scope::Files) &&
+        (includeWsl_ || !filesearch::IsWslQuery(query_)))
+        fileQuery_ = fileSearch_->Query(query_, kFilesMax, false, includeWsl_);
 }
 
 void Spotlight::OnFiles(uint32_t id)
@@ -331,6 +356,7 @@ void Spotlight::OnFiles(uint32_t id)
         return;
     // In the index's order: the names as typed first, the places people keep things before the rest.
     files_.clear();
+    filesReady_ = true;
     fileTotalMatches_ = totalMatches;
     for (filesearch::Result& f : found) {
         auto [name, folder] = SplitPath(f.path);
@@ -424,7 +450,18 @@ void Spotlight::BuildRows()
     AddSection(L"Documents", kSecFiles, files, all ? kMaxFiles : kScopedFiles, top, moreFilesBeyondLoaded);
     // The rows that carry the file search on: only under files asked for by name.
     const bool filesAsked = (all && answers_.empty()) || scope_ == Scope::Files;
-    if (!query_.empty() && filesAsked) {
+    if (!query_.empty() && filesAsked)
+        AddFileActions(moreFilesBeyondLoaded);
+    const float maxS = MaxScroll();
+    scrollTarget_ = std::clamp(scrollTarget_, 0.f, maxS);
+    scroll_ = std::clamp(scroll_, 0.f, maxS);
+    SelectFirst(wasKey);
+}
+
+void Spotlight::AddFileActions(bool moreFilesBeyondLoaded)
+{
+    const bool onlyWsl = filesearch::IsWslQuery(query_);
+    if (!onlyWsl) {
         std::wstring showAllLabel = Tr(L"Search in File Explorer");
         if (moreFilesBeyondLoaded) {
             const std::wstring countStr = FormatCount(fileTotalMatches_);
@@ -437,11 +474,15 @@ void Spotlight::BuildRows()
             results_.push_back({Kind::Enhance, Tr(L"Turn on enhanced search in Settings to search every drive"), {}, {}, {}});
             rows_.push_back({false, {}, {}, int(results_.size()) - 1, 0, {}});
         }
+    } else if (!wslInstalled_) {
+        rows_.push_back({true, Tr(L"WSL is not installed"), {}, -1, 0, {}});
+    } else if (!includeWsl_) {
+        results_.push_back({Kind::Enhance, Tr(L"Turn on WSL search in Settings"), {}, {}, {}});
+        rows_.push_back({false, {}, {}, int(results_.size()) - 1, 0, {}});
+    } else if (files_.empty()) {
+        const wchar_t* label = filesReady_ ? Tr(L"No WSL matches. Check that a distribution is running.") : Tr(L"Searching WSL…");
+        rows_.push_back({true, label, {}, -1, 0, {}});
     }
-    const float maxS = MaxScroll();
-    scrollTarget_ = std::clamp(scrollTarget_, 0.f, maxS);
-    scroll_ = std::clamp(scroll_, 0.f, maxS);
-    SelectFirst(wasKey);
 }
 
 // The answer first, as the calculator's on macOS: what was typed worked out.
@@ -556,17 +597,7 @@ bool Spotlight::CopyText(const std::wstring& value)
 void Spotlight::SetScope(Scope scope)
 {
     scope_ = scope_ == scope ? Scope::All : scope;
-    scroll_ = scrollTarget_ = 0;
-    sel_ = hover_ = headerActionHover_ = -1;
-    files_.clear();
-    fileTotalMatches_ = 0;
-    expandedSections_ = 0;
-    fileQuery_ = 0;
-    Search();
-    KillTimer(surface_.Hwnd(), kQueryTimer);
-    if (fileSearch_ && !query_.empty())
-        SetTimer(surface_.Hwnd(), kQueryTimer, kQueryDelayMs, nullptr);
-    surface_.Invalidate();
+    QueryChanged();
 }
 
 D2D1_RECT_F Spotlight::ScopeButton(int i) const
@@ -599,7 +630,7 @@ bool Spotlight::OnClear(POINT pt) const
 
 float Spotlight::ListTop() const { return kFieldH + kListPad; }
 
-float Spotlight::FooterHeight() const { return rows_.empty() ? 0.f : kFooterH; }
+float Spotlight::FooterHeight() const { return results_.empty() ? 0.f : kFooterH; }
 
 float Spotlight::ListBottom() const { return std::max(ListTop(), shownH_ - FooterHeight() - kListPad); }
 
@@ -626,7 +657,7 @@ float Spotlight::TargetHeight() const
 {
     if (rows_.empty())
         return kFieldH;
-    return kFieldH + 2 * kListPad + std::min(ContentHeight(), maxListH_) + kFooterH;
+    return kFieldH + 2 * kListPad + std::min(ContentHeight(), maxListH_) + FooterHeight();
 }
 
 bool Spotlight::ScrollbarThumbRect(float& trackTop, float& trackBottom, float& thumbTop, float& thumbH) const

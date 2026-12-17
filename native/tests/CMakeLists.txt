@@ -59,6 +59,7 @@ add_executable(atrium_unit_tests
     shell_launch.cpp
     shell_taskbar.cpp
     file_search_tests.cpp
+    wsl_search_tests.cpp
     stage_displays.cpp
     stage_excluded.cpp
     stage_scroll.cpp

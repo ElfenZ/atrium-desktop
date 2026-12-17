@@ -37,12 +37,14 @@ Require(BarSettings.FromJson(JsonNode.Parse("""{"nearLeave":4}""")!.AsObject(), 
     "A partial four-DIP leave update must not be replaced with the default forty-eight.");
 Require(BarSettings.FromJson([], new()).SameAs(new()), "Old files must receive display defaults.");
 var legacySpotlight = BarSettings.FromJson(new JsonObject { ["spotlight"] = false }, new());
+Require(legacySpotlight.SpotlightWsl, "Existing Spotlight configurations should include WSL files in enhanced search by default.");
 Require(!legacySpotlight.Spotlight && legacySpotlight.ShowSpotlight && !legacySpotlight.SpotlightOnTaskbar,
     "Upgrades must keep disabled Spotlight shortcuts off.");
 foreach (string shortcut in new[] { "alt+space", "ctrl+space", "off" })
 {
-    var search = new BarSettings { Spotlight = true, ShowSpotlight = false, SpotlightShortcut = shortcut };
+    var search = new BarSettings { Spotlight = true, ShowSpotlight = false, SpotlightWsl = false, SpotlightShortcut = shortcut };
     var restored = BarSettings.FromJson(search.ToJson(), new());
+    Require(!restored.SpotlightWsl, "Turning off WSL in mixed search must survive a settings round trip.");
     Require(restored.Spotlight && !restored.SpotlightOnTaskbar && restored.SpotlightShortcut == shortcut,
         "Hiding the Spotlight taskbar icon must preserve the shortcut.");
 }
@@ -278,6 +280,7 @@ foreach (var edit in new Action<BarSettings>[]
     s => s.DockDisplayMode = "fixed", s => s.DockDisplayDelay += 50, s => s.DockDisplay += "other",
     s => s.DesktopDisplay += "other", s => s.StageDisplayMode = "all", s => s.StageOuterEdge = true,
     s => s.ShowSpotlight = !s.ShowSpotlight,
+    s => s.SpotlightWsl = !s.SpotlightWsl,
     s => s.TaskbarApps = "all", s => s.NotifyPlacement = "dock",
     s => s.NotifyFullscreen = true, s => s.NotifyAlways = true, s => s.NotifyTimeout = 15, s => s.TaskbarRightPrimaryOnly = false,
     s => s.HoverRise = true, s => s.NearEnter += 2, s => s.NearLeave += 2,

@@ -53,7 +53,7 @@ void Spotlight::Paint(Canvas& c)
         PaintRows(c, t);
         PaintScrollbar(c, t);
         c.Unclip();
-        if (shownH_ > kFieldH + FooterHeight() + 1)
+        if (!results_.empty() && shownH_ > kFieldH + FooterHeight() + 1)
             PaintFooter(c, t);
     }
     catalog_.SetVisibleIcons(VisibleIconsOwner::Spotlight, visibleIcons_);
@@ -267,7 +267,9 @@ void Spotlight::PaintIcon(Canvas& c, const Theme& t, const Result& r, D2D1_RECT_
         surface_.ForgetImage(L"spf|" + r.path + L"|" + std::to_wstring(it->second.px));
         fileIcons_.erase(it);
     }
-    WantIcon(r.path);
+    // Looking up an icon over the WSL share could restart a stopped distribution.
+    if (!filesearch::IsWslPath(r.path))
+        WantIcon(r.path);
     c.Icon(r.kind == Kind::Folder ? Icon::Folder : Icon::File, at, kIconMd, t.subtext);
 }
 

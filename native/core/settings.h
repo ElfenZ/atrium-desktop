@@ -107,6 +107,7 @@ struct Settings {
     // Spotlight (ui/spotlight.h): a field that finds apps, Windows' settings, files and folders.
     bool spotlight = true;
     bool showSpotlight = true;
+    bool spotlightWsl = true; // search WSL home folders (and allow wsl:); off, WSL is never read
     bool SpotlightOnTaskbar() const { return spotlight && showSpotlight; }
     std::wstring spotlightShortcut = L"alt+space"; // alt+space | ctrl+space | off
     bool showNowPlaying = true;      // the now-playing entry (visible while a player has a media session)

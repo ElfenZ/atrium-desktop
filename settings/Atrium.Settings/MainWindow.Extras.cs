@@ -24,7 +24,7 @@ public sealed partial class MainWindow
     private Canvas? _npCanvas, _stCanvas, _lpCanvas, _spCanvas;
     private ModuleScene? _npScene, _stScene, _lpScene, _spScene;
     private ToggleTile? _npMenuBarSwitch, _spMenuBarSwitch; // MenuBarToggle
-    private ToggleTile? _spTaskbarSwitch;
+    private ToggleTile? _spTaskbarSwitch, _spWslSwitch;
     private ToggleTile? _lpSwitch, _launchpadSwitch, _lpHideLabelsSwitch, _npSwitch, _npPausedSwitch, _stSwitch, _spSwitch, _spEnhancedSwitch;
     private TextBlock? _spEnhancedState;
     private Button? _spEnhancedUpdate;
@@ -87,7 +87,7 @@ public sealed partial class MainWindow
             tag => CurrentSettings.LaunchpadMaterial = tag);
         _lpLayout = Segments("launchpadlayout", [("Windowed", "window"), ("Full-screen", "fullscreen")],
             tag => CurrentSettings.LaunchpadLayout = tag);
-        _lpShortcut = ShortcutSegments("launchpadshortcut", [("Alt+`", "alt+backquote"), ("Alt+L", "alt+l"), ("Off", "off")],
+        _lpShortcut = Segments("launchpadshortcut", [("Alt+`", "alt+backquote"), ("Alt+L", "alt+l"), ("Off", "off")],
             tag => CurrentSettings.LaunchpadShortcut = tag);
         _lpSide = Side("Launchpad", _lpSwitch, _launchpadSwitch, _lpHideLabelsSwitch, Row("Keyboard shortcut", _lpShortcut), Row("Display mode", _lpLayout),
             Row("Material", _lpMaterial));
@@ -109,12 +109,13 @@ public sealed partial class MainWindow
     }
 
     private IconView? _spEnhancedIcon;
+    private Grid? _spEnhancedHint;
 
     private StackPanel BuildSpotlightSide()
     {
         _spSwitch = Toggle("Spotlight", "Spotlight",
             "A field of glass near the top of the screen: type to find apps, Windows' settings and tools, and files.", (s, on) => s.Spotlight = on);
-        _spShortcut = ShortcutSegments("spotlightshortcut", [("Alt+Space", "alt+space"), ("Ctrl+Space", "ctrl+space"), ("Off", "off")],
+        _spShortcut = Segments("spotlightshortcut", [("Alt+Space", "alt+space"), ("Ctrl+Space", "ctrl+space"), ("Off", "off")],
             tag => CurrentSettings.SpotlightShortcut = tag);
         // Not a setting: the service is there or not, and the switch says which.
         _spEnhancedSwitch = new ToggleTile
@@ -141,25 +142,35 @@ public sealed partial class MainWindow
             Foreground = Tokens.Brush("InkSecondaryBrush"),
             TextWrapping = TextWrapping.Wrap,
         };
-        var enhancedHint = new Grid { ColumnSpacing = Design.SpaceS, Margin = new Thickness(4, -4, 4, 4) };
-        enhancedHint.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        enhancedHint.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        _spEnhancedHint = new Grid { ColumnSpacing = Design.SpaceS, Margin = new Thickness(4, -4, 4, 4), Visibility = Visibility.Collapsed };
+        _spEnhancedHint.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _spEnhancedHint.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         Grid.SetColumn(_spEnhancedState, 1);
-        enhancedHint.Children.Add(_spEnhancedIcon);
-        enhancedHint.Children.Add(_spEnhancedState);
+        _spEnhancedHint.Children.Add(_spEnhancedIcon);
+        _spEnhancedHint.Children.Add(_spEnhancedState);
         _spEnhancedUpdate = new Button { Content = Loc.T("Update the search service"), Visibility = Visibility.Collapsed, Margin = new Thickness(0, 0, 0, 8) };
         _spEnhancedUpdate.Click += OnEnhancedSearchUpdate;
+        // Atrium reads WSL itself, with or without the service; shown once a distribution is registered.
+        _spWslSwitch = Toggle("Search WSL files", "Search WSL files",
+            "Finds files in the home folders of running Linux distributions, and lets you type wsl: to search only them. Atrium reads their names itself; enhanced search is not needed.",
+            (s, on) => s.SpotlightWsl = on);
+        _spWslSwitch.Visibility = WslInstalled() ? Visibility.Visible : Visibility.Collapsed;
         // the menu bar's magnifier is on the menu bar's page
         _spTaskbarSwitch = Toggle("Show on the taskbar", "Show on the taskbar", "", (s, on) => s.ShowSpotlight = on);
         _spMenuBarSwitch = MenuBarToggle("spotlight");
         return Side("Spotlight", _spSwitch, _spTaskbarSwitch, _spMenuBarSwitch,
-            Row("Keyboard shortcut", _spShortcut), _spEnhancedSwitch, enhancedHint, _spEnhancedUpdate);
+            Row("Keyboard shortcut", _spShortcut), _spWslSwitch, _spEnhancedSwitch, _spEnhancedHint, _spEnhancedUpdate);
     }
 
-    private void SetEnhancedHint(string text, bool error = false)
+    private static bool WslInstalled() =>
+        Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Lxss", "DefaultDistribution", null) != null;
+
+    // The line under the switch, only while there is something to say: a stopped service, an update, work, an error.
+    private void SetEnhancedHint(string? text, bool error = false)
     {
-        if (_spEnhancedState == null) return;
-        _spEnhancedState.Text = text;
+        if (_spEnhancedState == null || _spEnhancedHint == null) return;
+        _spEnhancedHint.Visibility = text == null ? Visibility.Collapsed : Visibility.Visible;
+        _spEnhancedState.Text = text ?? "";
         var brush = Tokens.Brush(error ? "RedBrush" : "InkSecondaryBrush");
         _spEnhancedState.Foreground = brush;
         _spEnhancedIcon?.Foreground = brush;
@@ -174,12 +185,7 @@ public sealed partial class MainWindow
         _loading = true;
         _spEnhancedSwitch.IsOn = state != EnhancedSearch.State.Missing;
         _loading = was;
-        string msg = Loc.T(state switch
-        {
-            EnhancedSearch.State.Running => "On: every local drive is searched.",
-            EnhancedSearch.State.Stopped => "Installed, but the service is not running.",
-            _ => "Off: Spotlight searches your own folders.",
-        });
+        string? msg = state == EnhancedSearch.State.Stopped ? Loc.T("Installed, but the service is not running.") : null;
         bool outdated = EnhancedSearch.Outdated();
         if (outdated) msg = Loc.T("A newer search service came with this Atrium.");
         SetEnhancedHint(msg);
@@ -346,38 +352,6 @@ public sealed partial class MainWindow
         return tile;
     }
 
-    private SegmentTrack ShortcutSegments(string group, (string Label, string Tag)[] items, Action<string> set)
-    {
-        var track = new SegmentTrack();
-        var keyStyle = (Style)Application.Current.Resources["KeycapStyle"];
-        var keyText = (Style)Application.Current.Resources["KeycapTextStyle"];
-        foreach (var (label, tag) in items)
-        {
-            object content;
-            if (label.Contains('+'))
-            {
-                var keys = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Design.SpaceXs, VerticalAlignment = VerticalAlignment.Center };
-                foreach (string part in label.Split('+'))
-                    keys.Children.Add(new Border { Style = keyStyle, Child = new TextBlock { Text = part, Style = keyText } });
-                content = keys;
-            }
-            else
-            {
-                content = Loc.T(label);
-            }
-            var button = new RadioButton { GroupName = group, Content = content, Tag = tag, Style = (Style)Application.Current.Resources["SegmentStyle"] };
-            AutomationProperties.SetName(button, label.Contains('+') ? label : Loc.T(label));
-            button.Checked += (_, _) =>
-            {
-                if (_loading) return;
-                set(tag);
-                Changed();
-            };
-            track.Children.Add(button);
-        }
-        return track;
-    }
-
     private SegmentTrack Segments(string group, (string Label, string Tag)[] items, Action<string> set)
     {
         var track = new SegmentTrack();
@@ -422,6 +396,7 @@ public sealed partial class MainWindow
         var s = CurrentSettings;
         _spSwitch?.IsOn = s.Spotlight;
         _spTaskbarSwitch?.IsOn = s.ShowSpotlight;
+        _spWslSwitch?.IsOn = s.SpotlightWsl;
         Check(_spShortcut, s.SpotlightShortcut is "ctrl+space" or "off" ? s.SpotlightShortcut : "alt+space");
         ShowEnhancedSearch();
         _lpSwitch?.IsOn = s.Launchpad;

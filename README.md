@@ -110,6 +110,12 @@ Windows 的桌面是几代设计叠起来的：任务栏、托盘、开始菜单
 - **精确查找**：支持 Everything 风格的写法：`ext:pdf` 按扩展名，`size:>10mb` 按大小，`dm:7d` 按修改时间，`folder:` / `file:` 只要文件夹或文件，`-词` 排除，`*` 通配，带 `\` 的词按路径匹配。
 - **安全**：服务以 `LocalSystem` 运行在 `%ProgramFiles%\Atrium\Indexer`，只通过本机命名管道 `\\.\pipe\AtriumIndexer` 应答，不接受远程连接；查询按提问的用户过滤，看不到其他用户个人文件夹里的东西；Atrium 连接时也会核实对方确实是系统服务。在设置中心关闭增强搜索或卸载 Atrium 时，服务一并移除。
 
+#### 搜索 WSL 文件
+
+聚焦搜索默认同时查找 Windows 文件和正在运行的 WSL 发行版中的用户主目录，不需要开启增强搜索。只想搜 Linux 文件时，输入 `wsl: 预算 ext:pdf` 按名称和类型搜索，或输入 `wsl: /home/alice/projects/` 按路径查找。只输入 `wsl:` 会列出可用的主目录。按回车打开，Ctrl + 回车在资源管理器中定位。关闭「设置 → 聚焦搜索 → 搜索 WSL 文件」后，Atrium 不再读取 WSL，`wsl:` 也不再返回结果。没有安装 WSL 时不显示这个开关。
+
+Atrium 按需读取当前用户的主目录，在内存中缓存文件名和元数据 30 秒，过期后下次查询时更新。需要发行版提供 GNU `find` 和 `realpath`。跳过已停止的发行版、Docker 和 Rancher 的内部发行版、隐藏目录、`node_modules`、`__pycache__`、符号链接和其他挂载的文件系统。搜索词不会传给 Linux，WSL 文件路径也不会交给系统索引服务。
+
 ### 开始菜单
 
 <p align="center">
