@@ -150,7 +150,7 @@ void ApplyNotificationSources(const Settings& s, bool badgesChanged)
 {
     const bool toasts = s.notifyListener || s.notifyQQ || s.barBadges;
     if (s.bar && toasts && !g_app.listener)
-        g_app.listener = std::make_unique<NotificationListener>(g_app.host, WM_NOTICE, WM_LISTENER_ACCESS);
+        g_app.listener = std::make_unique<NotificationListener>(g_app.host, WM_NOTICE, WM_LISTENER_ACCESS, WM_TOAST_ACTIVATED);
     else if (!(s.bar && toasts) && g_app.listener)
         g_app.listener.reset();
     if (g_app.listener)

@@ -928,6 +928,10 @@ bool HandleUiAndStatusMessage(HWND h, UINT m, WPARAM w, LPARAM l, LRESULT& resul
         return true;
     case WM_WIN_KEY: HandleWinKeyMessage(w); return true;
     case WM_NOTICE: HandleNoticeMessage(l); return true;
+    case WM_TOAST_ACTIVATED:
+        if (g_app.notes)
+            g_app.notes->FinishActivation(w, l != 0);
+        return true;
     case WM_BADGES: HandleBadgesMessage(); return true;
     case WM_CATALOG: HandleCatalogMessage(w == 0); return true;
     case WM_VOLUME:

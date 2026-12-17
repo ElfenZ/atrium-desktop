@@ -177,6 +177,7 @@ add_library(atrium_core_lib STATIC
     ui/widget_weather_face.cpp
     ui/widget_extra_faces.cpp
     shell/notification_listener.cpp
+    shell/toast_activation.cpp
     shell/usb_volume.cpp
     render/bar_painter.cpp
     render/bar_extras_painter.cpp
