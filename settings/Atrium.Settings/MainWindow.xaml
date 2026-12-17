@@ -5,7 +5,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:Atrium.Settings"
     Title="Atrium Settings">
-    <!-- Three columns (DESIGN.md §18): the sidebar on the window's material; the workspace (live preview,
+    <!-- Three columns (DESIGN.md §19): the sidebar on the window's material; the workspace (live preview,
          the page's main choices) scrolling on its own; the inspector (the page's other parameters) on the right,
          scrolling on its own. A narrow window folds the inspector under the workspace (OnContentSizeChanged). -->
     <Grid x:Name="RootGrid" KeyboardAcceleratorPlacementMode="Hidden">

@@ -69,7 +69,7 @@ void PaintIcon(Canvas& c, Icon icon, float cx, D2D1_COLOR_F ink)
 // 中 spans 0.92 em (ime_glyph_data.h): every input method's letter at the em that fills the square.
 constexpr float kImeEm = design::kIconSmSquare / 0.92f;
 
-// The marks' ink widths, by which the entries are spaced (DESIGN.md §11: the visible gap is 16 everywhere).
+// The marks' ink widths, by which the entries are spaced (DESIGN.md §12: the visible gap is 16 everywhere).
 // The icons' come from their paths (IconInk); the Wi-Fi fan is 1.33 radii; the bars and the control centre's
 // hollow switches take the live area's width and the square's height.
 constexpr float InkWidth(Icon icon)

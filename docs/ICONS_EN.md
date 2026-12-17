@@ -102,13 +102,13 @@ This table is the one mapping between icons and meanings. New interfaces look he
 | --- | --- |
 | `file` | File, document |
 | `folder` | Folder, the Files scope |
-| `folder-open` | Show in File Explorer |
+| `folder-open` | Reveal |
 | `photo` | Image |
 | `note` | Text, note |
 | `music` | Music, Now Playing |
 | `video` | Video |
 | `clipboard` | Clipboard |
-| `history` | Recently opened |
+| `history` | Recent files |
 | `inbox` | Shelf |
 | `calendar` | Calendar, date |
 | `clock` | Time |

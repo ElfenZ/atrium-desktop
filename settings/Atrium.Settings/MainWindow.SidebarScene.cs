@@ -6,7 +6,7 @@ using Windows.Foundation;
 
 namespace Atrium.Settings;
 
-// Sidebar's preview (DESIGN.md §16): one glass sheet at the chosen screen edge with a shared search
+// Sidebar's preview (DESIGN.md §17): one glass sheet at the chosen screen edge with a shared search
 // field and up to three sections (Clipboard, Recent files, Shelf) divided by splitters in a 5:3:2 ratio.
 public sealed partial class MainWindow
 {

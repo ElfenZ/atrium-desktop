@@ -334,7 +334,7 @@ public sealed partial class MainWindow
         _ => Icon.ChevronDown,
     };
 
-    // The menu bar as MenuBar::Layout and PaintEntry draw it (DESIGN.md §11): contents two item paddings
+    // The menu bar as MenuBar::Layout and PaintEntry draw it (DESIGN.md §12): contents two item paddings
     // apart, marks in the 16 icon box (the battery in the 24 wide one), Body text on one baseline.
     private void RefreshMenuBarPreview()
     {

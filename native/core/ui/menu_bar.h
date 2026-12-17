@@ -190,7 +190,7 @@ private:
     static constexpr UINT kMsgIcons = WM_APP + 2;
     static constexpr UINT kMsgRadio = WM_APP + 3;
     static constexpr UINT kMsgSysMon = WM_APP + 4;
-    // DESIGN.md §11: every entry is its content (a mark's ink, a text's advance) with kPad either side,
+    // DESIGN.md §12: every entry is its content (a mark's ink, a text's advance) with kPad either side,
     // the entries abut (16 between what shows, hover plates touching), kEdge from the screen's edges. Marks
     // are centred on the datum line in the 16 icon box; all text is Body on one baseline, its cap height
     // centred on the same line (kTextShift moves DirectWrite's centred line box there).

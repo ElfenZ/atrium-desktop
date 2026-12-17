@@ -54,7 +54,7 @@ Pal DuskPal()
             Ink::Mono};
 }
 
-// Color, on a white face: dark ink and macOS's light-mode accents (DESIGN.md §17).
+// Color, on a white face: dark ink and macOS's light-mode accents (DESIGN.md §18).
 Pal PaperPal()
 {
     const D2D1_COLOR_F base = kit::Argb(design::kSurfaceInk.light);
