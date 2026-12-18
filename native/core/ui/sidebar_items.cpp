@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace atrium {
 
@@ -58,8 +59,6 @@ bool ClipMatches(const clipboard::Item& item, const std::wstring& query)
 
 // Where the Shelf keeps what was added from the clipboard as text or an image: Atrium's own files.
 std::wstring ShelfDirectory() { return DataDirectory() + L"\\shelf"; }
-
-bool OwnedByShelf(const std::wstring& path) { return _wcsnicmp(path.c_str(), (ShelfDirectory() + L"\\").c_str(), ShelfDirectory().size() + 1) == 0; }
 
 // A name that is not taken yet in the Shelf's folder: "stem.ext", "stem (2).ext"...
 std::wstring FreeShelfPath(std::wstring stem, const wchar_t* ext)
@@ -242,19 +241,6 @@ void Sidebar::OnSize(sidebar::Section sec, std::unique_ptr<file_sizes::SizeResul
         surface_.Invalidate();
 }
 
-// The Atrium clipboard sends thumbnails only for what is asked: those of the image cards, once each.
-void Sidebar::RequestThumbnails()
-{
-    std::vector<std::wstring> ids;
-    for (const ClipCard& card : clipCards_) {
-        const clipboard::Item& item = clipSnap_.items[card.itemIndex];
-        if (item.kind == clipboard::ItemKind::Image && item.image.Empty() && thumbsAsked_.insert(item.id).second)
-            ids.push_back(item.id);
-    }
-    if (!ids.empty())
-        clipboard_->RequestThumbnails(ids, std::max(1.f, surface_.Scale()));
-}
-
 std::wstring Sidebar::HeaderSummary(sidebar::Section sec) const
 {
     std::wstring text;
@@ -389,10 +375,8 @@ void Sidebar::ShelfChanged()
 
 void Sidebar::RemoveShelfItem(size_t itemIndex)
 {
-    const std::wstring path = shelf_.Items()[itemIndex].path;
-    if (OwnedByShelf(path))
-        DeleteFileW(path.c_str());
-    shelf_.Remove(path);
+    // Even a file created from a clip can have been opened and edited since.
+    shelf_.Remove(shelf_.Items()[itemIndex].path);
     ShelfChanged();
 }
 
@@ -407,9 +391,6 @@ void Sidebar::ClearSection(sidebar::Section sec)
         });
         break;
     case sidebar::Section::Shelf:
-        for (const shelf::Item& it : shelf_.Items())
-            if (OwnedByShelf(it.path))
-                DeleteFileW(it.path.c_str());
         shelf_.Clear();
         ShelfChanged();
         break;
@@ -449,9 +430,9 @@ void Sidebar::CancelConfirm()
 
 // ---- dragging out and dropping in ----------------------------------------------------------------
 
-void Sidebar::StartDrag(const Hit& item)
+void Sidebar::StartDrag()
 {
-    press_ = {};
+    const Hit item = std::exchange(press_, {});
     if (GetCapture() == surface_.Hwnd())
         ReleaseCapture();
     dragging_ = true;

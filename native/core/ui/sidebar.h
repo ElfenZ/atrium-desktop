@@ -27,7 +27,6 @@
 #include <memory>
 #include <mutex>
 #include <optional>
-#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -195,7 +194,6 @@ private:
     void OnClipboardSnapshot(std::unique_ptr<clipboard::Snapshot> snap);
     void OnRecentSnapshot(std::unique_ptr<RecentSnapshot> snap);
     void OnSize(sidebar::Section sec, std::unique_ptr<file_sizes::SizeResult> result);
-    void RequestThumbnails();
     std::vector<std::wstring> PathsOf(const Hit& item) const;
     void Click(const Hit& item);
     void RunAction(const Hit& item);
@@ -205,7 +203,7 @@ private:
     void ClearSection(sidebar::Section sec);
     void OnHeaderAction(sidebar::Section sec);
     void CancelConfirm();
-    void StartDrag(const Hit& item);
+    void StartDrag();
     bool InShelf(POINT screen) const;
     bool OnDropOver(POINT screen);
     bool OnDrop(POINT screen, const std::vector<std::wstring>& paths);
@@ -261,7 +259,7 @@ private:
     clipboard::Snapshot clipSnap_;
     std::vector<ClipCard> clipCards_;
     float clipContentH_ = 0.f;
-    std::set<std::wstring> thumbsAsked_;
+    std::vector<std::wstring> pendingThumbnails_;
     RecentSnapshot recent_;
     std::vector<RecentRow> recentRows_;
     float recentContentH_ = 0.f;

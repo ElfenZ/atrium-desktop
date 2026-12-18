@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <utility>
 
 namespace atrium {
 
@@ -111,8 +112,6 @@ void Sidebar::Paint(Canvas& c)
     }
     PaintSplitters(c, t);
     c.EndGroup();
-    if (clipboard_)
-        RequestThumbnails();
 }
 
 void Sidebar::PaintSectionHeader(Canvas& c, const Theme& t, sidebar::Section sec)
@@ -211,11 +210,24 @@ void Sidebar::PaintClipboardBody(Canvas& c, const Theme& t, const D2D1_RECT_F& b
     c.Clip(body);
     bool faded = false;
     BeginSectionScrollFade(c, body, idx, faded);
+    std::vector<std::wstring> missing;
     for (size_t i = 0; i < clipCards_.size(); ++i) {
         const ClipCard& card = clipCards_[i];
         const float y = body.top + card.y - scroll_[idx];
-        if (y + card.h >= body.top && y <= body.bottom)
-            PaintClipboardCard(c, t, i, card, y);
+        if (y > body.bottom)
+            break;
+        if (y + card.h < body.top)
+            continue;
+        PaintClipboardCard(c, t, i, card, y);
+        const clipboard::Item& item = clipSnap_.items[card.itemIndex];
+        if (options_.atriumClipboard && item.kind == clipboard::ItemKind::Image && item.image.Empty())
+            missing.push_back(item.id);
+    }
+    // Only coalesce identical requests while waiting. Evicted images can be requested again on scroll.
+    if (missing != pendingThumbnails_) {
+        pendingThumbnails_ = std::move(missing);
+        if (!pendingThumbnails_.empty())
+            clipboard_->RequestThumbnails(pendingThumbnails_, std::max(1.f, surface_.Scale()));
     }
     if (faded)
         c.EndFade();

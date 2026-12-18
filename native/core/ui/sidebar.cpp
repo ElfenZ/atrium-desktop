@@ -93,7 +93,7 @@ void Sidebar::Configure(const Options& o)
         clipboard_.reset();
     if (clipOn && !clipboard_) {
         clipSnap_ = {};
-        thumbsAsked_.clear();
+        pendingThumbnails_.clear();
         if (o.atriumClipboard)
             clipboard_ =
                 std::make_unique<clipboard::AtriumClipboard>(surface_.Hwnd(), kClipboardReadyMsg, kClipboardPasteMsg, o.clipboardLimit, o.clipboardPaused);

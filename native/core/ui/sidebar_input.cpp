@@ -233,7 +233,7 @@ void Sidebar::OnMouseMove(POINT pt)
     }
     if (press_.Item()) {
         if (std::abs(pt.x - pressPt_.x) > GetSystemMetrics(SM_CXDRAG) || std::abs(pt.y - pressPt_.y) > GetSystemMetrics(SM_CYDRAG))
-            StartDrag(press_);
+            StartDrag();
         return;
     }
     if (!tracking_) {
