@@ -14,6 +14,7 @@
 #include "shell/uu_session.h"
 #include "shell/messengers.h"
 #include "shell/system_status.h"
+#include "shell/system_telemetry.h"
 
 #include <windows.h>
 
@@ -45,6 +46,7 @@ class Moonrise;
 class ImeWatcher;
 class LifecycleServer;
 class MenuBar;
+class MonitorCapsule;
 struct MusicFeed;
 class NotificationListener;
 class Notifications;
@@ -115,6 +117,7 @@ struct AppState {
     MessengerAlerts alerts;
     MessengerBadgeTracker messengerBadges;
     AppBadgeTracker appBadges;
+    std::optional<SystemTelemetry::Demand> monitorPageTelemetry; // the monitor capsule page is visible: sample telemetry
     std::map<std::pair<Messenger, DWORD>, MessengerSourceMeta> messengerSources;
     std::unique_ptr<TrayModel> tray;
     std::unique_ptr<TrayPanel> trayPanel;
@@ -137,6 +140,7 @@ struct AppState {
     std::unique_ptr<GlassMenu> menu;
     std::unique_ptr<MenuBar> menuBar; // the primary (or fixed) display's menu bar, owning shared weather/radio sources
     std::vector<std::unique_ptr<MenuBar>> secondaryMenuBars;
+    std::vector<std::unique_ptr<MonitorCapsule>> monitorCapsules;
     MenuBar* activeMenuBar = nullptr; // the last menu bar that opened a popup
     std::shared_ptr<MusicFeed> menuMusicFeed;
     bool menuMusicShown = false;
@@ -245,6 +249,8 @@ void ToggleIme();
 std::vector<TaskItem> BarItems(const std::vector<TaskItem>* allTasks = nullptr);
 void SyncDisplayBars(const Settings& settings, bool refresh = false, bool workAreaOnly = false);
 void SyncDesktopDropBars();
+void SyncWidgetBars();
+void SyncWidgetFullscreen(const Settings& s);
 void UpdateDesktopMonitor(bool notify);
 
 void HandleAgentDragOverMessage(WPARAM w);
@@ -254,6 +260,8 @@ void HandleAgentDropFilesMessage(LPARAM l);
 void InitializeSubsystems(HINSTANCE instance, Settings& settings);
 void InitializeMenuBar(HINSTANCE instance); // app_menubar.cpp
 void ConfigureMenuBar(MenuBar& bar);
+RECT CapsuleWorkArea(HMONITOR monitor, const MONITORINFO& info);
+void SyncMonitorCapsules();
 void SyncMenuBars(const Settings& settings, bool refresh = false);
 // The settings app asked Launchpad to choose apps (WM_ATRIUM_PICK_APPS); the answer goes to the server.
 void PickAppsForSettings(uint64_t id, PickPurpose purpose);

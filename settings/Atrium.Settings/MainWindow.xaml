@@ -131,6 +131,8 @@
                         <local:ToggleTile x:Name="FollowGlobalSwitch" Title="Use the global material" SwitchName="Use the global material"
                                           Toggled="OnFollowGlobalToggled" Visibility="Collapsed"
                                           Note="Turn off to give it a material of its own, starting from the global one." />
+                        <TextBlock x:Name="MaterialWidgetsNote" Style="{StaticResource FootnoteStyle}" Margin="4,0,0,0" TextWrapping="Wrap"
+                                   Text="The monitor capsule follows the widgets’ material." Visibility="Collapsed" />
                     </StackPanel>
                     <!-- The live preview: the glass bar over the photo (material, shape, dock) -->
                     <StackPanel x:Name="HeroBlock" Spacing="8">
@@ -516,11 +518,11 @@
                                                  Checked="OnWidgetCategoryChecked" />
                                     <RadioButton GroupName="widgetcategory" Content="Desktop" Tag="Desktop" Style="{StaticResource SegmentStyle}"
                                                  Checked="OnWidgetCategoryChecked" />
-                                    <RadioButton GroupName="widgetcategory" Content="System" Tag="System" Style="{StaticResource SegmentStyle}"
-                                                 Checked="OnWidgetCategoryChecked" />
+                                    <RadioButton x:Name="WidgetSystemCategory" GroupName="widgetcategory" Content="System" Tag="System"
+                                                 Style="{StaticResource SegmentStyle}" Checked="OnWidgetCategoryChecked" />
                                 </local:SegmentTrack>
                             </Grid>
-                            <StackPanel x:Name="WidgetGallery" Spacing="16" />
+                            <StackPanel x:Name="WidgetGallery" Spacing="16" Background="Transparent" Tapped="OnWidgetGalleryTapped" />
                             <TextBlock x:Name="WidgetHint" Style="{StaticResource FootnoteStyle}" Margin="4,8,0,0" Visibility="Collapsed" />
                         </StackPanel>
                     </StackPanel>

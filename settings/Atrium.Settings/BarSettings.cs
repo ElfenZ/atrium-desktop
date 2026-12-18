@@ -139,6 +139,61 @@ internal sealed partial class BarSettings
     // The modules in rows (ControlRows.cs): "layout:id,id,…".
     public List<string> ControlRows { get; set; } = ["wide:stage"];
     public int ControlButtonSize { get; set; } = 56; // a round button's diameter, DIP (56, 64 or 72)
+    public bool MonitorCapsule { get; set; }
+    public string MonitorCapsuleVertical { get; set; } = "bottom";
+    public string MonitorCapsuleCorner { get; set; } = "left";
+    public string MonitorCapsuleDisplayMode { get; set; } = "primary";
+    public string MonitorCapsuleDisplay { get; set; } = "";
+    public double MonitorCapsuleX { get; set; }
+    public double MonitorCapsuleY { get; set; }
+    internal static readonly string[] MonitorMetricIds =
+    [
+        "cpuTemp", "gpuTemp", "cpuFan", "gpuFan", "middleFan", "cpuPower", "gpuPower", "diskRead", "diskWrite",
+        "gpuDedicated", "gpuShared", "cpuLoad", "cpuFrequency", "ramLoad", "gpuLoad", "netDown", "netUp",
+    ];
+    public string MonitorCapsuleNetworkAdapter { get; set; } = "";
+    public string MonitorCapsuleNetworkUnit { get; set; } = "auto";
+    public double MonitorCapsuleFontSize { get; set; } = 12;
+    public double MonitorCapsulePadding { get; set; } = 5;
+    public string MonitorCapsuleHeight { get; set; } = "compact";
+    public string MonitorCapsuleLayout { get; set; } = "inline";
+    public string MonitorCapsuleInk { get; set; } = "taskbar";
+    public int MonitorCapsuleInkColor { get; set; } = 16777215;
+    public bool MonitorCapsuleThresholds { get; set; } = true;
+    public int MonitorCapsuleNormalColor { get; set; } = 11132022;
+    public int MonitorCapsuleWarningColor { get; set; } = 16554087;
+    public int MonitorCapsuleCriticalColor { get; set; } = 16736648;
+    public double MonitorCapsuleLoadWarning { get; set; } = 60;
+    public double MonitorCapsuleLoadCritical { get; set; } = 85;
+    public double MonitorCapsuleTemperatureWarning { get; set; } = 70;
+    public double MonitorCapsuleTemperatureCritical { get; set; } = 85;
+    public double MonitorCapsuleDiskWarning { get; set; } = 2;
+    public double MonitorCapsuleDiskCritical { get; set; } = 8;
+    public double MonitorCapsuleUploadWarning { get; set; } = 1;
+    public double MonitorCapsuleUploadCritical { get; set; } = 2;
+    public double MonitorCapsuleDownloadWarning { get; set; } = 2;
+    public double MonitorCapsuleDownloadCritical { get; set; } = 8;
+    public List<string> MonitorCapsuleLabels { get; set; } = [];
+    public List<string> MonitorCapsuleUnits { get; set; } = [];
+    public int MonitorCapsuleItems { get; set; } = 10367;
+    public string MonitorCapsuleRows { get; set; } = "single";
+    public string MonitorCapsuleRowBreak { get; set; } = "";
+    internal string? MonitorSecondRowStart()
+    {
+        if (MonitorCapsuleRows != "double") return null;
+        string[] enabled = [.. MonitorCapsuleOrder.Where(id =>
+        {
+            int index = Array.IndexOf(MonitorMetricIds, id);
+            return index >= 0 && (MonitorCapsuleItems & (1 << index)) != 0;
+        })];
+        if (enabled.Length < 2) return null;
+        if (MonitorCapsuleRowBreak.Length == 0) return enabled[(enabled.Length + 1) / 2];
+        int start = MonitorCapsuleOrder.IndexOf(MonitorCapsuleRowBreak);
+        string? first = enabled.FirstOrDefault(id => MonitorCapsuleOrder.IndexOf(id) >= start);
+        return first == enabled[0] ? null : first;
+    }
+
+    public List<string> MonitorCapsuleOrder { get; set; } = [.. MonitorMetricIds];
     public string DockDisplayMode { get; set; } = "follow"; // primary | follow | fixed | all
     public double DockDisplayDelay { get; set; } = 450; // milliseconds at another display's bottom edge
     public string DockDisplay { get; set; } = "";
@@ -199,6 +254,7 @@ internal sealed partial class BarSettings
     // Keep in step with DefaultStageExcluded() in native/core/stage_excluded.h.
     public static readonly string[] StageExcludedDefaults = ["snippingtool.exe", "screenclippinghost.exe", "microsoft.screensketch_"];
     public List<string> StageExcluded { get; set; } = [.. StageExcludedDefaults];
+    public bool WidgetAlwaysOnTop { get; set; }
     public string WidgetMaterial { get; set; } = "glass"; // glass (the bar's) | dusk (dimmed glass, white ink) | color (their own faces)
     public string WidgetLocationMode { get; set; } = "auto"; // auto (Windows location) | manual (selected city)
     public string WidgetLocationCountry { get; set; } = "";
@@ -288,6 +344,9 @@ internal sealed partial class BarSettings
         copy.FolderStacks = [.. FolderStacks];
         copy.FolderStackFiles = [.. FolderStackFiles];
         copy.ControlRows = [.. ControlRows];
+        copy.MonitorCapsuleOrder = [.. MonitorCapsuleOrder];
+        copy.MonitorCapsuleLabels = [.. MonitorCapsuleLabels];
+        copy.MonitorCapsuleUnits = [.. MonitorCapsuleUnits];
         copy.MenuBarItems = [.. MenuBarItems];
         copy.MenuBarApps = [.. MenuBarApps];
         return copy;
@@ -347,7 +406,8 @@ internal sealed partial class BarSettings
         StageDragMerge == o.StageDragMerge && StageCloseButton == o.StageCloseButton &&
         StageScrollWrap == o.StageScrollWrap && StageNotFullscreen == o.StageNotFullscreen &&
         StageAvoid == o.StageAvoid &&
-        StageExcluded.SequenceEqual(o.StageExcluded, StringComparer.OrdinalIgnoreCase) && WidgetMaterial == o.WidgetMaterial &&
+        StageExcluded.SequenceEqual(o.StageExcluded, StringComparer.OrdinalIgnoreCase) && WidgetAlwaysOnTop == o.WidgetAlwaysOnTop &&
+        WidgetMaterial == o.WidgetMaterial &&
         WidgetLocationMode == o.WidgetLocationMode && WidgetLocationCountry == o.WidgetLocationCountry &&
         WidgetLocationRegion == o.WidgetLocationRegion && WidgetLocationCity == o.WidgetLocationCity &&
         WidgetLocationCoords == o.WidgetLocationCoords && WidgetLocationTimezone == o.WidgetLocationTimezone &&
@@ -356,6 +416,35 @@ internal sealed partial class BarSettings
         RemoteVisible == o.RemoteVisible && RemoteAuto == o.RemoteAuto && PauseDuringGames == o.PauseDuringGames &&
         WinKeyStart == o.WinKeyStart && WinNumbers == o.WinNumbers &&
         StartOnLogin == o.StartOnLogin && StartupMode == o.StartupMode && AutoUpdate == o.AutoUpdate &&
+        MonitorCapsule == o.MonitorCapsule && MonitorCapsuleCorner == o.MonitorCapsuleCorner &&
+        MonitorCapsuleVertical == o.MonitorCapsuleVertical && MonitorCapsuleDisplayMode == o.MonitorCapsuleDisplayMode &&
+        MonitorCapsuleDisplay == o.MonitorCapsuleDisplay && MonitorCapsuleX == o.MonitorCapsuleX && MonitorCapsuleY == o.MonitorCapsuleY &&
+        MonitorCapsuleItems == o.MonitorCapsuleItems && MonitorCapsuleRows == o.MonitorCapsuleRows &&
+        MonitorCapsuleRowBreak == o.MonitorCapsuleRowBreak &&
+        MonitorCapsuleNetworkAdapter == o.MonitorCapsuleNetworkAdapter && MonitorCapsuleNetworkUnit == o.MonitorCapsuleNetworkUnit &&
+        MonitorCapsuleFontSize == o.MonitorCapsuleFontSize &&
+        MonitorCapsulePadding == o.MonitorCapsulePadding &&
+        MonitorCapsuleHeight == o.MonitorCapsuleHeight &&
+        MonitorCapsuleLayout == o.MonitorCapsuleLayout &&
+        MonitorCapsuleInk == o.MonitorCapsuleInk &&
+        MonitorCapsuleInkColor == o.MonitorCapsuleInkColor &&
+        MonitorCapsuleThresholds == o.MonitorCapsuleThresholds &&
+        MonitorCapsuleNormalColor == o.MonitorCapsuleNormalColor &&
+        MonitorCapsuleWarningColor == o.MonitorCapsuleWarningColor &&
+        MonitorCapsuleCriticalColor == o.MonitorCapsuleCriticalColor &&
+        MonitorCapsuleLoadWarning == o.MonitorCapsuleLoadWarning &&
+        MonitorCapsuleLoadCritical == o.MonitorCapsuleLoadCritical &&
+        MonitorCapsuleTemperatureWarning == o.MonitorCapsuleTemperatureWarning &&
+        MonitorCapsuleTemperatureCritical == o.MonitorCapsuleTemperatureCritical &&
+        MonitorCapsuleDiskWarning == o.MonitorCapsuleDiskWarning &&
+        MonitorCapsuleDiskCritical == o.MonitorCapsuleDiskCritical &&
+        MonitorCapsuleUploadWarning == o.MonitorCapsuleUploadWarning &&
+        MonitorCapsuleUploadCritical == o.MonitorCapsuleUploadCritical &&
+        MonitorCapsuleDownloadWarning == o.MonitorCapsuleDownloadWarning &&
+        MonitorCapsuleDownloadCritical == o.MonitorCapsuleDownloadCritical &&
+        MonitorCapsuleLabels.SequenceEqual(o.MonitorCapsuleLabels) &&
+        MonitorCapsuleUnits.SequenceEqual(o.MonitorCapsuleUnits) &&
+        MonitorCapsuleOrder.SequenceEqual(o.MonitorCapsuleOrder) &&
         DockDisplayMode == o.DockDisplayMode && DockDisplayDelay == o.DockDisplayDelay && DockDisplay == o.DockDisplay && DesktopDisplay == o.DesktopDisplay &&
         TaskbarApps == o.TaskbarApps && TaskbarRightPrimaryOnly == o.TaskbarRightPrimaryOnly &&
         WindowsContextMenu == o.WindowsContextMenu && ClickWindowPicker == o.ClickWindowPicker && TaskbarAppVolume == o.TaskbarAppVolume &&

@@ -530,6 +530,41 @@ void WriteSystemJson(const json::JsonObject& o, const Settings& s)
     WriteStringArrayJson(o, L"menuBarItems", s.menuBarItems);
     WriteStringArrayJson(o, L"controlRows", s.controlRows);
     o.SetNamedValue(L"controlButtonSize", json::JsonValue::CreateNumberValue(s.controlButtonSize));
+    flag(L"monitorCapsule", s.monitorCapsule);
+    str(L"monitorCapsuleCorner", s.monitorCapsuleCorner);
+    str(L"monitorCapsuleVertical", s.monitorCapsuleVertical);
+    str(L"monitorCapsuleDisplayMode", s.monitorCapsuleDisplayMode);
+    str(L"monitorCapsuleDisplay", s.monitorCapsuleDisplay);
+    num(L"monitorCapsuleX", s.monitorCapsuleX);
+    num(L"monitorCapsuleY", s.monitorCapsuleY);
+    num(L"monitorCapsuleItems", s.monitorCapsuleItems);
+    str(L"monitorCapsuleRows", s.monitorCapsuleRows);
+    str(L"monitorCapsuleRowBreak", s.monitorCapsuleRowBreak);
+    WriteStringArrayJson(o, L"monitorCapsuleOrder", s.monitorCapsuleOrder);
+    num(L"monitorCapsuleFontSize", s.monitorCapsuleFontSize);
+    num(L"monitorCapsulePadding", s.monitorCapsulePadding);
+    str(L"monitorCapsuleHeight", s.monitorCapsuleHeight);
+    str(L"monitorCapsuleLayout", s.monitorCapsuleLayout);
+    str(L"monitorCapsuleInk", s.monitorCapsuleInk);
+    num(L"monitorCapsuleInkColor", s.monitorCapsuleInkColor);
+    flag(L"monitorCapsuleThresholds", s.monitorCapsuleThresholds);
+    num(L"monitorCapsuleNormalColor", s.monitorCapsuleNormalColor);
+    num(L"monitorCapsuleWarningColor", s.monitorCapsuleWarningColor);
+    num(L"monitorCapsuleCriticalColor", s.monitorCapsuleCriticalColor);
+    num(L"monitorCapsuleLoadWarning", s.monitorCapsuleLoadWarning);
+    num(L"monitorCapsuleLoadCritical", s.monitorCapsuleLoadCritical);
+    num(L"monitorCapsuleTemperatureWarning", s.monitorCapsuleTemperatureWarning);
+    num(L"monitorCapsuleTemperatureCritical", s.monitorCapsuleTemperatureCritical);
+    num(L"monitorCapsuleDiskWarning", s.monitorCapsuleDiskWarning);
+    num(L"monitorCapsuleDiskCritical", s.monitorCapsuleDiskCritical);
+    num(L"monitorCapsuleUploadWarning", s.monitorCapsuleUploadWarning);
+    num(L"monitorCapsuleUploadCritical", s.monitorCapsuleUploadCritical);
+    num(L"monitorCapsuleDownloadWarning", s.monitorCapsuleDownloadWarning);
+    num(L"monitorCapsuleDownloadCritical", s.monitorCapsuleDownloadCritical);
+    WriteStringArrayJson(o, L"monitorCapsuleLabels", s.monitorCapsuleLabels);
+    WriteStringArrayJson(o, L"monitorCapsuleUnits", s.monitorCapsuleUnits);
+    str(L"monitorCapsuleNetworkAdapter", s.monitorCapsuleNetworkAdapter);
+    str(L"monitorCapsuleNetworkUnit", s.monitorCapsuleNetworkUnit);
     str(L"dockDisplayMode", s.dockDisplayMode);
     num(L"dockDisplayDelay", s.dockDisplayDelay);
     str(L"dockDisplay", s.dockDisplay);
@@ -573,6 +608,7 @@ void WriteSystemJson(const json::JsonObject& o, const Settings& s)
     str(L"widgetDisplayMode", s.widgetDisplayMode);
     flag(L"widgetsOnRight", s.widgetsOnRight);
     str(L"widgetBackdrop", s.widgetBackdrop);
+    flag(L"widgetAlwaysOnTop", s.widgetAlwaysOnTop);
     str(L"widgetMaterial", s.widgetMaterial);
     str(L"widgetLocationMode", s.widgetLocationMode);
     str(L"widgetLocationCountry", s.widgetLocationCountry);
@@ -721,6 +757,108 @@ void Settings::Clamp()
         barEdge = L"bottom";
     if (statusStyle != L"icons")
         statusStyle = L"ring";
+    if (monitorCapsuleCorner != L"right")
+        monitorCapsuleCorner = L"left";
+    if (monitorCapsuleVertical != L"top")
+        monitorCapsuleVertical = L"bottom";
+    if (monitorCapsuleDisplayMode != L"fixed" && monitorCapsuleDisplayMode != L"all")
+        monitorCapsuleDisplayMode = L"primary";
+    c(monitorCapsuleX, 0, 5000, d.monitorCapsuleX);
+    c(monitorCapsuleY, 0, 5000, d.monitorCapsuleY);
+    c(monitorCapsuleItems, 0, 131071, d.monitorCapsuleItems);
+    if (monitorCapsuleRows != L"double")
+        monitorCapsuleRows = L"single";
+    if (std::ranges::find(kMonitorMetrics, monitorCapsuleRowBreak) == std::end(kMonitorMetrics))
+        monitorCapsuleRowBreak.clear();
+    std::vector<std::wstring> monitorOrder;
+    const auto appendMetric = [&](std::wstring_view id) {
+        if (std::ranges::find(kMonitorMetrics, id) != std::end(kMonitorMetrics) && std::ranges::find(monitorOrder, id) == monitorOrder.end())
+            monitorOrder.emplace_back(id);
+    };
+    for (const auto& id : monitorCapsuleOrder)
+        appendMetric(id);
+    for (const auto* id : kMonitorMetrics)
+        appendMetric(id);
+    monitorCapsuleOrder = std::move(monitorOrder);
+    monitorCapsuleItems = std::floor(monitorCapsuleItems);
+    c(monitorCapsuleFontSize, 10, 18, d.monitorCapsuleFontSize);
+    c(monitorCapsulePadding, 2, 14, d.monitorCapsulePadding);
+    if (monitorCapsuleHeight != L"standard" && monitorCapsuleHeight != L"spacious")
+        monitorCapsuleHeight = L"compact";
+    if (monitorCapsuleLayout != L"stacked")
+        monitorCapsuleLayout = L"inline";
+    if (monitorCapsuleInk != L"light" && monitorCapsuleInk != L"dark" && monitorCapsuleInk != L"custom")
+        monitorCapsuleInk = L"taskbar";
+    c(monitorCapsuleInkColor, 0, 16777215, d.monitorCapsuleInkColor);
+    monitorCapsuleInkColor = std::floor(monitorCapsuleInkColor);
+    c(monitorCapsuleNormalColor, 0, 16777215, d.monitorCapsuleNormalColor);
+    monitorCapsuleNormalColor = std::floor(monitorCapsuleNormalColor);
+    c(monitorCapsuleWarningColor, 0, 16777215, d.monitorCapsuleWarningColor);
+    monitorCapsuleWarningColor = std::floor(monitorCapsuleWarningColor);
+    c(monitorCapsuleCriticalColor, 0, 16777215, d.monitorCapsuleCriticalColor);
+    monitorCapsuleCriticalColor = std::floor(monitorCapsuleCriticalColor);
+    c(monitorCapsuleLoadWarning, 0, 100, d.monitorCapsuleLoadWarning);
+    c(monitorCapsuleLoadCritical, 0, 100, d.monitorCapsuleLoadCritical);
+    c(monitorCapsuleTemperatureWarning, 0, 125, d.monitorCapsuleTemperatureWarning);
+    c(monitorCapsuleTemperatureCritical, 0, 125, d.monitorCapsuleTemperatureCritical);
+    c(monitorCapsuleDiskWarning, 0, 10000, d.monitorCapsuleDiskWarning);
+    c(monitorCapsuleDiskCritical, 0, 10000, d.monitorCapsuleDiskCritical);
+    c(monitorCapsuleUploadWarning, 0, 10000, d.monitorCapsuleUploadWarning);
+    c(monitorCapsuleUploadCritical, 0, 10000, d.monitorCapsuleUploadCritical);
+    c(monitorCapsuleDownloadWarning, 0, 10000, d.monitorCapsuleDownloadWarning);
+    c(monitorCapsuleDownloadCritical, 0, 10000, d.monitorCapsuleDownloadCritical);
+    const auto trimOverrides = [](std::vector<std::wstring>& entries) {
+        const auto trim = [](std::wstring_view text, const wchar_t* whitespace) {
+            const auto first = text.find_first_not_of(whitespace);
+            return first == std::wstring_view::npos ? std::wstring_view{} : text.substr(first, text.find_last_not_of(whitespace) - first + 1);
+        };
+        for (auto& entry : entries) {
+            const auto item = trim(entry, L" \t\r\n\v\f");
+            const auto equals = item.find(L'=');
+            if (equals == std::wstring_view::npos) {
+                entry.clear();
+                continue;
+            }
+            const auto id = trim(item.substr(0, equals), L" ");
+            if (std::ranges::find(kMonitorMetrics, id) == std::end(kMonitorMetrics)) {
+                entry.clear();
+                continue;
+            }
+            std::wstring value(item.substr(equals + 1));
+            std::erase_if(value, [](wchar_t c) { return c <= 31 || (c >= 127 && c <= 159); });
+            value = std::wstring(trim(value, L" "));
+            if (value.size() > 24) {
+                value.resize(value[23] >= 0xd800 && value[23] <= 0xdbff ? 23 : 24);
+                value = std::wstring(trim(value, L" "));
+            }
+            entry = value.empty() ? std::wstring{} : std::wstring(id) + L"=" + value;
+        }
+        std::erase(entries, std::wstring{});
+    };
+    trimOverrides(monitorCapsuleLabels);
+    trimOverrides(monitorCapsuleUnits);
+    if (monitorCapsuleLoadWarning >= monitorCapsuleLoadCritical) {
+        monitorCapsuleLoadWarning = d.monitorCapsuleLoadWarning;
+        monitorCapsuleLoadCritical = d.monitorCapsuleLoadCritical;
+    }
+    if (monitorCapsuleTemperatureWarning >= monitorCapsuleTemperatureCritical) {
+        monitorCapsuleTemperatureWarning = d.monitorCapsuleTemperatureWarning;
+        monitorCapsuleTemperatureCritical = d.monitorCapsuleTemperatureCritical;
+    }
+    if (monitorCapsuleDiskWarning >= monitorCapsuleDiskCritical) {
+        monitorCapsuleDiskWarning = d.monitorCapsuleDiskWarning;
+        monitorCapsuleDiskCritical = d.monitorCapsuleDiskCritical;
+    }
+    if (monitorCapsuleUploadWarning >= monitorCapsuleUploadCritical) {
+        monitorCapsuleUploadWarning = d.monitorCapsuleUploadWarning;
+        monitorCapsuleUploadCritical = d.monitorCapsuleUploadCritical;
+    }
+    if (monitorCapsuleDownloadWarning >= monitorCapsuleDownloadCritical) {
+        monitorCapsuleDownloadWarning = d.monitorCapsuleDownloadWarning;
+        monitorCapsuleDownloadCritical = d.monitorCapsuleDownloadCritical;
+    }
+    if (monitorCapsuleNetworkUnit != L"kb" && monitorCapsuleNetworkUnit != L"mb")
+        monitorCapsuleNetworkUnit = L"auto";
     if (startSize != L"small" && startSize != L"medium" && startSize != L"large" && startSize != L"xlarge")
         startSize.clear();
     if (startIcon != L"small" && startIcon != L"medium" && startIcon != L"large" && startIcon != L"xlarge")
@@ -796,6 +934,7 @@ bool Settings::FromJson(const std::wstring& text, const Settings& base, Settings
     };
     str(L"widgetDisplayMode", s.widgetDisplayMode);
     str(L"widgetBackdrop", s.widgetBackdrop);
+    flag(L"widgetAlwaysOnTop", s.widgetAlwaysOnTop);
     str(L"widgetMaterial", s.widgetMaterial);
     str(L"widgetLocationMode", s.widgetLocationMode);
     str(L"widgetLocationCountry", s.widgetLocationCountry);
@@ -829,6 +968,41 @@ bool Settings::FromJson(const std::wstring& text, const Settings& base, Settings
         ReadStringArrayJson(o, L"controlModules", modules);
         s.controlRows = ControlRowsFromModules(std::move(modules));
     }
+    flag(L"monitorCapsule", s.monitorCapsule);
+    str(L"monitorCapsuleCorner", s.monitorCapsuleCorner);
+    str(L"monitorCapsuleVertical", s.monitorCapsuleVertical);
+    str(L"monitorCapsuleDisplayMode", s.monitorCapsuleDisplayMode);
+    str(L"monitorCapsuleDisplay", s.monitorCapsuleDisplay);
+    num(L"monitorCapsuleX", s.monitorCapsuleX);
+    num(L"monitorCapsuleY", s.monitorCapsuleY);
+    num(L"monitorCapsuleItems", s.monitorCapsuleItems);
+    str(L"monitorCapsuleRows", s.monitorCapsuleRows);
+    str(L"monitorCapsuleRowBreak", s.monitorCapsuleRowBreak);
+    ReadStringArrayJson(o, L"monitorCapsuleOrder", s.monitorCapsuleOrder);
+    num(L"monitorCapsuleFontSize", s.monitorCapsuleFontSize);
+    num(L"monitorCapsulePadding", s.monitorCapsulePadding);
+    str(L"monitorCapsuleHeight", s.monitorCapsuleHeight);
+    str(L"monitorCapsuleLayout", s.monitorCapsuleLayout);
+    str(L"monitorCapsuleInk", s.monitorCapsuleInk);
+    num(L"monitorCapsuleInkColor", s.monitorCapsuleInkColor);
+    flag(L"monitorCapsuleThresholds", s.monitorCapsuleThresholds);
+    num(L"monitorCapsuleNormalColor", s.monitorCapsuleNormalColor);
+    num(L"monitorCapsuleWarningColor", s.monitorCapsuleWarningColor);
+    num(L"monitorCapsuleCriticalColor", s.monitorCapsuleCriticalColor);
+    num(L"monitorCapsuleLoadWarning", s.monitorCapsuleLoadWarning);
+    num(L"monitorCapsuleLoadCritical", s.monitorCapsuleLoadCritical);
+    num(L"monitorCapsuleTemperatureWarning", s.monitorCapsuleTemperatureWarning);
+    num(L"monitorCapsuleTemperatureCritical", s.monitorCapsuleTemperatureCritical);
+    num(L"monitorCapsuleDiskWarning", s.monitorCapsuleDiskWarning);
+    num(L"monitorCapsuleDiskCritical", s.monitorCapsuleDiskCritical);
+    num(L"monitorCapsuleUploadWarning", s.monitorCapsuleUploadWarning);
+    num(L"monitorCapsuleUploadCritical", s.monitorCapsuleUploadCritical);
+    num(L"monitorCapsuleDownloadWarning", s.monitorCapsuleDownloadWarning);
+    num(L"monitorCapsuleDownloadCritical", s.monitorCapsuleDownloadCritical);
+    ReadStringArrayJson(o, L"monitorCapsuleLabels", s.monitorCapsuleLabels);
+    ReadStringArrayJson(o, L"monitorCapsuleUnits", s.monitorCapsuleUnits);
+    str(L"monitorCapsuleNetworkAdapter", s.monitorCapsuleNetworkAdapter);
+    str(L"monitorCapsuleNetworkUnit", s.monitorCapsuleNetworkUnit);
     str(L"dockDisplayMode", s.dockDisplayMode);
     num(L"dockDisplayDelay", s.dockDisplayDelay);
     str(L"dockDisplay", s.dockDisplay);

@@ -9,7 +9,6 @@
 #include "shell/radios.h"
 #include "shell/shell_icon.h"
 #include "shell/shell_taskbar.h"
-#include "shell/system_monitor.h"
 #include "shell/tray_model.h"
 
 #include <dwmapi.h>
@@ -26,7 +25,6 @@ namespace {
 
 constexpr UINT_PTR kClockTimer = 0x4D31, kPointerTimer = 0x4D32, kTipTimer = 0x4D33, kRemoveRetryTimer = 0x4D34, kStackTimer = 0x4D35, kNetTimer = 0x4D36;
 constexpr UINT kPointerMs = 50, kRemoveRetryMs = 1000, kStackMs = 1000, kNetMs = 1000;
-constexpr DWORD kSysMonMs = 1000, kSysMonWarmupMs = 250;
 constexpr ULONGLONG kLeaveMs = 450;
 constexpr DWORD kRadioEveryMs = 20000; // Bluetooth turned on or off elsewhere shows within this
 
@@ -94,7 +92,6 @@ MenuBar::~MenuBar()
     HideHoverTip();
     tooltip_.reset();
     StopRadios();
-    StopSysMon();
     net_.SetActive(false);
     weatherSource_.reset();
     appBar_.Release(surface_.Hwnd(), kRemoveRetryTimer, kRemoveRetryMs, true);
@@ -156,6 +153,7 @@ void MenuBar::Apply(bool on, MenuBarStyle style, const std::vector<std::wstring>
         if (!on_ && appBar_.Active())
             UpdateAppBar(false);
         if (on && changed) {
+            RefreshSysMon();
             UpdateSources();
             ApplyBackdrop();
         }
@@ -171,6 +169,7 @@ void MenuBar::Apply(bool on, MenuBarStyle style, const std::vector<std::wstring>
         // A full-screen app coming to the front: the bar steps aside (UpdateShown).
         SyncForegroundHooks();
         clock_ = Clock();
+        RefreshSysMon();
         UpdateSources();
         Place();
         ScheduleClockTimer();
@@ -210,6 +209,7 @@ void MenuBar::Apply(bool on, MenuBarStyle style, const std::vector<std::wstring>
 // The forecast is fetched, and the radios read, only while the owning bar shows their entries.
 void MenuBar::UpdateSources()
 {
+    telemetryDemand_.Set(on_ && (Shows(L"sysmon") || Shows(L"netspeed")));
     if (!ownsSources_)
         return;
     const bool weather = on_ && Shows(L"weather");
@@ -255,27 +255,6 @@ void MenuBar::UpdateSources()
             if (onNetSpeedChanged)
                 onNetSpeedChanged(netSpeed_);
         }
-    }
-    const bool sysmon = on_ && Shows(L"sysmon");
-    if (sysmon && !sysmonThread_.joinable()) {
-        sysMon_ = {};
-        if (MEMORYSTATUSEX ms{sizeof(ms)}; GlobalMemoryStatusEx(&ms))
-            sysMon_.ram = std::clamp(int(ms.dwMemoryLoad), 0, 100);
-        if (onSysMonChanged)
-            onSysMonChanged(sysMon_);
-        sysmonQuit_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-        sysmonThread_ = std::thread([hwnd = surface_.Hwnd(), quit = sysmonQuit_] {
-            SystemMonitor mon;
-            mon.Prime();
-            DWORD waitMs = kSysMonWarmupMs;
-            while (WaitForSingleObject(quit, waitMs) == WAIT_TIMEOUT) {
-                const SystemUsage u = mon.Sample();
-                PostMessageW(hwnd, kMsgSysMon, WPARAM((u.cpuPercent & 0xFF) | ((u.ramPercent & 0xFF) << 8)), LPARAM(u.gpuPercent));
-                waitMs = kSysMonMs;
-            }
-        });
-    } else if (!sysmon) {
-        StopSysMon();
     }
 }
 
@@ -327,16 +306,6 @@ void MenuBar::StopRadios()
     radioThread_.join();
     CloseHandle(radioQuit_);
     radioQuit_ = nullptr;
-}
-
-void MenuBar::StopSysMon()
-{
-    if (!sysmonThread_.joinable())
-        return;
-    SetEvent(sysmonQuit_);
-    sysmonThread_.join();
-    CloseHandle(sysmonQuit_);
-    sysmonQuit_ = nullptr;
 }
 
 void MenuBar::RefreshDisplays()
@@ -793,21 +762,6 @@ bool MenuBar::HandleStateMessage(UINT m, WPARAM w, LPARAM l)
             surface_.Invalidate();
         }
     }
-    if (m == kMsgSysMon) {
-        const MenuBarSysMon next{int(w & 0xFF), int(l), int((w >> 8) & 0xFF)};
-        if (next != sysMon_) {
-            const bool gpuVisChanged = (next.gpu >= 0) != (sysMon_.gpu >= 0);
-            sysMon_ = next;
-            if (onSysMonChanged)
-                onSysMonChanged(sysMon_);
-            if (on_) {
-                if (gpuVisChanged)
-                    Layout();
-                surface_.Invalidate();
-            }
-        }
-        return true;
-    }
     return m == kMsgRadio;
 }
 
@@ -837,7 +791,7 @@ bool MenuBar::Message(UINT m, WPARAM w, LPARAM l, LRESULT& result)
         }
         return false;
     }
-    if (m == kMsgWeather || m == kMsgIcons || m == kMsgRadio || m == kMsgSysMon)
+    if (m == kMsgWeather || m == kMsgIcons || m == kMsgRadio)
         return HandleStateMessage(m, w, l);
     switch (m) {
     case WM_TIMER: return TimerMessage(w);
@@ -882,6 +836,7 @@ bool MenuBar::TimerMessage(WPARAM w)
             UpdateAppBar(true, true);
         UpdateShown();
         GuardStacking();
+        RefreshSysMon();
         return true;
     }
     if (w == kPointerTimer) {
@@ -929,7 +884,7 @@ bool MenuBar::MouseMessage(UINT m, POINT pt)
             TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE, surface_.Hwnd(), 0};
             tracking_ = TrackMouseEvent(&tme) != FALSE;
         }
-        if (const int i = ItemAt(pt); i != hover_) {
+        if (const int i = ItemAt(pt, true); i != hover_) {
             hover_ = i;
             surface_.Invalidate();
             ArmHoverTip();

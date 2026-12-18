@@ -120,6 +120,7 @@ public:
     const std::wstring& DisplayOverride() const { return displayOverride_; }
     HMONITOR TaskMonitor() const { return filterTasks_ ? hmonitor_ : nullptr; }
     HMONITOR Monitor() const { return hmonitor_; }
+    void RestoreAppBarWorkArea(HMONITOR monitor, const RECT& bounds, RECT& work) const { appBar_.RestoreWorkArea(monitor, bounds, work); }
     // A window is about to fill the screen (a maximized one flying back out of Stage Manager's strip): the
     // bar goes now, with it, rather than show again for a moment once it lands. For `ms`, then as usual.
     void ExpectCover(UINT ms);

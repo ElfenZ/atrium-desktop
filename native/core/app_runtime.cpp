@@ -42,6 +42,7 @@
 #include "ui/ime_bubble.h"
 #include "ui/moonrise.h"
 #include "ui/menu_bar.h"
+#include "ui/monitor_capsule.h"
 #include "ui/notifications.h"
 #include "ui/stage_host.h"
 #include "ui/start_menu.h"
@@ -412,6 +413,10 @@ void OpenSystem(const std::wstring& what)
 
 void UpdateStatus()
 {
+    if (g_app.displaysReady)
+        SyncWidgetFullscreen(g_app.displaySettings);
+    if (g_app.displaysReady && std::ranges::none_of(g_app.monitorCapsules, [](const auto& capsule) { return capsule->Visible(); }))
+        SyncMonitorCapsules();
     if (g_app.gamePause.paused)
         return;
     if (g_app.status)
@@ -666,6 +671,10 @@ void InitializeSubsystems(HINSTANCE instance, Settings& settings)
         if (g_app.updates)
             g_app.updates->SetAutoCheck(on);
     });
+    const auto placement = g_app.widgets->CapsulePlacement(settings);
+    auto mirror = settings;
+    if (MirrorCapsuleDisplay(mirror, placement))
+        g_app.server->Modify([&](Settings& target) { MirrorCapsuleDisplay(target, placement); });
     g_app.onRestartStandard = [] {
         if (!CanDeElevateToShell(CurrentPrivilegeMode()))
             return false;
@@ -782,6 +791,7 @@ void ShutdownApp(HANDLE mutex, std::thread& startupThread)
     g_app.winKey.reset(), g_app.imeWatcher.reset(), g_app.status.reset();
     g_app.preview->Close();
     g_app.activeMenuBar = nullptr;
+    g_app.monitorCapsules.clear();
     g_app.secondaryMenuBars.clear();
     g_app.menuBar.reset();
     std::vector<Bar*> stopBars;

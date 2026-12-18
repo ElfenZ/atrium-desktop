@@ -8,6 +8,7 @@
 #include "render/ui_font.h"
 #include "settings.h"
 #include "status.h"
+#include "ui/monitor_capsule.h"
 
 #include <gtest/gtest.h>
 
@@ -293,6 +294,86 @@ protected:
     WarpD2dSurface surface_;
     std::unique_ptr<BarPainter> painter_;
 };
+
+TEST_F(BarPainterRenderTest, MonitorCapsuleUsesOneInkAcrossMixedBackdrop)
+{
+    InitSurface(160, 32);
+    auto* d2d = surface_.d2d.get();
+    Surface window(GetModuleHandleW(nullptr), L"Atrium capsule rendering test", false, 0);
+    Canvas c(window, d2d, 1.f);
+    c.ink = {2, 1, 80, 32, {0, 1}};
+    c.inkDark = 0;
+    c.halo = false;
+    SetMonitorCapsuleInk(c, false);
+    d2d->SetTarget(surface_.target.get());
+    d2d->BeginDraw();
+    d2d->Clear(D2D1::ColorF(0, 0, 0, 0));
+    c.Text(L"Fan", D2D1::RectF(0, 0, 80, 32), 16, c.theme.text);
+    c.Text(L"Fan", D2D1::RectF(80, 0, 160, 32), 16, c.theme.text);
+    ASSERT_TRUE(SUCCEEDED(d2d->EndDraw()));
+    d2d->SetTarget(nullptr);
+    const auto image = ReadbackBgra(gpu_, surface_.texture.get());
+    EXPECT_GT(CountNonZeroAlpha(image, {0, 0, 80, 32}), 20);
+    EXPECT_GT(CountNonZeroAlpha(image, {80, 0, 160, 32}), 20);
+    int differingRgb = 0;
+    for (int y = 0; y < 32; ++y)
+        for (int x = 0; x < 80; ++x) {
+            const auto a = image.At(x, y), b = image.At(x + 80, y);
+            if (a.r != b.r || a.g != b.g || a.b != b.b)
+                ++differingRgb;
+        }
+    EXPECT_EQ(differingRgb, 0);
+}
+
+TEST_F(BarPainterRenderTest, MonitorCapsuleAlignsTextAcrossRows)
+{
+    InitSurface(240, 64);
+    auto* d2d = surface_.d2d.get();
+    Surface window(GetModuleHandleW(nullptr), L"Atrium capsule grid test", false, 0);
+    Canvas c(window, d2d, 1.f);
+    c.halo = false;
+    SetMonitorCapsuleInk(c, false);
+    constexpr float font = 16;
+    const auto measure = [&](const std::wstring& text) { return std::ceil(c.TextWidth(text, font, DWRITE_FONT_WEIGHT_MEDIUM)); };
+    const float valueWidth = MonitorReservedValueWidth(11, {}, L"auto", measure);
+    const MonitorCellWidths widths[]{{std::ceil(c.TextWidth(L"CPU", font)), valueWidth},
+                                     {std::ceil(c.TextWidth(L"RAM", font)), valueWidth},
+                                     {std::ceil(c.TextWidth(L"CPU°", font)), valueWidth}};
+    const auto grid = LayoutMonitorColumns(widths, MonitorRows{2, 2, 2, 1}, false, 5);
+    const auto& col = grid.columns[0];
+    const auto& next = grid.columns[1];
+    d2d->SetTarget(surface_.target.get());
+    d2d->BeginDraw();
+    d2d->Clear(D2D1::ColorF(0, 0, 0, 0));
+    DrawMonitorCell(c, col, 0, 32, font, false, L"CPU", L"90%", c.theme.text, c.theme.text);
+    DrawMonitorCell(c, next, 0, 32, font, false, L"RAM", L"80%", c.theme.text, c.theme.text);
+    // Same leading digit, different length: compare glyph origins without side-bearing differences.
+    DrawMonitorCell(c, col, 32, 32, font, false, L"CPU°", L"9%", c.theme.text, c.theme.text);
+    ASSERT_TRUE(SUCCEEDED(d2d->EndDraw()));
+    d2d->SetTarget(nullptr);
+    const auto image = ReadbackBgra(gpu_, surface_.texture.get());
+    const auto edges = [&](int top, float left, float right) {
+        int first = image.width, last = -1;
+        for (int y = top; y < top + 32; ++y)
+            for (int x = int(left); x < int(std::ceil(right)); ++x)
+                if (image.At(x, y).a) {
+                    first = std::min(first, x);
+                    last = std::max(last, x);
+                }
+        return std::pair{first, last};
+    };
+    const auto label = edges(0, col.left, col.labelRight);
+    const auto value = edges(0, col.valueLeft, col.right);
+    const auto nextLabel = edges(0, next.left, next.labelRight);
+    ASSERT_GE(label.second, label.first);
+    ASSERT_GE(value.second, value.first);
+    ASSERT_GE(nextLabel.second, nextLabel.first);
+    EXPECT_EQ(label.first, edges(32, col.left, col.labelRight).first);
+    EXPECT_EQ(value.first, edges(32, col.valueLeft, col.right).first);
+    EXPECT_GT(value.second, edges(32, col.valueLeft, col.right).second);
+    EXPECT_EQ(col.valueLeft - col.labelRight, 6);
+    EXPECT_GE(nextLabel.first - value.second - 1, 16);
+}
 
 TEST_F(BarPainterRenderTest, StatusInkWeightsControlsAndKeepsThePreviousChoiceNearTheThreshold)
 {

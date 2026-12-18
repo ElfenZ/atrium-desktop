@@ -16,6 +16,7 @@
 #include "settings_server.h"
 #include "shell/app_registration.h"
 #include "shell/system_chrome.h"
+#include "shell/system_telemetry.h"
 #include "shell/task_model.h"
 #include "shell/tray_model.h"
 #include "shell/update_checker.h"
@@ -154,6 +155,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
+    SystemTelemetry::Shared().Stop();
     ShutdownApp(mutex, startupThread);
     return 0;
 }

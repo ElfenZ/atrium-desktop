@@ -86,6 +86,38 @@ internal sealed partial class BarSettings
             ["menuBar"] = MenuBar,
             ["menuBarMonochrome"] = MenuBarMonochrome,
             ["menuBarStyle"] = MenuBarStyle,
+            ["monitorCapsule"] = MonitorCapsule,
+            ["monitorCapsuleCorner"] = MonitorCapsuleCorner,
+            ["monitorCapsuleVertical"] = MonitorCapsuleVertical,
+            ["monitorCapsuleDisplayMode"] = MonitorCapsuleDisplayMode,
+            ["monitorCapsuleDisplay"] = MonitorCapsuleDisplay,
+            ["monitorCapsuleX"] = MonitorCapsuleX,
+            ["monitorCapsuleY"] = MonitorCapsuleY,
+            ["monitorCapsuleItems"] = (double)MonitorCapsuleItems,
+            ["monitorCapsuleNetworkAdapter"] = MonitorCapsuleNetworkAdapter,
+            ["monitorCapsuleNetworkUnit"] = MonitorCapsuleNetworkUnit,
+            ["monitorCapsuleFontSize"] = MonitorCapsuleFontSize,
+            ["monitorCapsulePadding"] = MonitorCapsulePadding,
+            ["monitorCapsuleHeight"] = MonitorCapsuleHeight,
+            ["monitorCapsuleLayout"] = MonitorCapsuleLayout,
+            ["monitorCapsuleInk"] = MonitorCapsuleInk,
+            ["monitorCapsuleInkColor"] = (double)MonitorCapsuleInkColor,
+            ["monitorCapsuleThresholds"] = MonitorCapsuleThresholds,
+            ["monitorCapsuleNormalColor"] = (double)MonitorCapsuleNormalColor,
+            ["monitorCapsuleWarningColor"] = (double)MonitorCapsuleWarningColor,
+            ["monitorCapsuleCriticalColor"] = (double)MonitorCapsuleCriticalColor,
+            ["monitorCapsuleLoadWarning"] = MonitorCapsuleLoadWarning,
+            ["monitorCapsuleLoadCritical"] = MonitorCapsuleLoadCritical,
+            ["monitorCapsuleTemperatureWarning"] = MonitorCapsuleTemperatureWarning,
+            ["monitorCapsuleTemperatureCritical"] = MonitorCapsuleTemperatureCritical,
+            ["monitorCapsuleDiskWarning"] = MonitorCapsuleDiskWarning,
+            ["monitorCapsuleDiskCritical"] = MonitorCapsuleDiskCritical,
+            ["monitorCapsuleUploadWarning"] = MonitorCapsuleUploadWarning,
+            ["monitorCapsuleUploadCritical"] = MonitorCapsuleUploadCritical,
+            ["monitorCapsuleDownloadWarning"] = MonitorCapsuleDownloadWarning,
+            ["monitorCapsuleDownloadCritical"] = MonitorCapsuleDownloadCritical,
+            ["monitorCapsuleRows"] = MonitorCapsuleRows,
+            ["monitorCapsuleRowBreak"] = MonitorCapsuleRowBreak,
             ["dockDisplayMode"] = DockDisplayMode,
             ["dockDisplayDelay"] = DockDisplayDelay,
             ["dockDisplay"] = DockDisplay,
@@ -138,6 +170,7 @@ internal sealed partial class BarSettings
             ["stageCloseButton"] = StageCloseButton,
             ["stageScrollWrap"] = StageScrollWrap,
             ["stageNotFullscreen"] = StageNotFullscreen,
+            ["widgetAlwaysOnTop"] = WidgetAlwaysOnTop,
             ["widgetMaterial"] = WidgetMaterial,
             ["widgetLocationMode"] = WidgetLocationMode,
             ["widgetLocationCountry"] = WidgetLocationCountry,
@@ -173,6 +206,9 @@ internal sealed partial class BarSettings
         o["folderStackFiles"] = ToStringArray(FolderStackFiles);
         o["controlRows"] = ToStringArray(ControlRows);
         o["controlButtonSize"] = (double)ControlButtonSize; // as the other numbers: read back as a double in memory too
+        o["monitorCapsuleOrder"] = ToStringArray(MonitorCapsuleOrder);
+        o["monitorCapsuleLabels"] = ToStringArray(MonitorCapsuleLabels);
+        o["monitorCapsuleUnits"] = ToStringArray(MonitorCapsuleUnits);
         o["menuBarItems"] = ToStringArray(MenuBarItems);
         if (StartSize.Length > 0)
             o["startSize"] = StartSize;
@@ -360,6 +396,7 @@ internal sealed partial class BarSettings
         s.StageNotFullscreen = Flag("stageNotFullscreen", f.StageNotFullscreen);
         s.StageExcluded = ReadStringArray(o, "stageExcluded", f.StageExcluded);
         ReadExtrasJson(o, s, f);
+        s.WidgetAlwaysOnTop = Flag("widgetAlwaysOnTop", f.WidgetAlwaysOnTop);
         string widgetMaterial = Str("widgetMaterial", f.WidgetMaterial);
         s.WidgetMaterial = widgetMaterial is "dusk" or "color" ? widgetMaterial : "glass";
         s.WidgetLocationMode = Str("widgetLocationMode", f.WidgetLocationMode) == "manual" ? "manual" : "auto";
@@ -383,6 +420,65 @@ internal sealed partial class BarSettings
         s.StartOnLogin = Flag("startOnLogin", f.StartOnLogin);
         s.StartupMode = Str("startupMode", f.StartupMode) == "task" ? "task" : "run";
         s.AutoUpdate = Flag("autoUpdate", f.AutoUpdate);
+        s.MonitorCapsule = Flag("monitorCapsule", f.MonitorCapsule);
+        s.MonitorCapsuleVertical = Str("monitorCapsuleVertical", f.MonitorCapsuleVertical) == "top" ? "top" : "bottom";
+        s.MonitorCapsuleCorner = Str("monitorCapsuleCorner", f.MonitorCapsuleCorner) == "right" ? "right" : "left";
+        string monitorDisplayMode = Str("monitorCapsuleDisplayMode", f.MonitorCapsuleDisplayMode);
+        s.MonitorCapsuleDisplayMode = monitorDisplayMode is "fixed" or "all" ? monitorDisplayMode : "primary";
+        s.MonitorCapsuleDisplay = Str("monitorCapsuleDisplay", f.MonitorCapsuleDisplay);
+        s.MonitorCapsuleX = Math.Clamp(Num("monitorCapsuleX", f.MonitorCapsuleX), 0, 5000);
+        s.MonitorCapsuleY = Math.Clamp(Num("monitorCapsuleY", f.MonitorCapsuleY), 0, 5000);
+        s.MonitorCapsuleItems = (int)Math.Clamp(Num("monitorCapsuleItems", f.MonitorCapsuleItems), 0, 131071);
+        s.MonitorCapsuleNetworkAdapter = Str("monitorCapsuleNetworkAdapter", f.MonitorCapsuleNetworkAdapter);
+        string networkUnit = Str("monitorCapsuleNetworkUnit", f.MonitorCapsuleNetworkUnit);
+        s.MonitorCapsuleNetworkUnit = networkUnit is "kb" or "mb" ? networkUnit : "auto";
+        s.MonitorCapsuleFontSize = Math.Clamp(Num("monitorCapsuleFontSize", f.MonitorCapsuleFontSize), 10, 18);
+        s.MonitorCapsulePadding = Math.Clamp(Num("monitorCapsulePadding", f.MonitorCapsulePadding), 2, 14);
+        string monitorCapsuleHeight = Str("monitorCapsuleHeight", f.MonitorCapsuleHeight);
+        s.MonitorCapsuleHeight = monitorCapsuleHeight is "standard" or "spacious" ? monitorCapsuleHeight : "compact";
+        string monitorCapsuleLayout = Str("monitorCapsuleLayout", f.MonitorCapsuleLayout);
+        s.MonitorCapsuleLayout = monitorCapsuleLayout is "stacked" ? monitorCapsuleLayout : "inline";
+        string monitorCapsuleInk = Str("monitorCapsuleInk", f.MonitorCapsuleInk);
+        s.MonitorCapsuleInk = monitorCapsuleInk is "light" or "dark" or "custom" ? monitorCapsuleInk : "taskbar";
+        s.MonitorCapsuleInkColor = (int)Math.Clamp(Num("monitorCapsuleInkColor", f.MonitorCapsuleInkColor), 0, 16777215);
+        s.MonitorCapsuleThresholds = Flag("monitorCapsuleThresholds", f.MonitorCapsuleThresholds);
+        s.MonitorCapsuleNormalColor = (int)Math.Clamp(Num("monitorCapsuleNormalColor", f.MonitorCapsuleNormalColor), 0, 16777215);
+        s.MonitorCapsuleWarningColor = (int)Math.Clamp(Num("monitorCapsuleWarningColor", f.MonitorCapsuleWarningColor), 0, 16777215);
+        s.MonitorCapsuleCriticalColor = (int)Math.Clamp(Num("monitorCapsuleCriticalColor", f.MonitorCapsuleCriticalColor), 0, 16777215);
+        s.MonitorCapsuleLoadWarning = Math.Clamp(Num("monitorCapsuleLoadWarning", f.MonitorCapsuleLoadWarning), 0, 100);
+        s.MonitorCapsuleLoadCritical = Math.Clamp(Num("monitorCapsuleLoadCritical", f.MonitorCapsuleLoadCritical), 0, 100);
+        s.MonitorCapsuleTemperatureWarning = Math.Clamp(Num("monitorCapsuleTemperatureWarning", f.MonitorCapsuleTemperatureWarning), 0, 125);
+        s.MonitorCapsuleTemperatureCritical = Math.Clamp(Num("monitorCapsuleTemperatureCritical", f.MonitorCapsuleTemperatureCritical), 0, 125);
+        s.MonitorCapsuleDiskWarning = Math.Clamp(Num("monitorCapsuleDiskWarning", f.MonitorCapsuleDiskWarning), 0, 10000);
+        s.MonitorCapsuleDiskCritical = Math.Clamp(Num("monitorCapsuleDiskCritical", f.MonitorCapsuleDiskCritical), 0, 10000);
+        s.MonitorCapsuleUploadWarning = Math.Clamp(Num("monitorCapsuleUploadWarning", f.MonitorCapsuleUploadWarning), 0, 10000);
+        s.MonitorCapsuleUploadCritical = Math.Clamp(Num("monitorCapsuleUploadCritical", f.MonitorCapsuleUploadCritical), 0, 10000);
+        s.MonitorCapsuleDownloadWarning = Math.Clamp(Num("monitorCapsuleDownloadWarning", f.MonitorCapsuleDownloadWarning), 0, 10000);
+        s.MonitorCapsuleDownloadCritical = Math.Clamp(Num("monitorCapsuleDownloadCritical", f.MonitorCapsuleDownloadCritical), 0, 10000);
+        s.MonitorCapsuleLabels = MonitorOverrides(ReadStringArray(o, "monitorCapsuleLabels", f.MonitorCapsuleLabels));
+        s.MonitorCapsuleUnits = MonitorOverrides(ReadStringArray(o, "monitorCapsuleUnits", f.MonitorCapsuleUnits));
+        var defaults = new BarSettings();
+        if (s.MonitorCapsuleLoadWarning >= s.MonitorCapsuleLoadCritical)
+            (s.MonitorCapsuleLoadWarning, s.MonitorCapsuleLoadCritical) = (defaults.MonitorCapsuleLoadWarning, defaults.MonitorCapsuleLoadCritical);
+        if (s.MonitorCapsuleTemperatureWarning >= s.MonitorCapsuleTemperatureCritical)
+        {
+            (s.MonitorCapsuleTemperatureWarning, s.MonitorCapsuleTemperatureCritical) =
+                (defaults.MonitorCapsuleTemperatureWarning, defaults.MonitorCapsuleTemperatureCritical);
+        }
+        if (s.MonitorCapsuleDiskWarning >= s.MonitorCapsuleDiskCritical)
+            (s.MonitorCapsuleDiskWarning, s.MonitorCapsuleDiskCritical) = (defaults.MonitorCapsuleDiskWarning, defaults.MonitorCapsuleDiskCritical);
+        if (s.MonitorCapsuleUploadWarning >= s.MonitorCapsuleUploadCritical)
+            (s.MonitorCapsuleUploadWarning, s.MonitorCapsuleUploadCritical) = (defaults.MonitorCapsuleUploadWarning, defaults.MonitorCapsuleUploadCritical);
+        if (s.MonitorCapsuleDownloadWarning >= s.MonitorCapsuleDownloadCritical)
+        {
+            (s.MonitorCapsuleDownloadWarning, s.MonitorCapsuleDownloadCritical) =
+                (defaults.MonitorCapsuleDownloadWarning, defaults.MonitorCapsuleDownloadCritical);
+        }
+        s.MonitorCapsuleRows = Str("monitorCapsuleRows", f.MonitorCapsuleRows) == "double" ? "double" : "single";
+        string rowBreak = Str("monitorCapsuleRowBreak", f.MonitorCapsuleRowBreak);
+        s.MonitorCapsuleRowBreak = MonitorMetricIds.Contains(rowBreak) ? rowBreak : "";
+        s.MonitorCapsuleOrder = [.. ReadStringArray(o, "monitorCapsuleOrder", f.MonitorCapsuleOrder)
+            .Where(id => MonitorMetricIds.Contains(id)).Concat(MonitorMetricIds).Distinct()];
         string mode = Str("dockDisplayMode", f.DockDisplayMode);
         s.DockDisplayMode = mode is "primary" or "fixed" or "all" ? mode : "follow";
         s.DockDisplayDelay = Math.Clamp(Num("dockDisplayDelay", f.DockDisplayDelay), 100, 2000);
@@ -434,6 +530,22 @@ internal sealed partial class BarSettings
         if (s.MenuBarApps.Count > MaxMenuBarApps) s.MenuBarApps.RemoveRange(MaxMenuBarApps, s.MenuBarApps.Count - MaxMenuBarApps);
         s.Clamp();
         return s;
+    }
+
+    private static List<string> MonitorOverrides(List<string> entries)
+    {
+        var result = new List<string>();
+        foreach (string entry in entries)
+        {
+            int equals = entry.IndexOf('=');
+            if (equals < 1) continue;
+            string id = entry[..equals].Trim(' ');
+            if (!MonitorMetricIds.Contains(id)) continue;
+            string value = new string([.. entry[(equals + 1)..].Where(c => !char.IsControl(c))]).Trim(' ');
+            if (value.Length > 24) value = value[..(char.IsHighSurrogate(value[23]) ? 23 : 24)].TrimEnd(' ');
+            if (value.Length > 0) result.Add(id + "=" + value);
+        }
+        return result;
     }
 
     private static List<string> ReadStringArray(JsonObject? o, string key, List<string>? fallback, int maxCount = int.MaxValue)

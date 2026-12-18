@@ -42,7 +42,7 @@ struct Material {
 // What a piece of glass belongs to. Each but Global may have a material of its own
 // (Settings::materials, under kMaterialKeys); without one it takes the global material,
 // as do the popups not named here (notifications, control centre, tray, menus).
-enum class MaterialSurface : uint8_t { Global, Taskbar, Start, Launchpad, Spotlight, Widgets };
+enum class MaterialSurface : uint8_t { Global, Taskbar, Start, Launchpad, Spotlight, Widgets, MonitorCapsule = Widgets };
 inline constexpr size_t kMaterialSurfaces = 6;
 inline constexpr const wchar_t* kMaterialKeys[kMaterialSurfaces] = {
     nullptr, L"materialTaskbar", L"materialStart", L"materialLaunchpad", L"materialSpotlight", L"materialWidgets"};
@@ -154,6 +154,39 @@ struct Settings {
     std::vector<std::wstring> controlRows{L"wide:stage"}; // the control centre's optional modules in rows (control_rows.h)
     int controlButtonSize = 56; // a round button's diameter there, DIP (56, 64 or 72; its row is 72 tall)
     // One Dock, summoned at another display's bottom edge, as on macOS.
+    bool monitorCapsule = false;
+    std::wstring monitorCapsuleCorner = L"left", monitorCapsuleVertical = L"bottom", monitorCapsuleDisplayMode = L"primary", monitorCapsuleDisplay;
+    double monitorCapsuleX = 0, monitorCapsuleY = 0; // inward offsets, DIP
+    inline static constexpr const wchar_t* kMonitorMetrics[]{L"cpuTemp",      L"gpuTemp",  L"cpuFan",    L"gpuFan",       L"middleFan", L"cpuPower",
+                                                             L"gpuPower",     L"diskRead", L"diskWrite", L"gpuDedicated", L"gpuShared", L"cpuLoad",
+                                                             L"cpuFrequency", L"ramLoad",  L"gpuLoad",   L"netDown",      L"netUp"};
+    std::wstring monitorCapsuleNetworkAdapter, monitorCapsuleNetworkUnit = L"auto";
+    double monitorCapsuleFontSize = 12;
+    double monitorCapsulePadding = 5;
+    std::wstring monitorCapsuleHeight = L"compact";
+    std::wstring monitorCapsuleLayout = L"inline";
+    std::wstring monitorCapsuleInk = L"taskbar";
+    double monitorCapsuleInkColor = 16777215;
+    bool monitorCapsuleThresholds = true;
+    double monitorCapsuleNormalColor = 11132022;
+    double monitorCapsuleWarningColor = 16554087;
+    double monitorCapsuleCriticalColor = 16736648;
+    double monitorCapsuleLoadWarning = 60;
+    double monitorCapsuleLoadCritical = 85;
+    double monitorCapsuleTemperatureWarning = 70;
+    double monitorCapsuleTemperatureCritical = 85;
+    double monitorCapsuleDiskWarning = 2;
+    double monitorCapsuleDiskCritical = 8;
+    double monitorCapsuleUploadWarning = 1;
+    double monitorCapsuleUploadCritical = 2;
+    double monitorCapsuleDownloadWarning = 2;
+    double monitorCapsuleDownloadCritical = 8;
+    std::vector<std::wstring> monitorCapsuleLabels;
+    std::vector<std::wstring> monitorCapsuleUnits;
+    double monitorCapsuleItems = 10367; // existing defaults plus CPU load and RAM load
+    std::wstring monitorCapsuleRows = L"single";
+    std::wstring monitorCapsuleRowBreak; // the first reading on the second row (metric id); empty: automatic split
+    std::vector<std::wstring> monitorCapsuleOrder{std::begin(kMonitorMetrics), std::end(kMonitorMetrics)};
     std::wstring dockDisplayMode = L"follow"; // follow (at the active display) | primary | fixed | all
     double dockDisplayDelay = 450;   // milliseconds at another display's bottom edge (100..2000)
     std::wstring dockDisplay;        // fixed display's device-interface ID
@@ -222,6 +255,7 @@ struct Settings {
     std::vector<std::wstring> stageExcluded = DefaultStageExcluded();
     // The widgets' material: glass (the bar's, its ink adapting) | dusk (the glass dimmed, white ink;
     // macOS's dimmed desktop widgets) | color (their own opaque faces, as macOS's full-colour widgets).
+    bool widgetAlwaysOnTop = false;
     std::wstring widgetMaterial = L"glass";
     std::wstring widgetLocationMode = L"auto"; // auto (Windows location) | manual (selected city)
     std::wstring widgetLocationCountry;

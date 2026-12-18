@@ -378,6 +378,22 @@ internal sealed partial class CoreClient : IDisposable
 
     public Task<string?> PreviewAsync(BarSettings s) => Send("preview", s);
 
+    // The monitor capsule page's live values (native/core/settings_server.cpp "monitor-metrics").
+    // `active` keeps the core's sampler running while the page shows and lets it rest afterwards.
+    public async Task<Dictionary<string, double>?> TelemetryAsync(bool active)
+    {
+        var r = await RequestAsync(new JsonObject { ["op"] = "monitor-metrics", ["active"] = active });
+        if (r?["op"]?.GetValue<string>() != "ok" || r["metrics"] is not JsonObject metrics) return null;
+        var values = new Dictionary<string, double>(StringComparer.Ordinal);
+        foreach (var (key, node) in metrics)
+        {
+            if (node is JsonValue value && value.TryGetValue(out double number))
+                values[key] = number;
+        }
+
+        return values;
+    }
+
     private static CommitResult ConnectionLostCommitError() => new(CommitStatus.Error,
         Error: Loc.T("The connection to the core was lost; the save result is not confirmed. Reconnect and check the saved settings."));
 
@@ -559,6 +575,21 @@ internal sealed partial class CoreClient : IDisposable
         var r = await RequestAsync(new JsonObject { ["op"] = "add-widget", ["kind"] = kind, ["size"] = size });
         if (r == null) return Loc.T("Atrium is not running");
         return r["op"]?.GetValue<string>() == "ok" ? null : r["message"]?.GetValue<string>() ?? "error";
+    }
+
+    public async Task<string?> SetMonitorCapsuleAsync(bool visible)
+    {
+        var r = await RequestAsync(new JsonObject { ["op"] = "set-monitor-capsule", ["visible"] = visible });
+        if (r == null) return Loc.T("Atrium is not running");
+        return r["op"]?.GetValue<string>() == "ok" ? null : r["message"]?.GetValue<string>() ?? "error";
+    }
+
+    internal async Task<bool?> MonitorCapsuleTopmostAsync(bool? enabled = null)
+    {
+        var request = new JsonObject { ["op"] = "monitor-capsule-topmost" };
+        if (enabled.HasValue) request["enabled"] = enabled.Value;
+        var reply = await RequestAsync(request);
+        return reply?["op"]?.GetValue<string>() == "ok" ? reply["enabled"]?.GetValue<bool>() : null;
     }
 
     // Launchpad chooses apps for one of the settings' lists (pick-apps: "menubar", "stage", or "dock"); the choice

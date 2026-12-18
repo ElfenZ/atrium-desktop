@@ -125,6 +125,12 @@ target_link_libraries(system_search_probe PRIVATE atrium_core_lib)
 add_executable(taskbar_audio_probe taskbar_audio_probe.cpp)
 target_link_libraries(taskbar_audio_probe PRIVATE atrium_core_lib)
 
+# Offline telemetry regression: no provider, window or resident process.
+add_executable(system_telemetry_tests system_telemetry.cpp)
+target_include_directories(system_telemetry_tests PRIVATE ../core)
+add_test(NAME system_telemetry_tests COMMAND system_telemetry_tests)
+set_tests_properties(system_telemetry_tests PROPERTIES LABELS "unit" TIMEOUT 20)
+
 add_executable(display_settings_tests display_settings.cpp)
 target_link_libraries(display_settings_tests PRIVATE atrium_core_lib GTest::gtest)
 gtest_discover_tests(display_settings_tests

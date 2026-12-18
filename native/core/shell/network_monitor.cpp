@@ -28,16 +28,21 @@ bool Usable(const MIB_IF_ROW2& row)
     return row.InterfaceAndOperStatusFlags.HardwareInterface && !row.InterfaceAndOperStatusFlags.FilterInterface;
 }
 
-template<typename TrafficMap> const MIB_IF_ROW2* PickInterface(const MIB_IF_TABLE2& table, uint64_t currentLuid, const TrafficMap& before, TrafficMap& next)
+template<typename TrafficMap> const MIB_IF_ROW2* PickInterface(const MIB_IF_TABLE2& table, uint64_t currentLuid, const TrafficMap& before, TrafficMap& next,
+                                                               std::wstring_view preferred, bool capsule)
 {
     const MIB_IF_ROW2* busiest = nullptr; // carried the most bytes since the last reading
     const MIB_IF_ROW2* biggest = nullptr; // carried the most since the machine started
+    const MIB_IF_ROW2* fixed = nullptr;
     const MIB_IF_ROW2* shown = nullptr;   // the one the widget shows now
-    uint64_t busiestBytes = 0, biggestBytes = 0;
+    uint64_t busiestBytes = 0, biggestBytes = 0, shownBytes = 0;
     for (ULONG i = 0; i < table.NumEntries; ++i) {
         const MIB_IF_ROW2& row = table.Table[i];
-        if (!Usable(row))
+        if (!Usable(row) || (capsule && (row.OperStatus != IfOperStatusUp || row.Type == IF_TYPE_SOFTWARE_LOOPBACK || row.Type == IF_TYPE_TUNNEL ||
+                                         row.PhysicalMediumType == NdisPhysicalMediumBluetooth)))
             continue;
+        if (!preferred.empty() && preferred == (row.Alias[0] ? row.Alias : row.Description))
+            fixed = &row;
         next[row.InterfaceLuid.Value] = {row.InOctets, row.OutOctets};
         uint64_t moved = 0;
         if (const auto it = before.find(row.InterfaceLuid.Value); it != before.end() && row.InOctets >= it->second.in && row.OutOctets >= it->second.out) {
@@ -47,15 +52,21 @@ template<typename TrafficMap> const MIB_IF_ROW2* PickInterface(const MIB_IF_TABL
             busiestBytes = moved;
             busiest = &row;
         }
-        if (row.InOctets + row.OutOctets > biggestBytes) {
+        if ((capsule && !biggest) || row.InOctets + row.OutOctets > biggestBytes) {
             biggestBytes = row.InOctets + row.OutOctets;
             biggest = &row;
         }
-        if (row.InterfaceLuid.Value == currentLuid)
+        if (row.InterfaceLuid.Value == currentLuid) {
             shown = &row;
+            shownBytes = moved;
+        }
     }
     // The link carrying the traffic now; the one already shown while nothing moved (a widget that
     // jumped from WLAN to a sleeping Ethernet port while idle would be noise); else the busiest ever.
+    if (!preferred.empty())
+        return fixed;
+    if (capsule && shown && PreferCurrentCapsuleAdapter(shownBytes, busiestBytes))
+        return shown;
     return busiest ? busiest : shown ? shown : biggest;
 }
 
@@ -81,10 +92,22 @@ template<typename TrafficMap> void ComputeRates(const MIB_IF_ROW2& pick, const T
 
 } // namespace
 
+void NetworkMonitor::SetPreferred(std::wstring_view alias)
+{
+    if (preferred_ == alias)
+        return;
+    preferred_ = alias;
+    lastMs_ = 0;
+    luid_ = 0;
+    last_.clear();
+}
+
 void NetworkMonitor::Sample()
 {
     if (!active_)
         return;
+    capsuleDown_.reset();
+    capsuleUp_.reset();
     PMIB_IF_TABLE2 table = nullptr;
     if (GetIfTable2(&table) != NO_ERROR || !table)
         return;
@@ -98,7 +121,12 @@ void NetworkMonitor::Sample()
     if (!fresh)
         last_.reserve(table->NumEntries);
 
-    if (const MIB_IF_ROW2* pick = PickInterface(*table, luid_, before, last_)) {
+    if (const MIB_IF_ROW2* pick = PickInterface(*table, luid_, before, last_, preferred_, capsuleSelection_)) {
+        if (const auto prior = before.find(pick->InterfaceLuid.Value); prior != before.end()) {
+            const bool sameAdapter = pick->InterfaceLuid.Value == luid_;
+            capsuleDown_ = CapsuleNetworkRate(true, sameAdapter, dt, prior->second.in, pick->InOctets);
+            capsuleUp_ = CapsuleNetworkRate(true, sameAdapter, dt, prior->second.out, pick->OutOctets);
+        }
         linked_ = true;
         luid_ = pick->InterfaceLuid.Value;
         name_ = pick->Alias[0] ? pick->Alias : pick->Description;
@@ -110,6 +138,7 @@ void NetworkMonitor::Sample()
         name_.clear();
         linkMbps_ = 0;
         down_ = up_ = 0;
+        capsuleDown_ = capsuleUp_ = CapsuleNetworkRate(false, false, 0, 0, 0);
     }
     if (fresh) // a link that is new to the widget, or a silence: the graph starts over
         history_.clear();

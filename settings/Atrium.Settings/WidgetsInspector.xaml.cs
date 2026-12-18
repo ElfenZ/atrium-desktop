@@ -27,6 +27,15 @@ public sealed partial class WidgetsInspector : UserControl
         InitializeComponent();
     }
 
+    internal StackPanel CapsulePanel => MonitorPanel;
+
+    internal void ShowCapsule(bool show)
+    {
+        GeneralPanel.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
+        MonitorPanel.Visibility = show && WidgetsOn ? Visibility.Visible : Visibility.Collapsed;
+        MonitorDisabledHint.Visibility = show && !WidgetsOn ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     internal bool WidgetsOn => WidgetsSwitch.IsOn;
 
     internal void Bind(
@@ -50,6 +59,7 @@ public sealed partial class WidgetsInspector : UserControl
     internal void Load(BarSettings s)
     {
         WidgetsSwitch.IsOn = s.Widgets;
+        TopmostSwitch.IsOn = s.WidgetAlwaysOnTop;
         (s.WidgetsOnRight ? WidgetsRight : WidgetsLeft).IsChecked = true;
         (s.WidgetBackdrop == "wallpaper" ? BackdropWallpaper : BackdropDesktop).IsChecked = true;
         (s.WidgetMaterial switch { "dusk" => MaterialDusk, "color" => MaterialColor, _ => MaterialGlass }).IsChecked = true;
@@ -116,6 +126,13 @@ public sealed partial class WidgetsInspector : UserControl
 
     private void OnLocationButtonClick(object sender, RoutedEventArgs e) =>
         SetLocationPanelOpen(!_locationOpen);
+
+    private void OnTopmostToggled(object sender, RoutedEventArgs e)
+    {
+        if (_settings == null || _isLoading?.Invoke() != false) return;
+        _settings().WidgetAlwaysOnTop = TopmostSwitch.IsOn;
+        _onChanged?.Invoke();
+    }
 
     private void OnWidgetsToggled(object sender, RoutedEventArgs e)
     {

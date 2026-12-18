@@ -152,7 +152,7 @@ public sealed partial class MainWindow : Window, IDisposable
         VisibilityChanged += OnWindowVisibilityChanged;
         _updateMessage = (handle, message, wparam, lparam, id, data) =>
         {
-            if (message == App.OpenPageMessage) { if (wparam.ToUInt64() < (ulong)_mains.Length) SelectPage((int)wparam.ToUInt64()); return IntPtr.Zero; }
+            if (message == App.OpenPageMessage) { if (wparam.ToUInt64() <= App.MonitorCapsuleLink) SelectPage((int)wparam.ToUInt64()); return IntPtr.Zero; }
             if (message == App.CloseForUninstallMessage) { _client.Dispose(); Close(); return IntPtr.Zero; }
             if (message == 0x02E0) UpdateWindowMinimumSize((uint)(wparam.ToUInt64() & 0xFFFF), lparam);
             if (message is 0x007E or 0x02E0 || (message == 0x001A && wparam.ToUInt64() == 0x002F))
@@ -186,6 +186,7 @@ public sealed partial class MainWindow : Window, IDisposable
             _fixedSwatchWorker?.Stop();
             _photoThawTimer?.Stop();
             ++_photoSelection;
+            StopMonitorLive();
             StopTiles();
             StopModules();
         };
@@ -225,7 +226,9 @@ public sealed partial class MainWindow : Window, IDisposable
         MainAbout.VersionLabel.Text = Loc.F("Version {0}", v?.ToString(3) ?? "1.0.0");
         ShowStatus(false);
         // `--page widgets` (the widgets' menu): open on that page.
-        int page = startPage >= 0 ? startPage : App.PageFromArgs(Environment.GetCommandLineArgs()) ?? 0;
+        bool capsule = false;
+        int page = startPage >= 0 ? startPage : App.PageFromArgs(Environment.GetCommandLineArgs(), out capsule) ?? 0;
+        if (capsule) page = App.MonitorCapsuleLink;
         SelectPage(page);
         // Publish the handle only once the page message handler and navigation are ready.
         SetProp(hwnd, App.WindowProp, 1);
@@ -436,6 +439,7 @@ public sealed partial class MainWindow : Window, IDisposable
         TaskbarAppVolumeSwitch.IsOn = CurrentSettings.TaskbarAppVolume;
         TaskbarAppVolumeOptions.Visibility = CurrentSettings.TaskbarAppVolume ? Visibility.Visible : Visibility.Collapsed;
         GenieSwitch.IsOn = CurrentSettings.GenieMinimize;
+        if (_page == 4 && _capsuleSelected) LoadMonitorPage();
         LoadMenuBarPage();
         GenieSpeedRow.Visibility = CurrentSettings.GenieMinimize ? Visibility.Visible : Visibility.Collapsed;
         (CurrentSettings.GenieSpeed switch

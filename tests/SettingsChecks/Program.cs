@@ -36,6 +36,36 @@ Require(parsed.NearEnter == 40 && parsed.NearLeave == 4,
 Require(BarSettings.FromJson(JsonNode.Parse("""{"nearLeave":4}""")!.AsObject(), new()).NearLeave == 4,
     "A partial four-DIP leave update must not be replaced with the default forty-eight.");
 Require(BarSettings.FromJson([], new()).SameAs(new()), "Old files must receive display defaults.");
+var capsule = new BarSettings
+{
+    MonitorCapsule = true,
+    MonitorCapsuleCorner = "right",
+    MonitorCapsuleVertical = "top",
+    WidgetAlwaysOnTop = true,
+    MonitorCapsuleDisplayMode = "fixed",
+    MonitorCapsuleDisplay = "display-2",
+    MonitorCapsuleX = 12.5,
+    MonitorCapsuleY = 20,
+    MonitorCapsuleItems = 513,
+};
+Require(!new BarSettings().MonitorCapsule && BarSettings.FromJson(capsule.ToJson(), new()).SameAs(capsule) &&
+        !new BarSettings().SameAs(capsule), "Capsule settings must be opt-in and survive the managed settings round trip.");
+Require(!new BarSettings().WidgetAlwaysOnTop && BarSettings.FromJson(JsonNode.Parse("""{"widgetAlwaysOnTop":true}""")!.AsObject(), new()).WidgetAlwaysOnTop &&
+        !new BarSettings().SameAs(BarSettings.FromJson(JsonNode.Parse("""{"widgetAlwaysOnTop":true}""")!.AsObject(), new())),
+    "Always-on-top widgets must be opt-in, persisted and mark the settings dirty.");
+var splitCheck = new BarSettings { MonitorCapsuleRows = "double", MonitorCapsuleItems = 31 };
+Require(splitCheck.MonitorSecondRowStart() == "gpuFan", "Five readings put three in the first row");
+splitCheck.MonitorCapsuleItems &= ~(1 << 4);
+Require(splitCheck.MonitorSecondRowStart() == "cpuFan", "Disabling a reading recalculates the automatic split");
+splitCheck.MonitorCapsuleRows = "single";
+Require(splitCheck.MonitorSecondRowStart() == null, "Single row has no split");
+Require(new BarSettings().MonitorCapsuleRowBreak == "", "The capsule's second row starts automatically.");
+var capsuleBreak = capsule.Clone();
+capsuleBreak.MonitorCapsuleRows = "double";
+capsuleBreak.MonitorCapsuleRowBreak = "gpuFan";
+Require(BarSettings.FromJson(capsuleBreak.ToJson(), new()).SameAs(capsuleBreak), "An explicit second-row start must survive a round trip.");
+var capsuleBreakBad = BarSettings.FromJson(JsonNode.Parse("""{"monitorCapsuleRows":"double","monitorCapsuleRowBreak":"bogus"}""")!.AsObject(), new());
+Require(capsuleBreakBad.MonitorCapsuleRowBreak == "", "An unknown reading ID as the second-row start must fall back to the automatic split.");
 var legacySpotlight = BarSettings.FromJson(new JsonObject { ["spotlight"] = false }, new());
 Require(legacySpotlight.SpotlightWsl, "Existing Spotlight configurations should include WSL files in enhanced search by default.");
 Require(!legacySpotlight.Spotlight && legacySpotlight.ShowSpotlight && !legacySpotlight.SpotlightOnTaskbar,
@@ -524,6 +554,24 @@ var cases = new List<(string Label, JsonObject? BaseObj, BarSettings BaseSetting
     ("empty:default", null, new(), new(), null), ("empty:alt", altBase, altBaseSettings, new(), null),
     ("v1:migration", null, new(), JsonNode.Parse("""{"version":1,"notifyListener":false}""")!.AsObject(), null),
     ("v2:no-migration", null, new(), JsonNode.Parse("""{"version":2,"notifyListener":false}""")!.AsObject(), null),
+    ("monitor:invalid-threshold-pair", JsonNode.Parse("""{"monitorCapsuleLoadWarning":30,"monitorCapsuleLoadCritical":40}""")!.AsObject(),
+        BarSettings.FromJson(JsonNode.Parse("""{"monitorCapsuleLoadWarning":30,"monitorCapsuleLoadCritical":40}""")!.AsObject(), new()),
+        JsonNode.Parse("""{"monitorCapsuleLoadWarning":40}""")!.AsObject(), null),
+    ("monitor:override-length", null, new(), JsonNode.Parse("""
+        {"monitorCapsuleLabels":["cpuTemp=  ab\tcd\u0085efghijklmnopqrstuvwxyz  ","cpuFan=  ","gpuFan=12345678901234567890123😀!"],
+         "monitorCapsuleUnits":["cpuTemp=  abcdefghijklmnopqrstuvwxyz  "]}
+        """)!.AsObject(), null),
+    ("monitor:old-order", null, new(),
+        JsonNode.Parse("""{"monitorCapsuleItems":32767,"monitorCapsuleOrder":["cpuLoad","cpuTemp","cpuLoad"]}""")!.AsObject(), null),
+    ("monitor:appearance-and-network", null, new(), JsonNode.Parse("""
+        {"monitorCapsuleItems":131071,"monitorCapsuleOrder":["netUp","cpuLoad","netDown"],"monitorCapsuleRows":"double",
+         "monitorCapsuleLabels":["netUp=TX","cpuLoad="],"monitorCapsuleUnits":["netUp=rate"],"monitorCapsuleNetworkUnit":"mb",
+         "monitorCapsuleLayout":"stacked","monitorCapsuleInk":"custom","monitorCapsuleInkColor":1193046,
+         "monitorCapsuleLoadWarning":80,"monitorCapsuleLoadCritical":70,"monitorCapsuleUploadWarning":1.5,"monitorCapsuleUploadCritical":2.5}
+        """)!.AsObject(), null),
+    ("legacy:capsule-material", null, new(), JsonNode.Parse("""
+        {"materialMonitorCapsule":{"blur":1},"monitorCapsuleMaterial":"color","materialWidgets":{"blur":0.25},"widgetMaterial":"dusk"}
+        """)!.AsObject(), null),
     ("malformed:json", null, new(), null, "{broken"),
 };
 foreach (var (k, node) in schemaKeys)
@@ -706,11 +754,30 @@ for (int i = 0; i < cases.Count; i++)
     if (!JsonEqual(cs, cpp))
         throw new InvalidOperationException($"Differential mismatch [{label}]\nC#:  {cs.ToJsonString()}\nC++: {cpp.ToJsonString()}");
     AssertSchemaCompliance(label, cs, schemaKeys);
+    if (label == "legacy:capsule-material")
+    {
+        Require(!cs.ContainsKey("materialMonitorCapsule") && !cs.ContainsKey("monitorCapsuleMaterial") &&
+                cs["materialWidgets"]?["blur"]?.GetValue<double>() == 0.25 && cs["widgetMaterial"]?.GetValue<string>() == "dusk",
+            "Ignore legacy capsule materials without losing the shared widget material.");
+    }
     if (label == "pins:65") Require(cs["pins"]!.AsArray().Count == 64, "Pins must cap at 64.");
     if (label == "v1:migration") Require(cs["notifyListener"]!.GetValue<bool>(), "v1 migration must keep notifyListener=true.");
     if (label == "v2:no-migration") Require(!cs["notifyListener"]!.GetValue<bool>(), "v2 must apply notifyListener=false.");
 }
 
+string settingsUiDir = Path.Combine(repoRoot!, "settings", "Atrium.Settings");
+string monitorPanel = File.ReadAllText(Path.Combine(settingsUiDir, "MainWindow.MonitorCapsule.cs"));
+string settingsNavigation = File.ReadAllText(Path.Combine(settingsUiDir, "MainWindow.Navigation.cs"));
+Require(!monitorPanel.Contains("AddNavItem(") && settingsNavigation.Contains("page == App.MonitorCapsuleLink"),
+    "The monitor deep link must select the capsule inspector without adding a navigation item.");
+Require(App.PageFromArgs(["--page", "monitor"]) == App.PageFromArgs(["--page", "widgets"]) &&
+    App.PageFromArgs(["--page", "monitor"], out bool capsuleLink) == 4 && capsuleLink,
+    "The monitor link must select the monitor capsule inspector on the Widgets page.");
+var mainXaml = System.Xml.Linq.XDocument.Load(Path.Combine(repoRoot!, "settings", "Atrium.Settings", "MainWindow.xaml"));
+Require(!mainXaml.Descendants().Where(item => item.Name.LocalName == "ListViewItem").Any(item =>
+    (string?)item.Attribute("Tag") == "20" || item.DescendantsAndSelf().Any(element => element.Attributes().Any(attribute =>
+        attribute.Value.Contains("Monitor capsule", StringComparison.OrdinalIgnoreCase)))),
+    "The monitor capsule must not have its own navigation item.");
 string xamlCs = File.ReadAllText(Path.Combine(repoRoot!, "settings", "Atrium.Settings", "MainWindow.xaml.cs"));
 var sliderMatches = SliderRegex().Matches(xamlCs);
 var schemaSliders = schemaKeys.Where(kv => kv.Value!["sliderProp"] != null)

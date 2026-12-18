@@ -23,6 +23,19 @@ namespace atrium {
 
 std::wstring SettingsPipeName();
 
+// The system telemetry the settings app reads for the monitor capsule page's live values. Filled
+// on the UI thread by the host window (WM_ATRIUM_MONITOR_LIVE) so the sampler only runs while the
+// page is visible.
+struct MonitorLiveSnapshot {
+    bool answered = false;
+    std::optional<double> cpuTemperatureCelsius, gpuTemperatureCelsius, nvidiaTemperatureCelsius, cpuFanRpm, gpuFanRpm, middleFanRpm;
+    std::optional<unsigned> nvidiaFanPercent;
+    std::optional<double> packageWatts, gpuWatts, nvidiaWatts;
+    std::optional<double> diskReadBytesPerSecond, diskWriteBytesPerSecond, gpuDedicatedBytes, gpuSharedBytes;
+    std::optional<int> cpuPercent, ramPercent, gpuPercent;
+    std::optional<double> cpuGHz, netDownBytesPerSecond, netUpBytesPerSecond;
+};
+
 class SettingsServer {
 public:
     SettingsServer(HWND host, const Settings& saved, std::wstring pipeName = {}, std::wstring settingsPath = {},
@@ -44,6 +57,9 @@ private:
     void Run();
     void Serve(HANDLE pipe);
     std::string Handle(const std::string& request);
+    // The system telemetry the monitor capsule page shows as live values; `active` keeps the sampler
+    // running while the page is visible and lets it rest afterwards (handled on the UI thread).
+    std::string MonitorMetrics(bool active);
     std::optional<std::string> HandlePick(const std::wstring& op, const winrt::Windows::Data::Json::JsonObject& o);
     void SetCurrent(const Settings& s);
     bool Save(const Settings& s, std::wstring* warning = nullptr, std::wstring* error = nullptr) const;

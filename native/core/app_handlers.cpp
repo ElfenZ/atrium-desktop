@@ -69,7 +69,8 @@ void ShowImeBubble(HWND foreground, const ImeStatus& status)
         return;
     if (FullScreenInFront(monitor))
         return; // nothing is typed over a fullscreen window
-    g_app.ime->Show(status, info.rcWork, int(info.rcMonitor.bottom));
+    const RECT work = CapsuleWorkArea(monitor, info);
+    g_app.ime->Show(status, work, int(work.bottom));
     Log(L"ime: %s (layout %08lX) as the bubble", ImeGlyph(status).c_str(), status.layout);
 }
 
@@ -942,6 +943,19 @@ bool HandleUiAndStatusMessage(HWND h, UINT m, WPARAM w, LPARAM l, LRESULT& resul
         return true;
     case WM_STATUS: HandleStatusMessage(l); return true;
     case WM_TRAY_ICONS: HandleTrayIconsMessage(h, w); return true;
+    case WM_ATRIUM_SET_CAPSULE:
+        if (l == 0) {
+            result = g_app.widgetsOn && g_app.server && g_app.server->Modify([w](Settings& settings) { settings.monitorCapsule = w != 0; });
+        } else if (g_app.widgets) {
+            auto placement = g_app.widgets->CapsulePlacement(g_app.userSettings);
+            if (l == 2 && placement.alwaysOnTop != (w != 0)) {
+                placement.alwaysOnTop = w != 0;
+                g_app.widgets->SetCapsulePlacement(placement);
+                PostMessageW(g_app.host, WM_MONITOR_CAPSULE_REFRESH, 0, 0);
+            }
+            result = placement.alwaysOnTop ? 2 : 1;
+        }
+        return true;
     case WM_ATRIUM_ADD_WIDGET: result = HandleAddWidgetMessage(w, l); return true;
     case WM_ATRIUM_PICK_APPS: PickAppsForSettings(uint64_t(w), PickPurpose(l)); return true;
     case WM_ATRIUM_SETTINGS: ApplySettings(g_app.server->Current()); return true;
@@ -950,7 +964,55 @@ bool HandleUiAndStatusMessage(HWND h, UINT m, WPARAM w, LPARAM l, LRESULT& resul
     case WM_ATRIUM_AGENT_DRAG_LEAVE: HandleAgentDragLeaveMessage(); return true;
     case WM_ATRIUM_AGENT_DROP_FILES: HandleAgentDropFilesMessage(l); return true;
     case WM_LISTENER_ACCESS: ApplyShellSettings(g_app.displaySettings); return true;
-    case WM_GAME_WATCH: SyncGamePause(); return true;
+    case WM_MONITOR_CAPSULE_REFRESH:
+        if (g_app.displaysReady) {
+            SyncMonitorCapsules();
+            SyncWidgetBars();
+        }
+        return true;
+    case WM_ATRIUM_MONITOR_LIVE: {
+        const bool active = w != 0;
+        if (active && !g_app.monitorPageTelemetry) {
+            g_app.monitorPageTelemetry.emplace();
+            g_app.monitorPageTelemetry->Set(true);
+        } else if (!active && g_app.monitorPageTelemetry) {
+            g_app.monitorPageTelemetry.reset();
+        }
+        if (auto* live = reinterpret_cast<MonitorLiveSnapshot*>(l)) {
+            live->answered = true;
+            if (const auto sample = SystemTelemetry::Shared().TryLatest()) {
+                live->cpuTemperatureCelsius = sample->cpuTemperatureCelsius;
+                live->gpuTemperatureCelsius = sample->gpuTemperatureCelsius;
+                live->nvidiaTemperatureCelsius = sample->nvidiaTemperatureCelsius;
+                live->cpuFanRpm = sample->cpuFanRpm;
+                live->gpuFanRpm = sample->gpuFanRpm;
+                live->middleFanRpm = sample->middleFanRpm;
+                live->nvidiaFanPercent = sample->nvidiaFanPercent;
+                live->packageWatts = sample->packageWatts;
+                live->gpuWatts = sample->gpuWatts;
+                live->nvidiaWatts = sample->nvidiaWatts;
+                live->diskReadBytesPerSecond = sample->diskReadBytesPerSecond;
+                live->diskWriteBytesPerSecond = sample->diskWriteBytesPerSecond;
+                live->gpuDedicatedBytes = sample->gpuDedicatedBytes;
+                live->gpuSharedBytes = sample->gpuSharedBytes;
+                live->cpuPercent = sample->cpuPercent;
+                live->ramPercent = sample->ramPercent;
+                live->gpuPercent = sample->gpuPercent;
+                live->cpuGHz = sample->cpuGHz;
+                live->netDownBytesPerSecond = sample->netDownBytesPerSecond;
+                live->netUpBytesPerSecond = sample->netUpBytesPerSecond;
+            }
+        }
+        return true;
+    }
+    case WM_GAME_WATCH:
+        SyncGamePause();
+        if (g_app.displaysReady && w == 1) { // foreground hook
+            SyncMonitorCapsules();
+            SyncWidgetBars();
+            SyncWidgetFullscreen(g_app.displaySettings);
+        }
+        return true;
     case WM_JUMP_LIST_READY: HandleAppMenuJumpListReady(l); return true;
     default: return false;
     }

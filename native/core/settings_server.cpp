@@ -315,6 +315,46 @@ std::optional<std::string> SettingsServer::HandlePick(const std::wstring& op, co
     return std::nullopt;
 }
 
+std::string SettingsServer::MonitorMetrics(bool active)
+{
+    // The telemetry sampler lives on the UI thread: ask the host window there for its last sample.
+    MonitorLiveSnapshot live{};
+    DWORD_PTR result = 0;
+    if (host_ && SendMessageTimeoutW(host_, WM_ATRIUM_MONITOR_LIVE, WPARAM(active ? 1 : 0), LPARAM(&live), SMTO_ABORTIFHUNG, 1500, &result) && live.answered) {
+        json::JsonObject metrics;
+        auto put = [&](const wchar_t* id, std::optional<double> value) {
+            if (value)
+                metrics.SetNamedValue(id, json::JsonValue::CreateNumberValue(*value));
+        };
+        auto number = [](std::optional<int> value) -> std::optional<double> { return value ? std::optional<double>(double(*value)) : std::nullopt; };
+        put(L"cpuTemp", live.cpuTemperatureCelsius);
+        put(L"gpuTemp", live.gpuTemperatureCelsius ? live.gpuTemperatureCelsius : live.nvidiaTemperatureCelsius);
+        put(L"cpuFan", live.cpuFanRpm);
+        put(L"gpuFan", live.gpuFanRpm ? live.gpuFanRpm : number(live.nvidiaFanPercent));
+        put(L"middleFan", live.middleFanRpm);
+        put(L"cpuPower", live.packageWatts);
+        put(L"gpuPower", live.gpuWatts ? live.gpuWatts : live.nvidiaWatts);
+        put(L"diskRead", live.diskReadBytesPerSecond);
+        put(L"diskWrite", live.diskWriteBytesPerSecond);
+        put(L"gpuDedicated", live.gpuDedicatedBytes);
+        put(L"gpuShared", live.gpuSharedBytes);
+        put(L"cpuLoad", number(live.cpuPercent));
+        put(L"cpuFrequency", live.cpuGHz);
+        put(L"ramLoad", number(live.ramPercent));
+        put(L"gpuLoad", number(live.gpuPercent));
+        put(L"netDown", live.netDownBytesPerSecond);
+        put(L"netUp", live.netUpBytesPerSecond);
+        json::JsonObject r;
+        r.SetNamedValue(L"op", json::JsonValue::CreateStringValue(L"ok"));
+        r.SetNamedValue(L"metrics", metrics);
+        return WideToUtf8(std::wstring(r.Stringify()));
+    }
+    json::JsonObject r;
+    r.SetNamedValue(L"op", json::JsonValue::CreateStringValue(L"ok"));
+    r.SetNamedValue(L"metrics", json::JsonObject{});
+    return WideToUtf8(std::wstring(r.Stringify()));
+}
+
 std::string SettingsServer::Handle(const std::string& request)
 {
     json::JsonObject o{nullptr};
@@ -322,6 +362,24 @@ std::string SettingsServer::Handle(const std::string& request)
         return Reply(L"error", L"malformed request");
     std::wstring op(o.GetNamedString(L"op", L""));
 
+    if (op == L"set-monitor-capsule") {
+        if (!host_ || !o.HasKey(L"visible") || o.GetNamedValue(L"visible").ValueType() != json::JsonValueType::Boolean)
+            return Reply(L"error", L"invalid capsule visibility request");
+        DWORD_PTR changed = 0;
+        SendMessageTimeoutW(host_, WM_ATRIUM_SET_CAPSULE, WPARAM(o.GetNamedBoolean(L"visible")), 0, SMTO_ABORTIFHUNG, 3000, &changed);
+        return changed ? Reply(L"ok") : Reply(L"error", L"could not change capsule visibility");
+    }
+    if (op == L"monitor-capsule-topmost") {
+        if (!host_ || (o.HasKey(L"enabled") && o.GetNamedValue(L"enabled").ValueType() != json::JsonValueType::Boolean))
+            return Reply(L"error", L"invalid capsule topmost request");
+        constexpr LPARAM read = 1, write = 2;
+        DWORD_PTR state = 0;
+        SendMessageTimeoutW(host_, WM_ATRIUM_SET_CAPSULE, WPARAM(o.GetNamedBoolean(L"enabled", false)), o.HasKey(L"enabled") ? write : read, SMTO_ABORTIFHUNG,
+                            3000, &state);
+        if (!state)
+            return Reply(L"error", L"could not access capsule placement");
+        return state == 2 ? R"({"op":"ok","enabled":true})" : R"({"op":"ok","enabled":false})";
+    }
     if (op == L"add-widget") {
         // Not a settings change (no txn_: the UI thread may be waiting for it in Modify).
         if (!host_)
@@ -334,6 +392,12 @@ std::string SettingsServer::Handle(const std::string& request)
         DWORD_PTR added = 0;
         SendMessageTimeoutW(host_, WM_ATRIUM_ADD_WIDGET, WPARAM(widgetKind), LPARAM(widgetSize), SMTO_ABORTIFHUNG, 3000, &added);
         return added ? Reply(L"ok") : Reply(L"error", L"no room for another widget");
+    }
+    if (op == L"monitor-metrics") {
+        bool active = true;
+        if (o.HasKey(L"active") && o.GetNamedValue(L"active").ValueType() == json::JsonValueType::Boolean)
+            active = o.GetNamedBoolean(L"active");
+        return MonitorMetrics(active);
     }
     if (std::optional<std::string> reply = HandlePick(op, o))
         return *reply;

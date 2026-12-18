@@ -35,5 +35,10 @@ constexpr UINT WM_GAME_WATCH = WM_APP + 28;      // watched game process exited 
 constexpr UINT WM_JUMP_LIST_READY = WM_APP + 29; // lParam: async jump list payload ready for open GlassMenu
 constexpr UINT WM_OPEN_SETTINGS_QUEUED = WM_APP + 30; // host-owned queue wakeup for LifecycleServer open-settings
 constexpr UINT WM_TOAST_ACTIVATED = WM_APP + 31; // wParam: card ID, lParam: original toast action accepted
+constexpr UINT WM_MONITOR_CAPSULE_REFRESH = WM_APP + 32;
+// SettingsServer::MonitorMetrics asks the UI thread for the telescope's last sample and whether the
+// monitor capsule page is showing (wParam: active, lParam: MonitorLiveSnapshot*). Sent with SendMessageTimeout.
+constexpr UINT WM_ATRIUM_MONITOR_LIVE = WM_APP + 33;
+constexpr UINT WM_ATRIUM_SET_CAPSULE = WM_APP + 34;
 
 } // namespace atrium

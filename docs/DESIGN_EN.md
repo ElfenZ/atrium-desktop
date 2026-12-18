@@ -164,7 +164,7 @@ Atrium has one glass. Bars, popups and widgets share one shader and one paramete
 | Liquid (default) | 0.95 | 0.5 | 30 | 24 | 0.3 | 0.8 | 0.3 | White |
 | Frosted | 0.80 | 1.0 | 6 | 10 | 0.04 | 0.45 | 0.3 | #F5F5FA |
 
-All surfaces inherit the global material by default. The taskbar, start menu, Launchpad, Spotlight and widgets may each override it independently. Before the glass is ready (within the first 300 ms after opening), a panel stands in with a solid colour derived from the tint, then swaps to glass once ready.
+All surfaces inherit the global material by default. The taskbar, start menu, Launchpad, Spotlight and widgets may each override it independently. The monitor capsule follows the widgets’ material. Before the glass is ready (within the first 300 ms after opening), a panel stands in with a solid colour derived from the tint, then swaps to glass once ready.
 
 ### 5 Elevation and Shadows
 
@@ -845,15 +845,25 @@ Dropping on Shelf's grid adds to Shelf (as a reference; the file does not move),
 
 ### 18 Widgets
 
-#### Grid
+#### Free placement
 
-Cell 160, gap 16, padding 16, corner radius 24. Small 160 × 160, Medium 336 × 160, Large 336 × 336 (Medium matches the width of right-hand panels). The left and right halves of the grid anchor to their respective screen edges with a 24 margin. On hover, arc grips appear at both lower corners (6 inside the corner radius, stroke 3.5, Subtext); dragging either side resizes while anchoring the opposite side.
+Small 160 × 160, Medium 336 × 160, Large 336 × 336. Padding 16; corner radius 24. Arc grips appear at both lower corners on hover (6 inside the corner radius, stroke 3.5, Subtext). Drag a grip to resize, using the opposite edge as the anchor.
+
+Widgets follow the pointer and drop on the display under it. Within 12 DIP, align to a neighbor or snap to a 16 DIP gap or the 24 DIP work-area margin. Overlap pushes a widget to the nearest free rectangle; the monitor capsule keeps 8 DIP clearance. The dock and menu bar use their shown rectangles. The work area restores Atrium's own AppBar reservations to the Windows work area and then excludes the Stage Manager strip. Save DIP offsets from its top and the side chosen by `widgetsOnRight`. Convert old grid cells from the original Windows work area. A drop blocked only by a bar or the capsule saves the clamped intended position; a drop blocked by another widget saves the actual landing position. Automatic reflows leave saved coordinates unchanged. Hide a widget if it cannot fit at its full size, then restore it when room returns. Drops, resizing and bar-driven reflows glide over 240 ms using Ease Out; initial placement and display changes do not animate.
+
+Widgets default to the desktop layer. The capsule defaults to topmost and has its own switch. Fullscreen handling is per display; game pause hides all widgets.
+
+#### Monitor capsule
+
+The capsule adapts to its content. It snaps within 12 DIP, stays 8 DIP from safe edges, and Escape cancels dragging. In All displays mode, the screens share an anchor but avoid obstacles independently. The gallery card switches visibility and selects the capsule inspector. The context menu replaces the size commands with Single row and Double row.
 
 #### Material
 
+The monitor capsule shares the widgets’ material, including the resolved glass parameters and the glass, dusk or original-colour mode.
+
 | Material | Specification |
 | --- | --- |
-| Glass | Matches the global material; ink switches with glass luminance |
+| Glass | Uses the resolved Widgets material; ink switches with glass luminance |
 | Dusk | 22% black overlay on glass, ink fixed to white, halo deepened to 50%; accents and charts use white at varying opacities |
 | Colour | Opaque white face, soft outer shadow offset 2 downward, ink #1D1D1F, no halo; accents: red #FF3B30, orange #FF9500, green #34C759, blue #007AFF |
 
@@ -912,6 +922,8 @@ Settings is Atrium's only regular window: a fixed top bar above three columns—
 | Parameter card | White fill, 1-wide stroke, corner radius 24, padding 16, gap 12; contains only a title-and-value row and a slider row |
 | Group card | The control library's grouped list: corner radius 24, row height 56, horizontal padding 16, row dividers aligned with text; empty lists show an empty state |
 | Scrollbar | The control library's scrollbar: a 4-wide capsule, 6 when hovered, visible only while scrolling |
+
+The monitor capsule card in Widgets selects its full inspector. The inspector has 520 DIP of content width when beside the gallery. It folds below the gallery if there is not enough room. Other cards and blank gallery space restore the general inspector.
 
 Settings and the native interface share one definition of every control ([control library](CONTROLS_EN.md)). Supplementary notes for individual options live in tooltips and never occupy row space; notes affecting a whole group or needing to be seen beforehand sit below the group in Footnote Subtext.
 
