@@ -31,19 +31,22 @@ public:
     std::function<RECT()> bellRect; // screen px
     std::function<RECT()> barRect;
     std::function<void(int unread)> onUnread;
+    // A notice stopped being unread (read, cleared, closed or withdrawn): its app's taskbar badge
+    // (a generic Windows-toast badge) is cleared.
+    std::function<void(const Notice&)> onRead;
     std::function<bool(const Notice&)> onActivate; // runs the notice's action
     std::function<bool(const Notice&)> tryToast; // true if the listener will report completion
     void FinishActivation(uint64_t id, bool activated);
+    void CancelToastActivations();
     std::function<IconImage(const Notice&)> resolveIcon; // resolves the sender's app icon for the card
     // True while another of Atrium's panels is open: new cards wait for it to
     // close instead of overlapping it (checked again until then).
     std::function<bool()> held;
     // True while Do Not Disturb is on only to hide the system's banners
     // (Atrium's setting): the cards still pop up then.
-    std::function<bool()> quietIsOurs;
     std::function<void()> onUpdatePopupShown;
 
-    bool Post(Notice n, bool silent = false);
+    bool Post(Notice n, bool silent = false); // Windows toasts always go straight to the center
     void ClearPreparedUpdate();
     void PanelsChanged(); // a panel opened: the cards on screen step aside
     void ToggleCenter(bool expand = false);
@@ -130,8 +133,9 @@ private:
     void Click(Mode mode, const std::wstring& id);
     void Activate(uint64_t id);
     void Remove(uint64_t id);
-    bool MergeOrIgnoreDuplicate(Notice& n);
+    bool MergeOrIgnoreDuplicate(Notice& n, bool& silent);
     void Changed();       // unread count, layout of visible windows
+    void Read(const Notice& n); // fires onRead for a notice going away or being read
     void Layout(Mode mode);
     void LayoutCorner(Mode mode, View& v, size_t shownCount);
     void LayoutAnchored(Mode mode, View& v, size_t shownCount);

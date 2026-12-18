@@ -6,8 +6,13 @@ namespace Atrium.Settings;
 // edit this widget, or open the gallery on its display without changing the selected category.
 internal static class WidgetTarget
 {
+    private const long DisplayTag = 1L << 32;
+
     public static nint FromArgs(string[] args)
     {
+        int screen = Array.IndexOf(args, "--widget-display");
+        if (screen >= 0 && screen + 1 < args.Length && int.TryParse(args[screen + 1], out int display) && display > 0)
+            return (nint)(DisplayTag + display);
         int i = Array.IndexOf(args, "--add-from");
         bool add = i >= 0;
         if (!add) i = Array.IndexOf(args, "--widget");
@@ -15,11 +20,18 @@ internal static class WidgetTarget
         return add ? -(nint)id : (nint)id;
     }
 
+    public static int DisplayNumber(nint target)
+    {
+        long value = target;
+        return value is > DisplayTag and <= DisplayTag + int.MaxValue ? (int)(value - DisplayTag) : 0;
+    }
+
     public static string Id(nint target) => ((uint)Math.Abs((long)target)).ToString("x8");
 }
 
 // A widget on a desktop, as the core keeps it (widgets.json).
-internal sealed record DesktopWidget(string Id, string Kind, string Size, int Col, int Row, string Display, WidgetOptions Options)
+internal sealed record DesktopWidget(string Id, string Kind, string Size, int Col, int Row, string Display,
+    WidgetOptions Options, double? X = null, double? Y = null)
 {
     // Whose forecast file it reads (weather-<id>.json): its own when it has a place of its own.
     public string WeatherOf => Options.Place != null ? Id : "";

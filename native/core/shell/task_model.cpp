@@ -275,9 +275,9 @@ void TaskModel::Impl::OnShellHook(WPARAM code, HWND hwnd)
         root = root ? root : hwnd;
         HWND fg = GetForegroundWindow();
         if (root != fg && root != GetAncestor(fg, GA_ROOTOWNER)) {
-            attention.insert(root);
+            const bool rising = attention.insert(root).second;
             if (onFlash)
-                onFlash(root);
+                onFlash(root, rising);
         }
     }
     MarkDirty(); // window created/destroyed/activated/redrawn
@@ -936,7 +936,7 @@ void TaskModel::SetIconPack(std::shared_ptr<IconPack> pack) { impl_->SetIconPack
 
 void TaskModel::ReloadIcons() { impl_->ReloadIcons(); }
 
-void TaskModel::SetOnFlash(std::function<void(HWND)> onFlash) { impl_->onFlash = std::move(onFlash); }
+void TaskModel::SetOnFlash(std::function<void(HWND, bool)> onFlash) { impl_->onFlash = std::move(onFlash); }
 
 void TaskModel::SetOnForeground(std::function<void(HWND)> onForeground) { impl_->onForeground = std::move(onForeground); }
 void TaskModel::SetOnWindowVisibility(std::function<void(HWND, bool)> callback) { impl_->onWindowVisibility = std::move(callback); }

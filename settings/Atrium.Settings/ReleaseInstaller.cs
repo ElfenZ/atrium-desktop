@@ -17,7 +17,7 @@ internal static class ReleaseInstaller
     internal static string InstallDirectory => Path.GetDirectoryName(CoreClient.CoreExe()
         ?? throw new IOException(Loc.T("Could not find the Atrium program folder.")))!;
     internal static string CacheDirectory => Path.Combine(Path.GetDirectoryName(CoreClient.SettingsPath)!, "Updates",
-        Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(InstallDirectory.ToUpperInvariant())))[..16]);
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(InstallDirectory.ToUpperInvariant())))[..16]);
     private static string StatePath => Path.Combine(CacheDirectory, "ready.json");
     private static string DownloadPath => Path.Combine(CacheDirectory, "download.json");
     private static string WorkDirectory => Path.Combine(CacheDirectory, "package-background");
@@ -67,7 +67,7 @@ internal static class ReleaseInstaller
     internal static Process StartBackgroundDownload(ReleaseInfo release)
     {
         var start = BackgroundStart("--queue-update");
-        start.ArgumentList.Add(Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(JsonSerializer.Serialize(release))));
+        start.ArgumentList.Add(Convert.ToBase64String(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(release))));
         return Process.Start(start) ?? throw new IOException(Loc.T("Could not start the background download. Please try again."));
     }
 
@@ -282,6 +282,7 @@ internal static class ReleaseInstaller
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetNamedPipeServerProcessId(IntPtr pipe, out uint processId);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindow(string cls, string? title);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr GetProp(IntPtr hwnd, string name);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint process);
     [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr hwnd, uint message, UIntPtr wp, IntPtr lp);
 
@@ -335,10 +336,14 @@ internal static class ReleaseInstaller
     {
         string? corePath = CoreClient.CoreExe();
         if (string.IsNullOrEmpty(corePath)) return;
-        string lifecyclePipe = "Atrium.Lifecycle." + Process.GetCurrentProcess().SessionId;
+        using var process = Process.GetCurrentProcess();
+        bool development = CoreClient.Development;
+        string lifecyclePipe = CoreClient.DefaultPipeName("Lifecycle", process.SessionId, development);
         if (TryNotifyReadyViaPipe(lifecyclePipe, corePath)) return;
         IntPtr host = FindWindow("AtriumCoreHost", null);
         if (host == IntPtr.Zero || GetWindowThreadProcessId(host, out uint pid) == 0) return;
+        bool hostDevelopment = GetProp(host, "Atrium.Core.Development") != IntPtr.Zero;
+        if (hostDevelopment != development) return;
         if (string.Equals(CoreClient.TryGetProcessPath((int)pid), corePath, StringComparison.OrdinalIgnoreCase))
             PostMessage(host, 0x8000 + 11, UIntPtr.Zero, IntPtr.Zero);
     }
@@ -363,7 +368,7 @@ internal static class ReleaseInstaller
         string packagedScript = Path.Combine(ready.Directory, "Settings", "Update.ps1");
         string sourceScript = File.Exists(installedScript) ? installedScript : packagedScript;
         // Windows PowerShell 5.1 needs a BOM to read the helper's Chinese messages.
-        File.WriteAllText(script, File.ReadAllText(sourceScript), new System.Text.UTF8Encoding(true));
+        File.WriteAllText(script, File.ReadAllText(sourceScript), new UTF8Encoding(true));
         var start = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System),
             "WindowsPowerShell", "v1.0", "powershell.exe"))
         { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = CacheDirectory };

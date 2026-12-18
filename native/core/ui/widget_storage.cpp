@@ -371,7 +371,8 @@ bool SameWidgetDisplay(const WidgetDisplay& a, const WidgetDisplay& b)
 {
     return a.id == b.id && a.monitor == b.monitor && EqualRect(&a.bounds, &b.bounds) && EqualRect(&a.work, &b.work) && a.primary == b.primary &&
            a.stageSide == b.stageSide && a.barEdge == b.barEdge && a.scale == b.scale && a.menuBar == b.menuBar && a.widgets == b.widgets &&
-           a.onRight == b.onRight;
+           a.onRight == b.onRight && EqualRect(&a.dock, &b.dock) && EqualRect(&a.menuRect, &b.menuRect) && EqualRect(&a.capsule, &b.capsule) &&
+           EqualRect(&a.legacyWork, &b.legacyWork);
 }
 
 bool SameDisplayGeometry(const std::vector<WidgetDisplay>& a, const std::vector<WidgetDisplay>& b)
@@ -432,19 +433,27 @@ bool DesktopWidgets::ParseNames(const std::wstring& kind, const std::wstring& si
 RECT WidgetDisplayWorkArea(const WidgetDisplay& display)
 {
     RECT wa = display.work;
-    RECT bounds = display.bounds;
-    if ((IsRectEmpty(&wa) || IsRectEmpty(&bounds)) && display.monitor) {
+    if (IsRectEmpty(&wa) && display.monitor) {
         MONITORINFO mi{sizeof(mi)};
-        if (GetMonitorInfoW(display.monitor, &mi)) {
-            if (IsRectEmpty(&wa))
-                wa = mi.rcWork;
-            if (IsRectEmpty(&bounds))
-                bounds = mi.rcMonitor;
-        }
+        if (GetMonitorInfoW(display.monitor, &mi))
+            wa = mi.rcWork;
     }
-    if (IsRectEmpty(&bounds))
-        bounds = wa;
     const float s = display.scale > 0.f ? display.scale : PopupScale(wa);
+    const LONG strip = LONG(std::lround(kStageStripW * s));
+    if (display.stageSide < 0)
+        wa.left = std::min(wa.right, wa.left + strip);
+    else if (display.stageSide > 0)
+        wa.right = std::max(wa.left, wa.right - strip);
+    return wa;
+}
+
+RECT WidgetDisplayGridArea(const WidgetDisplay& display)
+{
+    WidgetDisplay legacy = display;
+    legacy.stageSide = 0;
+    RECT wa = WidgetDisplayWorkArea(legacy);
+    const RECT bounds = IsRectEmpty(&display.bounds) ? wa : display.bounds;
+    const float s = WidgetDisplayScale(display);
     if (display.menuBar) {
         const LONG menuH = LONG(std::lround(design::kMenuBarHeight * s));
         wa.top = std::min(wa.bottom, std::max(wa.top, bounds.top + menuH));
@@ -477,14 +486,14 @@ float WidgetDisplayScale(const WidgetDisplay& display)
 
 int WidgetDisplayCols(const WidgetDisplay& display)
 {
-    const RECT wa = WidgetDisplayWorkArea(display);
+    const RECT wa = WidgetDisplayGridArea(display);
     const float s = WidgetDisplayScale(display);
     return std::max(1, int((float(wa.right - wa.left) / s - 2 * kMargin + kWidgetGap) / (kWidgetCell + kWidgetGap)));
 }
 
 int WidgetDisplayRows(const WidgetDisplay& display)
 {
-    const RECT wa = WidgetDisplayWorkArea(display);
+    const RECT wa = WidgetDisplayGridArea(display);
     const float s = WidgetDisplayScale(display);
     return std::max(1, int((float(wa.bottom - wa.top) / s - 2 * kMargin + kWidgetGap) / (kWidgetCell + kWidgetGap)));
 }
@@ -497,13 +506,69 @@ RECT WidgetDisplayCellRect(const WidgetDisplay& display, int col, int row, Widge
     const int maxRow = std::max(0, WidgetDisplayRows(display) - WidgetRows(size));
     col = std::clamp(col, 0, maxCol);
     row = std::clamp(row, 0, maxRow);
-    const RECT wa = WidgetDisplayWorkArea(display);
+    const RECT wa = WidgetDisplayGridArea(display);
     const float s = WidgetDisplayScale(display);
     const float step = kWidgetCell + kWidgetGap;
     const float left = display.onRight ? float(wa.right - wa.left) / s - kMargin - float(col) * step - WidgetWidth(size) : kMargin + float(col) * step;
     const int x = wa.left + int(std::lround(left * s));
     const int y = wa.top + int(std::lround((kMargin + float(row) * step) * s));
     return RECT{x, y, x + int(std::lround(WidgetWidth(size) * s)), y + int(std::lround(WidgetHeight(size) * s))};
+}
+
+WidgetOffset MigrateWidgetCell(const WidgetDisplay& display, int col, int row, WidgetSize size, bool onRight)
+{
+    WidgetDisplay legacy = display;
+    if (!IsRectEmpty(&display.legacyWork))
+        legacy.work = display.legacyWork;
+    legacy.onRight = onRight;
+    return WidgetOffsetForRect(display, WidgetDisplayCellRect(legacy, col, row, size), onRight);
+}
+
+RECT WidgetPositionRect(const WidgetDisplay& display, WidgetOffset offset, WidgetSize size, bool onRight)
+{
+    const double scale = WidgetDisplayScale(display);
+    const RECT work = WidgetDisplayWorkArea(display);
+    const LONG w = std::lround(WidgetWidth(size) * scale), h = std::lround(WidgetHeight(size) * scale);
+    const LONG x = onRight ? work.right - w - std::lround(offset.x * scale) : work.left + std::lround(offset.x * scale);
+    const LONG y = work.top + std::lround(offset.y * scale);
+    return {x, y, x + w, y + h};
+}
+
+WidgetOffset WidgetOffsetForRect(const WidgetDisplay& display, RECT rect, bool onRight)
+{
+    const RECT work = WidgetDisplayWorkArea(display);
+    const double scale = WidgetDisplayScale(display);
+    return {double(onRight ? work.right - rect.right : rect.left - work.left) / scale, double(rect.top - work.top) / scale};
+}
+
+std::vector<RECT> WidgetBarObstacles(const WidgetDisplay& display)
+{
+    std::vector<RECT> obstacles;
+    for (const RECT bar : {display.dock, display.menuRect})
+        if (!IsRectEmpty(&bar))
+            obstacles.push_back(bar);
+    RECT capsule = display.capsule;
+    if (!IsRectEmpty(&capsule)) {
+        const LONG gap = std::lround(kMonitorSafeDip * WidgetDisplayScale(display));
+        InflateRect(&capsule, gap, gap);
+        obstacles.push_back(capsule);
+    }
+    return obstacles;
+}
+
+bool WidgetCellAvoidsBars(const WidgetDisplay& display, int col, int row, WidgetSize size)
+{
+    const RECT cell = WidgetDisplayCellRect(display, col, row, size);
+    const LONG margin = LONG(std::lround(8 * WidgetDisplayScale(display)));
+    for (RECT bar : {display.dock, display.menuRect, display.capsule}) {
+        if (IsRectEmpty(&bar))
+            continue;
+        InflateRect(&bar, margin, margin);
+        RECT overlap{};
+        if (IntersectRect(&overlap, &cell, &bar))
+            return false;
+    }
+    return true;
 }
 
 WidgetContent CopyWidgetContent(const WidgetContent& src)
@@ -525,6 +590,23 @@ WidgetContent CopyWidgetContent(const WidgetContent& src)
     return dst; // its id stays the original's: the copy gets its own
 }
 
+FreeWidgetPlacement MigrateMonitorCapsule(const Settings& legacy)
+{
+    return {{legacy.monitorCapsuleCorner == L"right", legacy.monitorCapsuleVertical == L"top", legacy.monitorCapsuleX, legacy.monitorCapsuleY},
+            legacy.monitorCapsuleDisplayMode,
+            legacy.monitorCapsuleDisplay,
+            true};
+}
+
+bool MirrorCapsuleDisplay(Settings& settings, const FreeWidgetPlacement& placement)
+{
+    if (settings.monitorCapsuleDisplayMode == placement.displayMode && settings.monitorCapsuleDisplay == placement.display)
+        return false;
+    settings.monitorCapsuleDisplayMode = placement.displayMode;
+    settings.monitorCapsuleDisplay = placement.display;
+    return true;
+}
+
 bool ParseWidgetLayoutJson(const std::wstring& text, const std::wstring& desktopDisplayId, WidgetLayoutData& out)
 {
     out = {};
@@ -541,8 +623,21 @@ bool ParseWidgetLayoutJson(const std::wstring& text, const std::wstring& desktop
         if (v.ValueType() != json::JsonValueType::Object)
             continue;
         json::JsonObject e = v.GetObject();
+        const std::wstring kind(e.GetNamedString(L"kind", L""));
+        if (kind == L"monitorCapsule" && e.GetNamedString(L"placement", L"") == L"free") {
+            FreeWidgetPlacement free;
+            free.anchor = {e.GetNamedString(L"corner", L"left") == L"right", e.GetNamedString(L"vertical", L"bottom") == L"top",
+                           std::clamp(e.GetNamedNumber(L"x", 0), 0., 5000.), std::clamp(e.GetNamedNumber(L"y", 0), 0., 5000.)};
+            const auto mode = e.GetNamedString(L"displayMode", L"primary");
+            free.displayMode = mode == L"all" || mode == L"fixed" ? std::wstring(mode) : L"primary";
+            free.display = e.GetNamedString(L"display", L"");
+            free.alwaysOnTop = e.GetNamedBoolean(L"alwaysOnTop", true);
+            if (!out.capsule)
+                out.capsule = std::move(free);
+            continue;
+        }
         WidgetKind k;
-        if (!ParseKind(std::wstring(e.GetNamedString(L"kind", L"")), k))
+        if (!ParseKind(kind, k))
             continue;
         const WidgetSize size = NormalizeWidgetSize(k, ParseSize(std::wstring(e.GetNamedString(L"size", L"small"))));
         std::wstring display(e.GetNamedString(L"display", L""));
@@ -552,7 +647,15 @@ bool ParseWidgetLayoutJson(const std::wstring& text, const std::wstring& desktop
         if (k == WidgetKind::DeskFiles && size != WidgetSize::Large)
             content.text.clear();
         AddUniqueDisplay(out.seededDisplays, display);
-        out.widgets.push_back({k, size, int(e.GetNamedNumber(L"col", 0)), int(e.GetNamedNumber(L"row", 0)), std::move(display), std::move(content)});
+        WidgetRecord record{k,
+                            size,
+                            int(std::clamp(e.GetNamedNumber(L"col", 0), 0., 100000.)),
+                            int(std::clamp(e.GetNamedNumber(L"row", 0), 0., 100000.)),
+                            std::move(display),
+                            std::move(content)};
+        if (e.HasKey(L"x") && e.HasKey(L"y"))
+            record.offset = WidgetOffset{std::clamp(e.GetNamedNumber(L"x", 0), -100000., 100000.), std::clamp(e.GetNamedNumber(L"y", 0), -100000., 100000.)};
+        out.widgets.push_back(std::move(record));
     }
     if (!hasSeededKey)
         AddUniqueDisplay(out.seededDisplays, desktopDisplayId);
@@ -562,8 +665,31 @@ bool ParseWidgetLayoutJson(const std::wstring& text, const std::wstring& desktop
 std::wstring SerializeWidgetLayoutJson(const WidgetLayoutData& data)
 {
     json::JsonArray list;
-    for (const WidgetRecord& w : data.widgets)
-        list.Append(SerializeWidget(w.kind, w.size, w.col, w.row, w.display, w.content));
+    for (const WidgetRecord& w : data.widgets) {
+        auto entry = SerializeWidget(w.kind, w.size, w.col, w.row, w.display, w.content);
+        if (w.offset) {
+            entry.Remove(L"col");
+            entry.Remove(L"row");
+            entry.SetNamedValue(L"x", json::JsonValue::CreateNumberValue(w.offset->x));
+            entry.SetNamedValue(L"y", json::JsonValue::CreateNumberValue(w.offset->y));
+        }
+        list.Append(entry);
+    }
+    if (data.capsule) {
+        const auto& free = *data.capsule;
+        json::JsonObject entry;
+        const auto text = [&](const wchar_t* key, std::wstring_view value) { entry.SetNamedValue(key, json::JsonValue::CreateStringValue(value)); };
+        text(L"kind", L"monitorCapsule");
+        text(L"placement", L"free");
+        text(L"corner", free.anchor.right ? L"right" : L"left");
+        text(L"vertical", free.anchor.top ? L"top" : L"bottom");
+        text(L"displayMode", free.displayMode);
+        text(L"display", free.display);
+        entry.SetNamedValue(L"x", json::JsonValue::CreateNumberValue(free.anchor.x));
+        entry.SetNamedValue(L"y", json::JsonValue::CreateNumberValue(free.anchor.y));
+        entry.SetNamedValue(L"alwaysOnTop", json::JsonValue::CreateBooleanValue(free.alwaysOnTop));
+        list.Append(entry);
+    }
     json::JsonObject o;
     o.SetNamedValue(L"widgets", list);
     std::vector<std::wstring> seeded;
@@ -629,11 +755,21 @@ bool SeedMissingWidgetDisplays(std::vector<WidgetRecord>& widgets, std::vector<s
             changed = true;
             continue;
         }
+        if (std::ranges::any_of(sourceIndices, [&](size_t idx) { return widgets[idx].offset.has_value(); })) {
+            for (size_t idx : sourceIndices) {
+                const WidgetRecord& src = widgets[idx];
+                widgets.push_back({src.kind, src.size, src.col, src.row, d.id, CopyWidgetContent(src.content), src.offset});
+            }
+            seededDisplays.push_back(d.id);
+            changed = true;
+            continue;
+        }
         std::vector<WidgetGridSlot> slots;
         slots.reserve(sourceIndices.size());
         for (size_t idx : sourceIndices)
             slots.push_back({widgets[idx].size, widgets[idx].col, widgets[idx].row, widgets[idx].col, widgets[idx].row, false});
-        RefitWidgetGrid(slots, WidgetDisplayCols(d), WidgetDisplayRows(d));
+        RefitWidgetGrid(slots, WidgetDisplayCols(d), WidgetDisplayRows(d),
+                        [&](int col, int row, WidgetSize size) { return WidgetCellAvoidsBars(d, col, row, size); });
         for (size_t k = 0; k < sourceIndices.size(); ++k) {
             const WidgetRecord& src = widgets[sourceIndices[k]];
             const WidgetGridSlot& slot = slots[k];
@@ -670,7 +806,7 @@ WidgetDropTarget ResolveWidgetDropTarget(const std::vector<WidgetDisplay>& activ
     if (!target)
         return fallback;
 
-    const RECT wa = WidgetDisplayWorkArea(*target);
+    const RECT wa = WidgetDisplayGridArea(*target);
     const float s = WidgetDisplayScale(*target);
     const float step = kWidgetCell + kWidgetGap;
     const float cx = float(droppedRect.left + droppedRect.right) * 0.5f;
@@ -687,7 +823,7 @@ WidgetDropTarget ResolveWidgetDropTarget(const std::vector<WidgetDisplay>& activ
     const int spanC = WidgetCols(size);
     const int spanR = WidgetRows(size);
     auto fits = [&](int c, int r) {
-        if (c < 0 || r < 0 || c + spanC > cols || r + spanR > rows)
+        if (c < 0 || r < 0 || c + spanC > cols || r + spanR > rows || !WidgetCellAvoidsBars(*target, c, r, size))
             return false;
         return std::ranges::none_of(occupied, [&](const WidgetPlacement& o) {
             return o.display == target->id && c < o.col + WidgetCols(o.size) && o.col < c + spanC && r < o.row + WidgetRows(o.size) && o.row < r + spanR;
@@ -723,7 +859,7 @@ void DesktopWidgets::EnsureDisplays()
         return;
     const auto connected = ConnectedDisplays();
     for (const DisplayInfo& d : connected)
-        displays_.push_back({d.id, d.monitor, d.bounds, d.work, d.primary, 0, BarEdge::Bottom, 0.f});
+        displays_.push_back({d.id, d.monitor, d.bounds, d.work, d.primary});
     if (desktopDisplayId_.empty() && !displays_.empty()) {
         auto it = std::ranges::find_if(displays_, [](const WidgetDisplay& d) { return d.primary; });
         desktopDisplayId_ = (it != displays_.end() ? *it : displays_.front()).id;
@@ -771,14 +907,14 @@ void DesktopWidgets::SetDisplays(std::vector<WidgetDisplay> displays, std::wstri
     const bool sameList = displays.size() == displays_.size() && std::ranges::equal(displays, displays_, SameWidgetDisplay);
     if (sameList && desktopDisplayId == desktopDisplayId_ && allDisplays == allDisplays_ && !refresh)
         return;
-    const bool onlyInsetsChanged = !refresh && desktopDisplayId == desktopDisplayId_ && allDisplays == allDisplays_ && SameDisplayGeometry(displays, displays_);
+    const bool glide = !refresh && desktopDisplayId == desktopDisplayId_ && allDisplays == allDisplays_ && SameDisplayGeometry(displays, displays_);
     displays_ = std::move(displays);
     desktopDisplayId_ = std::move(desktopDisplayId);
     allDisplays_ = allDisplays;
     if (!enabled_)
         return;
     const bool seeded = SeedActiveDisplays();
-    RefitToGrid(onlyInsetsChanged);
+    RefitWidgets(glide);
     if (seeded) {
         Build();
         Save();
@@ -786,50 +922,34 @@ void DesktopWidgets::SetDisplays(std::vector<WidgetDisplay> displays, std::wstri
     Restack();
 }
 
-bool DesktopWidgets::Fits(const WidgetDisplay& display, int col, int row, WidgetSize size, const Widget* except) const
+std::vector<RECT> DesktopWidgets::Obstacles(const WidgetDisplay& display, const Widget* except) const
 {
-    if (col < 0 || row < 0 || col + WidgetCols(size) > WidgetDisplayCols(display) || row + WidgetRows(size) > WidgetDisplayRows(display))
-        return false;
-    return std::ranges::none_of(widgets_, [&](const auto& w) {
-        return w.get() != except && w->display == display.id && w->displayActive && !w->overflowHidden && col < w->col + WidgetCols(w->size) &&
-               w->col < col + WidgetCols(size) && row < w->row + WidgetRows(w->size) && w->row < row + WidgetRows(size);
-    });
+    auto obstacles = WidgetBarObstacles(display);
+    AppendWidgetObstacles(display, except, obstacles);
+    return obstacles;
 }
 
-bool DesktopWidgets::FreeCellNear(const WidgetDisplay& display, float col, float row, WidgetSize size, const Widget* except, int& outCol, int& outRow) const
+void DesktopWidgets::AppendWidgetObstacles(const WidgetDisplay& display, const Widget* except, std::vector<RECT>& obstacles) const
 {
-    float best = 1e9f;
-    const int cols = WidgetDisplayCols(display), rows = WidgetDisplayRows(display);
-    for (int r = 0; r < rows; ++r)
-        for (int c = 0; c < cols; ++c) {
-            if (!Fits(display, c, r, size, except))
-                continue;
-            float d = (float(c) - col) * (float(c) - col) + (float(r) - row) * (float(r) - row);
-            if (d < best) {
-                best = d;
-                outCol = c;
-                outRow = r;
-            }
-        }
-    return best < 1e9f;
+    for (const auto& w : widgets_)
+        if (w.get() != except && w->display == display.id && w->displayActive && !w->overflowHidden && !IsRectEmpty(&w->settled))
+            obstacles.push_back(w->settled);
 }
 
-// ---- persistence -------------------------------------------------------------
-
-bool DesktopWidgets::AddLoadedWidget(WidgetKind kind, WidgetSize size, int col, int row, const std::wstring& display, const WidgetContent& content)
+void DesktopWidgets::AddLoadedWidget(const WidgetRecord& record)
 {
-    size = NormalizeWidgetSize(kind, size);
-    Widget& w = Create(kind, size, col, row, display);
-    w.savedCol = col;
-    w.savedRow = row;
-    w.overflowHidden = false;
-    w.displayActive = IsDisplayActive(display);
-    w.content = content;
+    const WidgetSize size = NormalizeWidgetSize(record.kind, record.size);
+    const auto* display = FindDisplay(record.display);
+    Widget& w =
+        Create(record.kind, size,
+               record.offset.value_or(display ? MigrateWidgetCell(*display, record.col, record.row, size, display->onRight) : WidgetOffset{}), record.display);
+    if (!record.offset && !display)
+        w.legacyCell = POINT{record.col, record.row};
+    w.content = record.content;
     if (w.content.id.empty())
         w.content.id = NewWidgetId();
-    if (kind == WidgetKind::DeskFiles && size != WidgetSize::Large)
+    if (w.kind == WidgetKind::DeskFiles && size != WidgetSize::Large)
         w.content.text.clear();
-    return true;
 }
 
 bool DesktopWidgets::LoadFromJson(const std::wstring& text)
@@ -838,21 +958,23 @@ bool DesktopWidgets::LoadFromJson(const std::wstring& text)
     if (!ParseWidgetLayoutJson(text, desktopDisplayId_, data))
         return false;
     seededDisplays_ = std::move(data.seededDisplays);
+    if (data.capsule)
+        capsule_ = std::move(data.capsule);
     for (const WidgetRecord& r : data.widgets)
-        AddLoadedWidget(r.kind, r.size, r.col, r.row, r.display, r.content);
-    RefitToGrid(false);
+        AddLoadedWidget(r);
+    RefitWidgets();
     return true;
 }
 
 void DesktopWidgets::LoadDefaults()
 {
     // First run: a column of widgets at the top left, as macOS starts.
-    AddLoadedWidget(WidgetKind::Clock, WidgetSize::Small, 0, 0, desktopDisplayId_, {});
-    AddLoadedWidget(WidgetKind::Battery, WidgetSize::Small, 1, 0, desktopDisplayId_, {});
-    AddLoadedWidget(WidgetKind::Calendar, WidgetSize::Medium, 0, 1, desktopDisplayId_, {});
-    AddLoadedWidget(WidgetKind::Clock, WidgetSize::Medium, 0, 2, desktopDisplayId_, {});
+    AddLoadedWidget({WidgetKind::Clock, WidgetSize::Small, 0, 0, desktopDisplayId_, {}});
+    AddLoadedWidget({WidgetKind::Battery, WidgetSize::Small, 1, 0, desktopDisplayId_, {}});
+    AddLoadedWidget({WidgetKind::Calendar, WidgetSize::Medium, 0, 1, desktopDisplayId_, {}});
+    AddLoadedWidget({WidgetKind::Clock, WidgetSize::Medium, 0, 2, desktopDisplayId_, {}});
     AddUniqueDisplay(seededDisplays_, desktopDisplayId_);
-    RefitToGrid(false);
+    RefitWidgets();
 }
 
 bool DesktopWidgets::SeedActiveDisplays()
@@ -862,7 +984,8 @@ bool DesktopWidgets::SeedActiveDisplays()
     std::vector<WidgetRecord> records;
     records.reserve(widgets_.size());
     for (const auto& w : widgets_)
-        records.push_back({w->kind, w->size, w->savedCol, w->savedRow, w->display, CopyWidgetContent(w->content)});
+        records.push_back({w->kind, w->size, w->legacyCell ? int(w->legacyCell->x) : 0, w->legacyCell ? int(w->legacyCell->y) : 0, w->display, w->content,
+                           w->legacyCell ? std::nullopt : std::optional{WidgetOffset{w->savedX, w->savedY}}});
     const size_t before = records.size();
     const bool rebound = RebindWidgetDisplays(records, displays_, MonitorIdentity);
     if (!SeedMissingWidgetDisplays(records, seededDisplays_, displays_, desktopDisplayId_, allDisplays_) && !rebound)
@@ -871,7 +994,7 @@ bool DesktopWidgets::SeedActiveDisplays()
         for (size_t i = 0; i < before; ++i)
             widgets_[i]->display = records[i].display;
     for (size_t i = before; i < records.size(); ++i)
-        AddLoadedWidget(records[i].kind, records[i].size, records[i].col, records[i].row, records[i].display, records[i].content);
+        AddLoadedWidget(records[i]);
     return true;
 }
 
@@ -891,7 +1014,7 @@ void DesktopWidgets::Load()
         LoadDefaults();
     const bool seeded = SeedActiveDisplays();
     if (seeded)
-        RefitToGrid(false);
+        RefitWidgets();
     if (seeded || text.find(L"\"id\"") == std::wstring::npos) // saved before the widgets had ids: the settings app needs them
         Save();
 }
@@ -901,10 +1024,57 @@ void DesktopWidgets::Save() const
     WidgetLayoutData data;
     data.widgets.reserve(widgets_.size());
     for (const auto& w : widgets_)
-        data.widgets.push_back({w->kind, w->size, w->savedCol, w->savedRow, w->display, w->content});
+        data.widgets.push_back({w->kind, w->size, w->legacyCell ? int(w->legacyCell->x) : 0, w->legacyCell ? int(w->legacyCell->y) : 0, w->display, w->content,
+                                w->legacyCell ? std::nullopt : std::optional{WidgetOffset{w->savedX, w->savedY}}});
     data.seededDisplays = seededDisplays_;
+    data.capsule = capsule_;
     if (!WriteTextFile(LayoutPath(), SerializeWidgetLayoutJson(data)))
         Log(L"widgets: could not save the layout");
+}
+
+const FreeWidgetPlacement& DesktopWidgets::CapsulePlacement(const Settings& legacy)
+{
+    if (!capsule_) {
+        WidgetLayoutData saved;
+        ParseWidgetLayoutJson(ReadTextFile(LayoutPath()), desktopDisplayId_, saved);
+        if (saved.capsule)
+            capsule_ = std::move(saved.capsule);
+        else {
+            SetCapsulePlacement(MigrateMonitorCapsule(legacy));
+        }
+    }
+    return *capsule_;
+}
+
+void DesktopWidgets::SetCapsulePlacement(FreeWidgetPlacement placement)
+{
+    capsule_ = std::move(placement);
+    if (enabled_) {
+        Save();
+        return;
+    }
+    WidgetLayoutData saved;
+    if (!ParseWidgetLayoutJson(ReadTextFile(LayoutPath()), desktopDisplayId_, saved)) {
+        // Preserve the normal first-run grid defaults when only the capsule has been enabled.
+        EnsureDisplays();
+        LoadDefaults();
+        Save();
+        widgets_.clear();
+        return;
+    }
+    saved.capsule = capsule_;
+    if (!WriteTextFile(LayoutPath(), SerializeWidgetLayoutJson(saved)))
+        Log(L"widgets: could not save capsule placement");
+}
+
+std::vector<RECT> DesktopWidgets::GridRects(HMONITOR monitor) const
+{
+    std::vector<RECT> rects;
+    if (enabled_)
+        for (const auto& w : widgets_)
+            if (const auto* d = FindActiveDisplay(w->display); d && d->monitor == monitor && !w->overflowHidden)
+                rects.push_back(w->settled);
+    return rects;
 }
 
 void DesktopWidgets::SaveSoon() { SetTimer(host_, kSaveTimer, kSaveMs, nullptr); }

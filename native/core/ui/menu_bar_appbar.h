@@ -35,6 +35,11 @@ public:
     int ReservedOn(HMONITOR monitor, BarEdge edge) const { return registered_ && monitor_ == monitor && edge_ == edge ? reserved_ : 0; }
     int Reserved() const { return reserved_; }
     RECT Rect() const { return rect_; }
+    void RestoreWorkArea(HMONITOR monitor, const RECT& bounds, RECT& work) const
+    {
+        if (registered_ && monitor_ == monitor)
+            RestoreOwnAppBarStrip(work, bounds, edge_, rect_);
+    }
 
     void MarkNeedsReRegister()
     {

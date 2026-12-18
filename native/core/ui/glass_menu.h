@@ -7,6 +7,7 @@
 
 #include "motion.h"
 #include "ui/kit.h"
+#include "ui/menu_input.h"
 #include "ui/surface.h"
 
 #include <dwrite.h>
@@ -27,6 +28,7 @@ struct MenuEntry {
     bool disabled = false;
     bool header = false; // a title row (not a choice)
     IconImage icon;
+    bool primaryOnly = false; // destructive commands require a left click or keyboard selection
 };
 
 struct AppMenuExtra {
@@ -46,7 +48,8 @@ public:
 
     // onPick runs after the menu closed, with the chosen entry's id; onClosed
     // runs when it closes either way (after onPick).
-    void Open(std::vector<MenuEntry> entries, POINT at, MenuPlace place, std::function<void(int)> onPick, std::function<void()> onClosed = nullptr);
+    void Open(std::vector<MenuEntry> entries, POINT at, MenuPlace place, std::function<void(int)> onPick, std::function<void()> onClosed = nullptr,
+              const wchar_t* target = L"other");
     // Updates an open menu's entries in place without replaying the popup animation.
     // Returns false if closed, replaced, or while a button press is in flight.
     bool UpdateEntries(uint64_t expectedSessionGen, std::vector<MenuEntry> entries);
@@ -77,6 +80,8 @@ private:
     MenuPlace place_ = MenuPlace::Below;
     uint64_t sessionGen_ = 0;
     int hover_ = -1, pressed_ = -1;
+    MenuButton pressedButton_ = MenuButton::None;
+    const wchar_t* target_ = L"other";
     float scroll_ = 0, contentH_ = 0, viewH_ = 0; // DIP: a menu taller than the work area scrolls
     bool tracking_ = false, icons_ = false, checks_ = false;
     kit::States states_;

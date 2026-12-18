@@ -25,6 +25,8 @@ internal sealed partial class BarSettings
             ["margin"] = Margin,
             ["iconSize"] = IconSize,
             ["iconSpacing"] = IconSpacing,
+            ["statusSpacing"] = StatusSpacing,
+            ["groupSpacing"] = GroupSpacing,
             ["magnify"] = Magnify,
             ["hoverRise"] = HoverRise,
             ["riseNear"] = RiseNear,
@@ -34,6 +36,7 @@ internal sealed partial class BarSettings
             ["showClock"] = ShowClock,
             ["showClockSeconds"] = ShowClockSeconds,
             ["showTray"] = ShowTray,
+            ["mergePinnedTrayTasks"] = MergePinnedTrayTasks,
             ["trayHost"] = TrayHost,
             ["showStart"] = ShowStart,
             ["startTray"] = StartTray,
@@ -70,6 +73,7 @@ internal sealed partial class BarSettings
             ["iconPack"] = IconPack,
             ["showNowPlaying"] = ShowNowPlaying,
             ["nowPlayingShowPaused"] = NowPlayingShowPaused,
+            ["nowPlayingOpenOnHover"] = NowPlayingOpenOnHover,
             ["nowPlayingMotion"] = NowPlayingMotion,
             ["nowPlayingRhythm"] = NowPlayingRhythm,
             ["nowPlayingAppMode"] = NowPlayingAppMode,
@@ -102,6 +106,38 @@ internal sealed partial class BarSettings
             ["menuBarFullscreenHide"] = MenuBarFullscreenHide,
             ["menuBarMonochrome"] = MenuBarMonochrome,
             ["menuBarStyle"] = MenuBarStyle,
+            ["monitorCapsule"] = MonitorCapsule,
+            ["monitorCapsuleCorner"] = MonitorCapsuleCorner,
+            ["monitorCapsuleVertical"] = MonitorCapsuleVertical,
+            ["monitorCapsuleDisplayMode"] = MonitorCapsuleDisplayMode,
+            ["monitorCapsuleDisplay"] = MonitorCapsuleDisplay,
+            ["monitorCapsuleX"] = MonitorCapsuleX,
+            ["monitorCapsuleY"] = MonitorCapsuleY,
+            ["monitorCapsuleItems"] = (double)MonitorCapsuleItems,
+            ["monitorCapsuleNetworkAdapter"] = MonitorCapsuleNetworkAdapter,
+            ["monitorCapsuleNetworkUnit"] = MonitorCapsuleNetworkUnit,
+            ["monitorCapsuleFontSize"] = MonitorCapsuleFontSize,
+            ["monitorCapsulePadding"] = MonitorCapsulePadding,
+            ["monitorCapsuleHeight"] = MonitorCapsuleHeight,
+            ["monitorCapsuleLayout"] = MonitorCapsuleLayout,
+            ["monitorCapsuleInk"] = MonitorCapsuleInk,
+            ["monitorCapsuleInkColor"] = (double)MonitorCapsuleInkColor,
+            ["monitorCapsuleThresholds"] = MonitorCapsuleThresholds,
+            ["monitorCapsuleNormalColor"] = (double)MonitorCapsuleNormalColor,
+            ["monitorCapsuleWarningColor"] = (double)MonitorCapsuleWarningColor,
+            ["monitorCapsuleCriticalColor"] = (double)MonitorCapsuleCriticalColor,
+            ["monitorCapsuleLoadWarning"] = MonitorCapsuleLoadWarning,
+            ["monitorCapsuleLoadCritical"] = MonitorCapsuleLoadCritical,
+            ["monitorCapsuleTemperatureWarning"] = MonitorCapsuleTemperatureWarning,
+            ["monitorCapsuleTemperatureCritical"] = MonitorCapsuleTemperatureCritical,
+            ["monitorCapsuleDiskWarning"] = MonitorCapsuleDiskWarning,
+            ["monitorCapsuleDiskCritical"] = MonitorCapsuleDiskCritical,
+            ["monitorCapsuleUploadWarning"] = MonitorCapsuleUploadWarning,
+            ["monitorCapsuleUploadCritical"] = MonitorCapsuleUploadCritical,
+            ["monitorCapsuleDownloadWarning"] = MonitorCapsuleDownloadWarning,
+            ["monitorCapsuleDownloadCritical"] = MonitorCapsuleDownloadCritical,
+            ["monitorCapsuleRows"] = MonitorCapsuleRows,
+            ["monitorCapsuleRowBreak"] = MonitorCapsuleRowBreak,
             ["dockDisplayMode"] = DockDisplayMode,
             ["dockDisplayDelay"] = DockDisplayDelay,
             ["dockDisplay"] = DockDisplay,
@@ -126,6 +162,7 @@ internal sealed partial class BarSettings
             ["wechatBlockOfficial"] = WeChatBlockOfficial,
             ["wechatReadDb"] = WeChatReadDb,
             ["notifyFeishu"] = NotifyFeishu,
+            ["notifyKiki"] = NotifyKiki,
             ["notifyQQ"] = NotifyQQ,
             ["notifyWeCom"] = NotifyWeCom,
             ["notifyDingTalk"] = NotifyDingTalk,
@@ -154,6 +191,7 @@ internal sealed partial class BarSettings
             ["stageCloseButton"] = StageCloseButton,
             ["stageScrollWrap"] = StageScrollWrap,
             ["stageNotFullscreen"] = StageNotFullscreen,
+            ["widgetAlwaysOnTop"] = WidgetAlwaysOnTop,
             ["widgetMaterial"] = WidgetMaterial,
             ["widgetLocationMode"] = WidgetLocationMode,
             ["widgetLocationCountry"] = WidgetLocationCountry,
@@ -189,6 +227,10 @@ internal sealed partial class BarSettings
         o["folderStackFiles"] = ToStringArray(FolderStackFiles);
         o["controlRows"] = ToStringArray(ControlRows);
         o["controlButtonSize"] = (double)ControlButtonSize; // as the other numbers: read back as a double in memory too
+        o["monitorCapsuleOrder"] = ToStringArray(MonitorCapsuleOrder);
+        o["monitorCapsuleLabels"] = ToStringArray(MonitorCapsuleLabels);
+        o["monitorCapsuleUnits"] = ToStringArray(MonitorCapsuleUnits);
+        o["dockRightOrder"] = ToStringArray(DockRightOrder);
         o["menuBarItems"] = ToStringArray(MenuBarItems);
         if (StartSize.Length > 0)
             o["startSize"] = StartSize;
@@ -198,6 +240,7 @@ internal sealed partial class BarSettings
         if (Displays != null) o["displays"] = DisplaysJson(Displays);
         o["menuBarApps"] = PinsJson(MenuBarApps);
         o["menuBarAppsRunningOnly"] = MenuBarAppsRunningOnly;
+        o["trayPins"] = PinsJson(TrayPins, trayPins: true);
         // Every surface's key, null while it takes the global material (a patch then says so too).
         for (int i = 1; i < MaterialKeys.Length; i++)
             o[MaterialKeys[i]!] = Materials[i] is { } m ? MaterialJson(m) : null;
@@ -302,20 +345,21 @@ internal sealed partial class BarSettings
         return displays;
     }
 
-    private static JsonArray PinsJson(IEnumerable<PinnedApp> pins)
+    private static JsonArray PinsJson(IEnumerable<PinnedApp> pins, bool trayPins = false)
     {
         var a = new JsonArray();
         foreach (var p in pins)
         {
             var pin = new JsonObject { ["name"] = p.Name, ["path"] = p.Path, ["args"] = p.Args, ["aumid"] = p.Aumid };
             if (p.MultipleWindows is bool multiple) pin["multipleWindows"] = multiple;
+            if (trayPins && p.TrayGuid.Length > 0) pin["trayGuid"] = p.TrayGuid;
             a.Add(pin);
         }
         return a;
     }
 
-    // Pins as settings.json keeps them (pins, menuBarApps): entries without a path or an AUMID dropped.
-    private static List<PinnedApp> ReadPins(JsonArray arr)
+    // Only tray pins may use a GUID without a launch path or AUMID.
+    private static List<PinnedApp> ReadPins(JsonArray arr, bool trayPins = false)
     {
         var pins = new List<PinnedApp>();
         foreach (var node in arr)
@@ -323,8 +367,18 @@ internal sealed partial class BarSettings
             if (node is not JsonObject e) continue;
             string PinStr(string k) => e[k] is JsonValue v && v.TryGetValue(out string? x) && x != null ? x : "";
             bool? multiple = e["multipleWindows"] is JsonValue flag && flag.TryGetValue(out bool value) ? value : null;
-            var pin = new PinnedApp(PinStr("name"), PinStr("path"), PinStr("args"), PinStr("aumid"), multiple);
-            if (pin.Path.Length > 0 || pin.Aumid.Length > 0) pins.Add(pin);
+            string trayGuid = "";
+            if (trayPins && e.ContainsKey("trayGuid"))
+            {
+                string storedGuid = PinStr("trayGuid");
+                if (storedGuid.Length != 38 || !Guid.TryParseExact(storedGuid, "B", out var guid) || guid == Guid.Empty) continue;
+                string canonical = guid.ToString("B");
+                // Keep only the canonical lowercase B form; do not normalize persisted input.
+                if (!string.Equals(storedGuid, canonical, StringComparison.Ordinal)) continue;
+                trayGuid = canonical;
+            }
+            var pin = new PinnedApp(PinStr("name"), PinStr("path"), PinStr("args"), PinStr("aumid"), multiple, trayGuid);
+            if (pin.Path.Length > 0 || pin.Aumid.Length > 0 || trayGuid.Length > 0) pins.Add(pin);
         }
         return pins;
     }
@@ -351,6 +405,8 @@ internal sealed partial class BarSettings
         s.Margin = Math.Clamp(Num("margin", f.Margin), 0, 400);
         s.IconSize = Math.Clamp(Num("iconSize", f.IconSize), 16, 64);
         s.IconSpacing = Math.Clamp(Num("iconSpacing", f.IconSpacing), 2, 40);
+        s.GroupSpacing = Math.Clamp(Num("groupSpacing", f.GroupSpacing), 0, 40);
+        s.StatusSpacing = Math.Clamp(Num("statusSpacing", f.StatusSpacing), 0, 40);
         s.Magnify = Math.Clamp(Num("magnify", f.Magnify), 1, 2);
         s.Tint = (TryReadTint(o, out uint tint) ? tint : f.Tint) & 0xFFFFFFu;
         ReadMaterialsJson(o, s, f); // after the global material: theirs start from it
@@ -364,6 +420,7 @@ internal sealed partial class BarSettings
         s.ShowClock = Flag("showClock", f.ShowClock);
         s.ShowClockSeconds = Flag("showClockSeconds", f.ShowClockSeconds);
         s.ShowTray = Flag("showTray", f.ShowTray);
+        s.MergePinnedTrayTasks = Flag("mergePinnedTrayTasks", f.MergePinnedTrayTasks);
         s.TrayHost = Flag("trayHost", f.TrayHost);
         s.ShowStart = Flag("showStart", f.ShowStart);
         s.StartTray = Flag("startTray", f.StartTray);
@@ -395,6 +452,7 @@ internal sealed partial class BarSettings
         s.WeChatBlockOfficial = Flag("wechatBlockOfficial", f.WeChatBlockOfficial);
         s.WeChatReadDb = Flag("wechatReadDb", f.WeChatReadDb);
         s.NotifyFeishu = Flag("notifyFeishu", f.NotifyFeishu);
+        s.NotifyKiki = Flag("notifyKiki", f.NotifyKiki);
         s.NotifyQQ = Flag("notifyQQ", f.NotifyQQ);
         s.NotifyWeCom = Flag("notifyWeCom", f.NotifyWeCom);
         s.NotifyDingTalk = Flag("notifyDingTalk", f.NotifyDingTalk);
@@ -429,6 +487,7 @@ internal sealed partial class BarSettings
         s.StageNotFullscreen = Flag("stageNotFullscreen", f.StageNotFullscreen);
         s.StageExcluded = ReadStringArray(o, "stageExcluded", f.StageExcluded);
         ReadExtrasJson(o, s, f);
+        s.WidgetAlwaysOnTop = Flag("widgetAlwaysOnTop", f.WidgetAlwaysOnTop);
         string widgetMaterial = Str("widgetMaterial", f.WidgetMaterial);
         s.WidgetMaterial = widgetMaterial is "dusk" or "color" ? widgetMaterial : "glass";
         s.WidgetLocationMode = Str("widgetLocationMode", f.WidgetLocationMode) == "manual" ? "manual" : "auto";
@@ -452,6 +511,65 @@ internal sealed partial class BarSettings
         s.StartOnLogin = Flag("startOnLogin", f.StartOnLogin);
         s.StartupMode = Str("startupMode", f.StartupMode) == "task" ? "task" : "run";
         s.AutoUpdate = Flag("autoUpdate", f.AutoUpdate);
+        s.MonitorCapsule = Flag("monitorCapsule", f.MonitorCapsule);
+        s.MonitorCapsuleVertical = Str("monitorCapsuleVertical", f.MonitorCapsuleVertical) == "top" ? "top" : "bottom";
+        s.MonitorCapsuleCorner = Str("monitorCapsuleCorner", f.MonitorCapsuleCorner) == "right" ? "right" : "left";
+        string monitorDisplayMode = Str("monitorCapsuleDisplayMode", f.MonitorCapsuleDisplayMode);
+        s.MonitorCapsuleDisplayMode = monitorDisplayMode is "fixed" or "all" ? monitorDisplayMode : "primary";
+        s.MonitorCapsuleDisplay = Str("monitorCapsuleDisplay", f.MonitorCapsuleDisplay);
+        s.MonitorCapsuleX = Math.Clamp(Num("monitorCapsuleX", f.MonitorCapsuleX), 0, 5000);
+        s.MonitorCapsuleY = Math.Clamp(Num("monitorCapsuleY", f.MonitorCapsuleY), 0, 5000);
+        s.MonitorCapsuleItems = (int)Math.Clamp(Num("monitorCapsuleItems", f.MonitorCapsuleItems), 0, 131071);
+        s.MonitorCapsuleNetworkAdapter = Str("monitorCapsuleNetworkAdapter", f.MonitorCapsuleNetworkAdapter);
+        string networkUnit = Str("monitorCapsuleNetworkUnit", f.MonitorCapsuleNetworkUnit);
+        s.MonitorCapsuleNetworkUnit = networkUnit is "kb" or "mb" ? networkUnit : "auto";
+        s.MonitorCapsuleFontSize = Math.Clamp(Num("monitorCapsuleFontSize", f.MonitorCapsuleFontSize), 10, 18);
+        s.MonitorCapsulePadding = Math.Clamp(Num("monitorCapsulePadding", f.MonitorCapsulePadding), 2, 14);
+        string monitorCapsuleHeight = Str("monitorCapsuleHeight", f.MonitorCapsuleHeight);
+        s.MonitorCapsuleHeight = monitorCapsuleHeight is "standard" or "spacious" ? monitorCapsuleHeight : "compact";
+        string monitorCapsuleLayout = Str("monitorCapsuleLayout", f.MonitorCapsuleLayout);
+        s.MonitorCapsuleLayout = monitorCapsuleLayout is "stacked" ? monitorCapsuleLayout : "inline";
+        string monitorCapsuleInk = Str("monitorCapsuleInk", f.MonitorCapsuleInk);
+        s.MonitorCapsuleInk = monitorCapsuleInk is "light" or "dark" or "custom" ? monitorCapsuleInk : "taskbar";
+        s.MonitorCapsuleInkColor = (int)Math.Clamp(Num("monitorCapsuleInkColor", f.MonitorCapsuleInkColor), 0, 16777215);
+        s.MonitorCapsuleThresholds = Flag("monitorCapsuleThresholds", f.MonitorCapsuleThresholds);
+        s.MonitorCapsuleNormalColor = (int)Math.Clamp(Num("monitorCapsuleNormalColor", f.MonitorCapsuleNormalColor), 0, 16777215);
+        s.MonitorCapsuleWarningColor = (int)Math.Clamp(Num("monitorCapsuleWarningColor", f.MonitorCapsuleWarningColor), 0, 16777215);
+        s.MonitorCapsuleCriticalColor = (int)Math.Clamp(Num("monitorCapsuleCriticalColor", f.MonitorCapsuleCriticalColor), 0, 16777215);
+        s.MonitorCapsuleLoadWarning = Math.Clamp(Num("monitorCapsuleLoadWarning", f.MonitorCapsuleLoadWarning), 0, 100);
+        s.MonitorCapsuleLoadCritical = Math.Clamp(Num("monitorCapsuleLoadCritical", f.MonitorCapsuleLoadCritical), 0, 100);
+        s.MonitorCapsuleTemperatureWarning = Math.Clamp(Num("monitorCapsuleTemperatureWarning", f.MonitorCapsuleTemperatureWarning), 0, 125);
+        s.MonitorCapsuleTemperatureCritical = Math.Clamp(Num("monitorCapsuleTemperatureCritical", f.MonitorCapsuleTemperatureCritical), 0, 125);
+        s.MonitorCapsuleDiskWarning = Math.Clamp(Num("monitorCapsuleDiskWarning", f.MonitorCapsuleDiskWarning), 0, 10000);
+        s.MonitorCapsuleDiskCritical = Math.Clamp(Num("monitorCapsuleDiskCritical", f.MonitorCapsuleDiskCritical), 0, 10000);
+        s.MonitorCapsuleUploadWarning = Math.Clamp(Num("monitorCapsuleUploadWarning", f.MonitorCapsuleUploadWarning), 0, 10000);
+        s.MonitorCapsuleUploadCritical = Math.Clamp(Num("monitorCapsuleUploadCritical", f.MonitorCapsuleUploadCritical), 0, 10000);
+        s.MonitorCapsuleDownloadWarning = Math.Clamp(Num("monitorCapsuleDownloadWarning", f.MonitorCapsuleDownloadWarning), 0, 10000);
+        s.MonitorCapsuleDownloadCritical = Math.Clamp(Num("monitorCapsuleDownloadCritical", f.MonitorCapsuleDownloadCritical), 0, 10000);
+        s.MonitorCapsuleLabels = MonitorOverrides(ReadStringArray(o, "monitorCapsuleLabels", f.MonitorCapsuleLabels));
+        s.MonitorCapsuleUnits = MonitorOverrides(ReadStringArray(o, "monitorCapsuleUnits", f.MonitorCapsuleUnits));
+        var defaults = new BarSettings();
+        if (s.MonitorCapsuleLoadWarning >= s.MonitorCapsuleLoadCritical)
+            (s.MonitorCapsuleLoadWarning, s.MonitorCapsuleLoadCritical) = (defaults.MonitorCapsuleLoadWarning, defaults.MonitorCapsuleLoadCritical);
+        if (s.MonitorCapsuleTemperatureWarning >= s.MonitorCapsuleTemperatureCritical)
+        {
+            (s.MonitorCapsuleTemperatureWarning, s.MonitorCapsuleTemperatureCritical) =
+                (defaults.MonitorCapsuleTemperatureWarning, defaults.MonitorCapsuleTemperatureCritical);
+        }
+        if (s.MonitorCapsuleDiskWarning >= s.MonitorCapsuleDiskCritical)
+            (s.MonitorCapsuleDiskWarning, s.MonitorCapsuleDiskCritical) = (defaults.MonitorCapsuleDiskWarning, defaults.MonitorCapsuleDiskCritical);
+        if (s.MonitorCapsuleUploadWarning >= s.MonitorCapsuleUploadCritical)
+            (s.MonitorCapsuleUploadWarning, s.MonitorCapsuleUploadCritical) = (defaults.MonitorCapsuleUploadWarning, defaults.MonitorCapsuleUploadCritical);
+        if (s.MonitorCapsuleDownloadWarning >= s.MonitorCapsuleDownloadCritical)
+        {
+            (s.MonitorCapsuleDownloadWarning, s.MonitorCapsuleDownloadCritical) =
+                (defaults.MonitorCapsuleDownloadWarning, defaults.MonitorCapsuleDownloadCritical);
+        }
+        s.MonitorCapsuleRows = Str("monitorCapsuleRows", f.MonitorCapsuleRows) == "double" ? "double" : "single";
+        string rowBreak = Str("monitorCapsuleRowBreak", f.MonitorCapsuleRowBreak);
+        s.MonitorCapsuleRowBreak = MonitorMetricIds.Contains(rowBreak) ? rowBreak : "";
+        s.MonitorCapsuleOrder = [.. ReadStringArray(o, "monitorCapsuleOrder", f.MonitorCapsuleOrder)
+            .Where(id => MonitorMetricIds.Contains(id)).Concat(MonitorMetricIds).Distinct()];
         string mode = Str("dockDisplayMode", f.DockDisplayMode);
         s.DockDisplayMode = mode is "primary" or "fixed" or "all" ? mode : "follow";
         s.DockDisplayDelay = Math.Clamp(Num("dockDisplayDelay", f.DockDisplayDelay), 100, 2000);
@@ -480,7 +598,8 @@ internal sealed partial class BarSettings
         string language = Str("language", f.Language);
         s.Language = !LocalizationValidation.ValidTag(language) ? "auto" : language == "zh" ? "zh-Hans" : language;
         string statusStyle = Str("statusStyle", f.StatusStyle);
-        s.StatusStyle = statusStyle == "icons" ? "icons" : "ring";
+        s.StatusStyle = statusStyle is "icons" or "ring" ? statusStyle : "wifi";
+        s.DockRightOrder = NormalizeDockRightOrder(ReadStringArray(o, "dockRightOrder", f.DockRightOrder));
         s.MenuBar = Flag("menuBar", f.MenuBar);
         string menuBarAutoHide = Str("menuBarAutoHide", f.MenuBarAutoHide);
         s.MenuBarAutoHide = menuBarAutoHide is "fullscreen" or "always" ? menuBarAutoHide : "never";
@@ -507,8 +626,26 @@ internal sealed partial class BarSettings
         s.MenuBarApps = o?["menuBarApps"] is JsonArray menuApps ? ReadPins(menuApps) : [.. f.MenuBarApps];
         if (s.MenuBarApps.Count > MaxMenuBarApps) s.MenuBarApps.RemoveRange(MaxMenuBarApps, s.MenuBarApps.Count - MaxMenuBarApps);
         s.MenuBarAppsRunningOnly = Flag("menuBarAppsRunningOnly", f.MenuBarAppsRunningOnly);
+        s.TrayPins = PinnedApp.DeduplicateTrayPins(o?["trayPins"] is JsonArray trayPins ? ReadPins(trayPins, trayPins: true) : f.TrayPins);
+        if (s.TrayPins.Count > MaxTrayPins) s.TrayPins.RemoveRange(MaxTrayPins, s.TrayPins.Count - MaxTrayPins);
         s.Clamp();
         return s;
+    }
+
+    private static List<string> MonitorOverrides(List<string> entries)
+    {
+        var result = new List<string>();
+        foreach (string entry in entries)
+        {
+            int equals = entry.IndexOf('=');
+            if (equals < 1) continue;
+            string id = entry[..equals].Trim(' ');
+            if (!MonitorMetricIds.Contains(id)) continue;
+            string value = new string([.. entry[(equals + 1)..].Where(c => !char.IsControl(c))]).Trim(' ');
+            if (value.Length > 24) value = value[..(char.IsHighSurrogate(value[23]) ? 23 : 24)].TrimEnd(' ');
+            if (value.Length > 0) result.Add(id + "=" + value);
+        }
+        return result;
     }
 
     private static List<string> ReadStringArray(JsonObject? o, string key, List<string>? fallback, int maxCount = int.MaxValue)
@@ -606,6 +743,7 @@ internal sealed partial class BarSettings
                      pack[0] != '.' && !pack.Any(ch => ch is < ' ' or '\\' or '/' or ':') ? pack : "";
         s.ShowNowPlaying = Flag("showNowPlaying", f.ShowNowPlaying);
         s.NowPlayingShowPaused = Flag("nowPlayingShowPaused", f.NowPlayingShowPaused);
+        s.NowPlayingOpenOnHover = Flag("nowPlayingOpenOnHover", f.NowPlayingOpenOnHover);
         string motion = Str("nowPlayingMotion", f.NowPlayingMotion);
         s.NowPlayingMotion = motion is "off" or "subtle" or "vivid" ? motion : "normal";
         s.NowPlayingRhythm = Str("nowPlayingRhythm", f.NowPlayingRhythm) == "loop" ? "loop" : "live";

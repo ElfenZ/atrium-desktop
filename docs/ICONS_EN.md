@@ -157,6 +157,7 @@ This table is the one mapping between icons and meanings. New interfaces look he
 | `moon` | Dark mode |
 | `leaf` | Energy saver |
 | `gauge` | Status bar (system usage) |
+| `activity` | Monitor capsule (live hardware readings) |
 | `cloud` | Cloud, a sync source |
 | `shield` | Security, permissions |
 | `layout-bottombar` | Taskbar |

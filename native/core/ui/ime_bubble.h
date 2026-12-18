@@ -38,10 +38,8 @@ public:
     bool Visible() const { return bubble_.Visible(); }
 
     // The freshly settled state: merges with a live bubble (one step larger,
-    // newest state shown), or starts a new one. `work` is the display's work
-    // area and `screenBottom` its physical bottom edge: the window's bottom
-    // edge sits there, so the resting bubble hangs just above the screen's
-    // bottom and a newcomer can be born off the screen below it.
+    // newest state shown), or starts a new one. The window's bottom sits at
+    // `screenBottom`, the bottom of the available capsule work area.
     void Show(const ImeStatus& status, RECT work, int screenBottom);
 
     // Takes a live bubble down at once (its setting was turned off): no glass
@@ -51,11 +49,8 @@ public:
 private:
     static constexpr UINT_PTR kEndTimer = 1;
 
-    // The window: centred on the display, its bottom edge on the display's own
-    // physical bottom (`screenBottom`, from GetMonitorInfo's rcMonitor.bottom),
-    // tall enough for the whole model (kH*scale) and growing upward from there.
-    // The resting bubble therefore hangs just above the screen's bottom edge,
-    // and a newcomer can be born below the window and rise up out of the screen.
+    // Centre the window horizontally in the available work area and grow it up
+    // from its bottom edge. A newcomer can rise into view from below the window.
     RECT RectFor() const;
     void ArmEndTimer(double now);
     void Stop();
@@ -63,8 +58,8 @@ private:
     void Paint(Canvas& c);
 
     std::wstring glyph_;       // the OS's mark for this language and mode, from Show
-    RECT work_{};              // the display's work area, from GetMonitorInfo
-    int screenBottom_ = 0;     // the display's physical bottom edge, from rcMonitor.bottom: the window's own bottom
+    RECT work_{};              // work area with Atrium's own strips restored
+    int screenBottom_ = 0;     // the capsule work area's bottom edge: the window's own bottom
     ImeBubbleModel model_;
     Surface bubble_;
 };

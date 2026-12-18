@@ -172,21 +172,25 @@ void DesktopAgentClient::SetTrayHosting(bool on)
     }
 }
 
-HostSendStatus DesktopAgentClient::Send(const std::wstring& key, tray::HostAction action, POINT at, RECT cell, bool* higherIntegrityOut)
+HostSendStatus DesktopAgentClient::Send(const std::wstring& key, tray::HostAction action, POINT at, RECT cell, bool* higherIntegrityOut,
+                                        std::optional<HostedRegistration> expected)
 {
     if (higherIntegrityOut)
         *higherIntegrityOut = false;
     if (key.empty() || agentPid_.load() == 0)
         return HostSendStatus::NotSent;
-    AgentCommandMessage cmd{AgentCommandType::TraySend, false, {}, key, action, at, cell};
+    AgentCommandMessage cmd{AgentCommandType::TraySend, false, {}, key, action, at, cell, {}, expected};
     AgentCommandReply reply;
     const SendCommandOutcome outcome = SendCommand(cmd, &reply, kCmdTimeoutMs);
     if (outcome == SendCommandOutcome::RejectedBeforeWrite)
         return HostSendStatus::NotSent;
     if (outcome == SendCommandOutcome::FailedOrTimedOutAfterWrite)
         return HostSendStatus::Unknown;
-    if (!reply.ok)
+    if (!reply.ok) {
+        if (expected && reply.error == L"invalid_command")
+            return HostSendStatus::TargetChanged; // an older agent cannot validate the pinned target
         return (reply.error == L"tray_host_disabled" || reply.error == L"invalid_command") ? HostSendStatus::NotSent : HostSendStatus::Unknown;
+    }
     if (higherIntegrityOut)
         *higherIntegrityOut = reply.higherIntegrity;
     return reply.sendStatus;

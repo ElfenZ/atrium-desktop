@@ -48,7 +48,6 @@ public sealed partial class SystemPage : UserControl
         HideTaskbarSwitch.IsOn = s.HideTaskbar;
         KeepTaskbarWindowSwitch.IsOn = s.HideTaskbarKeepWindow;
         PeekSwitch.IsOn = s.WindowPeek;
-        HideBannersSwitch.IsOn = s.HideBanners;
         WinKeySwitch.IsOn = s.WinKeyStart;
         WinNumbersSwitch.IsOn = s.WinNumbers;
         (s.RemoteVisible ? RemoteAlways : s.RemoteAuto ? RemoteAuto : RemoteOff).IsChecked = true;
@@ -116,7 +115,6 @@ public sealed partial class SystemPage : UserControl
     private void OnHideTaskbarToggled(object sender, RoutedEventArgs e) => Apply(s => s.HideTaskbar = HideTaskbarSwitch.IsOn);
     private void OnKeepTaskbarWindowToggled(object sender, RoutedEventArgs e) => Apply(s => s.HideTaskbarKeepWindow = KeepTaskbarWindowSwitch.IsOn);
     private void OnPeekToggled(object sender, RoutedEventArgs e) => Apply(s => s.WindowPeek = PeekSwitch.IsOn);
-    private void OnHideBannersToggled(object sender, RoutedEventArgs e) => Apply(s => s.HideBanners = HideBannersSwitch.IsOn);
     private void OnWinKeyToggled(object sender, RoutedEventArgs e) => Apply(s => s.WinKeyStart = WinKeySwitch.IsOn);
     private void OnWinNumbersToggled(object sender, RoutedEventArgs e) => Apply(s => s.WinNumbers = WinNumbersSwitch.IsOn);
     private void OnModeRowSizeChanged(object sender, SizeChangedEventArgs e)

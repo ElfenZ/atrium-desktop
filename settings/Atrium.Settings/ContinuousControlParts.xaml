@@ -497,6 +497,73 @@
             </Setter.Value>
         </Setter>
     </Style>
+    <Style x:Key="CompactFieldStyle" TargetType="TextBox" BasedOn="{StaticResource FieldStyle}">
+        <Setter Property="Height" Value="32" />
+        <Setter Property="MinHeight" Value="32" />
+        <Setter Property="CornerRadius" Value="16" />
+        <Setter Property="Padding" Value="8,0" />
+        <Setter Property="Background" Value="{ThemeResource CardBrush}" />
+        <Setter Property="ScrollViewer.HorizontalScrollMode" Value="Enabled" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="TextBox">
+                    <local:ContinuousSurface x:Name="Surface" Control.IsTemplateFocusTarget="True"
+                                             Paint="{TemplateBinding Background}" Edge="{TemplateBinding BorderBrush}"
+                                             BorderThickness="{TemplateBinding BorderThickness}"
+                                             CornerRadius="{TemplateBinding CornerRadius}">
+                        <Grid.BackgroundTransition>
+                            <BrushTransition Duration="0:0:0.16" />
+                        </Grid.BackgroundTransition>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <ScrollViewer x:Name="ContentElement" Grid.Column="0"
+                                          HorizontalScrollMode="{TemplateBinding ScrollViewer.HorizontalScrollMode}"
+                                          HorizontalScrollBarVisibility="{TemplateBinding ScrollViewer.HorizontalScrollBarVisibility}"
+                                          VerticalScrollMode="{TemplateBinding ScrollViewer.VerticalScrollMode}"
+                                          VerticalScrollBarVisibility="{TemplateBinding ScrollViewer.VerticalScrollBarVisibility}"
+                                          IsHorizontalRailEnabled="{TemplateBinding ScrollViewer.IsHorizontalRailEnabled}"
+                                          IsVerticalRailEnabled="{TemplateBinding ScrollViewer.IsVerticalRailEnabled}"
+                                          IsDeferredScrollingEnabled="{TemplateBinding ScrollViewer.IsDeferredScrollingEnabled}"
+                                          Padding="{TemplateBinding Padding}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                          IsTabStop="False" ZoomMode="Disabled" AutomationProperties.AccessibilityView="Raw" />
+                            <TextBlock x:Name="PlaceholderTextContentPresenter" Grid.Column="0"
+                                       Foreground="{TemplateBinding PlaceholderForeground}"
+                                       Padding="{TemplateBinding Padding}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                       Text="{TemplateBinding PlaceholderText}" TextAlignment="{TemplateBinding TextAlignment}"
+                                       TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" IsHitTestVisible="False" />
+
+                        </Grid>
+                        <VisualStateManager.VisualStateGroups>
+                            <VisualStateGroup x:Name="CommonStates">
+                                <VisualState x:Name="Normal" />
+                                <VisualState x:Name="PointerOver">
+                                    <VisualState.Setters>
+                                        <Setter Target="Surface.Paint" Value="{ThemeResource FillHoverBrush}" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Focused">
+                                    <VisualState.Setters>
+                                        <Setter Target="Surface.Paint" Value="{ThemeResource CardBrush}" />
+                                        <Setter Target="Surface.Edge" Value="{StaticResource AccentBrush}" />
+                                        <Setter Target="Surface.BorderThickness" Value="1.5" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Disabled">
+                                    <VisualState.Setters>
+                                        <Setter Target="Surface.Opacity" Value="0.5" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                            </VisualStateGroup>
+
+                        </VisualStateManager.VisualStateGroups>
+                    </local:ContinuousSurface>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
     <Style x:Key="SearchFieldStyle" TargetType="TextBox" BasedOn="{StaticResource FieldStyle}">
         <Setter Property="Padding" Value="8,0,8,0" />
         <Setter Property="Template">

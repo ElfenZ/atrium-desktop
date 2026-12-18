@@ -24,6 +24,7 @@
 #include "shell/displays.h"
 #include "shell/media_snapshot.h"
 #include "shell/network_monitor.h"
+#include "shell/system_telemetry.h"
 #include "shell/weather.h"
 #include "status.h"
 #include "design_tokens.h"
@@ -56,13 +57,6 @@ struct MenuBarNetSpeed {
     double downBps = 0;
     bool linked = false;
     bool operator==(const MenuBarNetSpeed&) const = default;
-};
-
-struct MenuBarSysMon {
-    int cpu = 0;
-    int gpu = 0; // -1 when GPU counters are unavailable
-    int ram = 0;
-    bool operator==(const MenuBarSysMon&) const = default;
 };
 
 // System: light or dark as Windows' own taskbar is (SystemUsesLightTheme), following it as it changes.
@@ -456,9 +450,11 @@ public:
     // nullptr returns to the Windows icons. Live tray icons keep theirs. UI thread.
     void SetIconPack(std::shared_ptr<IconPack> pack);
     bool On() const { return on_; }
+    bool Seen() const { return shown_; }
     const std::wstring& DisplayOverride() const { return displayOverride_; }
     bool SetDisplayOverride(std::wstring display);
     HMONITOR Monitor() const { return monitor_; }
+    void RestoreAppBarWorkArea(HMONITOR monitor, const RECT& bounds, RECT& work) const { appBar_.RestoreWorkArea(monitor, bounds, work); }
     bool OwnsSources() const { return ownsSources_; }
     // Displays, scaling or the work area changed: placed again.
     void RefreshDisplays();
@@ -470,19 +466,19 @@ public:
     void SetWeather(const Weather& weather);
     void SetRadio(bool btPresent, bool btOn);
     void SetNetSpeed(const MenuBarNetSpeed& speed);
-    void SetSysMon(const MenuBarSysMon& usage);
     bool BtPresent() const { return btPresent_; }
     bool BtOn() const { return btOn_; }
     const MenuBarNetSpeed& CurrentNetSpeed() const { return netSpeed_; }
-    std::shared_ptr<const GpuEngines> Engines() const { return engines_; }
+    std::shared_ptr<const GpuEngines> Engines() const { return SystemTelemetry::Shared().Engines(); }
     bool SamplesNetwork() const { return on_ && net_.Active(); }
     NetworkSnapshot CurrentNetwork() const { return net_.Snapshot(); }
-    const MenuBarSysMon& CurrentSysMon() const { return sysMon_; }
     // Now playing (ExtrasHost): whether a player's session shows the entry, its level, and the track.
     void SetMusic(std::shared_ptr<MusicFeed> feed, bool shown, std::wstring tip);
     // The song's words right of the titles; none: no entry. Under the pointer they turn into the player's keys.
     void SetLyrics(std::shared_ptr<const Lyrics> lyrics, const MediaSnapshot& media);
     void WakeMusic(); // the music started again: its bars move
+    // The now-playing entry opens its card on hover (nowPlayingOpenOnHover): no tooltip over it.
+    void SetNowPlayingHoverOpen(bool open);
     void ReloadLanguage();
     // The bar's glass on screen (popups open below it), and an entry's ("#control", "#clock").
     RECT BarRect() const { return rect_; }
@@ -497,6 +493,8 @@ public:
     std::function<void(RECT anchor, RECT bar)> onControl, onWifi, onBluetooth, onWeather, onNetSpeed, onBattery, onClock, onTray, onNowPlaying;
     std::function<void(RECT anchor, RECT bar, int metric)> onSysMon; // 0 CPU, 1 GPU, 2 RAM: the one pressed
     std::function<void(MediaCommand command)> onMediaKey; // a key where the lyrics are
+    // The pointer enters or leaves the #nowplaying entry (hover opening, nowPlayingOpenOnHover).
+    std::function<void(bool hovered)> onNowPlayingHover;
     std::function<void()> onIme, onAtrium, onSettings, onFiles, onSpotlight;
     // The weather the entry shows, and when it changes (the weather page follows it).
     const Weather& CurrentWeather() const { return weather_; }
@@ -505,7 +503,7 @@ public:
     std::function<void(const MenuBarNetSpeed& speed)> onNetSpeedChanged;
     std::function<void(NetworkMonitor&)> sampleNetwork;
     std::function<void()> onNetSampled;
-    std::function<void(const MenuBarSysMon& usage)> onSysMonChanged, onSysMonSampled; // a new value; each second's
+    std::function<void(int cpu, int gpu, int ram)> onSysMonSampled;
     std::function<void(const PinnedApp& app)> onApp; // a kept app: to its window, or started
     std::function<bool(size_t from, size_t to)> onAppReorder; // final pin index; saves and synchronously applies the new order
     // A kept app's program (lower case; empty for a packaged app) and package family (lower case).
@@ -544,7 +542,6 @@ private:
     static constexpr UINT kMsgWeather = WM_APP + 1;
     static constexpr UINT kMsgIcons = WM_APP + 2;
     static constexpr UINT kMsgRadio = WM_APP + 3;
-    static constexpr UINT kMsgSysMon = WM_APP + 4;
     // DESIGN.md §12: every entry is its content (a mark's ink, a text's advance) with kPad either side,
     // the entries abut (16 between what shows, hover plates touching), kEdge from the screen's edges. Marks
     // are centred on the datum line in the 16 icon box; all text is Body on one baseline, its cap height
@@ -611,7 +608,7 @@ private:
     void UpdateSources(); // the weather and the radios are read while their entries show
     void WeatherChanged(); // a new reading from the weather source
     void StopRadios();
-    void StopSysMon();
+    void RefreshSysMon();
     void LoadAppIcons(); // the kept apps' icons, read on the thread pool
     void PruneSlotBitmaps();
     int ItemAt(POINT px) const;
@@ -732,11 +729,9 @@ private:
     bool btPresent_ = false, btOn_ = false;
     // Optional telemetry: polled only while enabled on the owning menu bar.
     NetworkMonitor net_;
+    SystemTelemetry::Demand telemetryDemand_{false}, telemetryTipDemand_;
     MenuBarNetSpeed netSpeed_;
-    std::shared_ptr<const GpuEngines> engines_;
-    std::thread sysmonThread_;
-    HANDLE sysmonQuit_ = nullptr;
-    MenuBarSysMon sysMon_;
+    SystemTelemetrySnapshot sysMon_;
     std::shared_ptr<IconPack> iconPack_; // the active pack (shared with the icon reader)
     std::vector<PinnedApp> apps_;
     bool appsRunningOnly_ = false; // a kept app's slot only while it has a live tray icon
@@ -747,6 +742,7 @@ private:
     unsigned iconGen_ = 0; // a new list of apps: icons read anew
     std::unique_ptr<Surface> tooltip_;
     std::wstring hoverTipText_;
+    bool nowPlayingHoverOpen_ = false, hoveringNowPlaying_ = false;
     D2D1_SIZE_F hoverTipSize_{};
     int hoverTipItem_ = -1;
 };

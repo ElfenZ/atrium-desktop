@@ -52,7 +52,7 @@ struct TaskModel::Impl {
     std::function<void()> onChanged;
     std::function<void()> onEntryIcons;
     std::function<bool(const std::wstring&)> openExisting;
-    std::function<void(HWND)> onFlash;
+    std::function<void(HWND, bool)> onFlash;
     std::function<void(HWND)> onForeground;
     std::function<void(HWND, bool)> onWindowVisibility;
     std::function<void()> onDesktopSwitch;

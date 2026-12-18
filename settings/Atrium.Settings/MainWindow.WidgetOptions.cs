@@ -25,13 +25,16 @@ public sealed partial class MainWindow
     private static string CategoryOf(string kind) => WidgetChoices.First(c => c.Kind == kind).Category;
 
     private string? _addFrom;
+    private int _addDisplay;
 
     private void SelectWidget(nint target)
     {
         if (target == 0) return;
+        SelectCapsuleInspector(false);
+        _addDisplay = WidgetTarget.DisplayNumber(target);
         _addFrom = target < 0 ? WidgetTarget.Id(target) : null;
-        _widgetId = target > 0 ? WidgetTarget.Id(target) : "";
-        _widgetReveal = target > 0;
+        _widgetReveal = target > 0 && _addDisplay == 0;
+        _widgetId = _widgetReveal ? WidgetTarget.Id(target) : "";
         ShowWidgetMap();
     }
 
@@ -48,6 +51,11 @@ public sealed partial class MainWindow
         {
             _widgetDisplay = _widgets.FirstOrDefault(w => w.Id == _addFrom)?.Display ?? "";
             _addFrom = null;
+        }
+        if (_addDisplay > 0)
+        {
+            _widgetDisplay = displays.FirstOrDefault(d => d.Number == _addDisplay)?.Id ?? "";
+            _addDisplay = 0;
         }
         var chosen = ChosenWidget;
         if (chosen == null)
@@ -91,7 +99,9 @@ public sealed partial class MainWindow
     // On the picture: its outline, its category and its settings; an empty place chooses none.
     private void ChooseWidget(string id)
     {
-        if (_page != WidgetsPage || _widgetId == id) return;
+        if (_page != WidgetsPage) return;
+        SelectCapsuleInspector(false);
+        if (_widgetId == id) return;
         _widgetId = id;
         if (ChosenWidget is { } w) Check(WidgetCategories, CategoryOf(w.Kind));
         OutlineWidgets();
@@ -109,6 +119,7 @@ public sealed partial class MainWindow
         _widgetCategory = category;
         foreach (var (name, section) in _widgetSections) section.Visibility = category == name ? Visibility.Visible : Visibility.Collapsed;
         if (!_windowLoaded) return;
+        if (category != "System") SelectCapsuleInspector(false);
         if (ChosenWidget is { } w && CategoryOf(w.Kind) != category)
         {
             _widgetId = "";

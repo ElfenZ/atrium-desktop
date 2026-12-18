@@ -124,6 +124,34 @@ inline RECT PlaceBarWindow(const BarPlacement& p)
     return frame.ToArea(RECT{x, y, x + p.winW, y + p.winH});
 }
 
+// Restore only a granted strip adjoining the current work boundary. A strip separated
+// by another reservation (or not yet reflected in the work area) must not move that boundary.
+inline void RestoreOwnAppBarStrip(RECT& work, const RECT& monitor, BarEdge edge, const RECT& strip)
+{
+    if (IsRectEmpty(&strip))
+        return;
+    const bool spansWidth = strip.left <= work.left && strip.right >= work.right;
+    const bool spansHeight = strip.top <= work.top && strip.bottom >= work.bottom;
+    switch (edge) {
+    case BarEdge::Bottom:
+        if (spansWidth && work.bottom == strip.top)
+            work.bottom = std::min(monitor.bottom, strip.bottom);
+        break;
+    case BarEdge::Top:
+        if (spansWidth && work.top == strip.bottom)
+            work.top = std::max(monitor.top, strip.top);
+        break;
+    case BarEdge::Left:
+        if (spansHeight && work.left == strip.right)
+            work.left = std::max(monitor.left, strip.left);
+        break;
+    case BarEdge::Right:
+        if (spansHeight && work.right == strip.left)
+            work.right = std::min(monitor.right, strip.right);
+        break;
+    }
+}
+
 // Always-shown taskbar with "keep room for windows" reserves `margin + barH + margin`
 // so the inner gap between maximized windows and the bar equals the outer screen margin.
 constexpr int BarReservePx(int barH, int margin) { return barH + 2 * std::max(0, margin); }

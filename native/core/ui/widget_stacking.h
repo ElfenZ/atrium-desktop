@@ -32,6 +32,18 @@ struct WidgetStackPlan {
     std::vector<HWND> aboveDesktop;
 };
 
+template<class Displays, class Fullscreen, class Exclusive>
+std::vector<HMONITOR> WidgetFullscreenDisplays(const Displays& displays, bool topmost, bool allowFullscreen, Fullscreen fullscreen, Exclusive exclusive)
+{
+    std::vector<HMONITOR> blocked;
+    if (topmost)
+        for (const auto& display : displays)
+            if (allowFullscreen ? fullscreen(display.monitor) : exclusive(display.monitor))
+                blocked.push_back(display.monitor);
+    return blocked;
+}
+void ApplyTopmostWidgetOrder(const std::vector<HWND>& widgets);
+
 bool ShouldWidgetWinEventTriggerRestack(DWORD event, bool isOurs, bool topmost, bool toolwindow, bool owned, bool clickThrough, bool inShowDesktop = false);
 WidgetStackPlan ComputeWidgetStackPlan(const std::vector<StackWindow>& windows, const RECT& monitorRect, HWND fgRoot, bool fgIsOurs, bool wasShowDesktop);
 std::wstring WindowClassOf(HWND h);

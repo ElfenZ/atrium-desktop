@@ -15,8 +15,13 @@ namespace atrium {
 struct DesktopWidgets::Widget {
     WidgetKind kind = WidgetKind::Clock;
     WidgetSize size = WidgetSize::Small;
-    int col = 0, row = 0, downCol = 0;
-    int savedCol = 0, savedRow = 0;
+    double savedX = 24, savedY = 24;
+    RECT settled{};
+    std::optional<POINT> legacyCell;
+    double glideMs = 0;
+    RECT glideFrom{}, glideTo{};
+    std::vector<WidgetDisplay> dragDisplays;
+    std::vector<std::vector<RECT>> dragObstacles;
     bool overflowHidden = false;
     std::wstring display;
     bool displayActive = true;
@@ -29,9 +34,9 @@ struct DesktopWidgets::Widget {
     bool selecting = false; // pressed in the note being typed: a drag selects its text
     bool growLeft = false; // the selected grip is at the bottom left
     WidgetSize downSize = WidgetSize::Small;
+    float downScale = 1.f;
     POINT downAt{};
-    RECT downRect{}, glideFrom{}, glideTo{};
-    double glideMs = 0;
+    RECT downRect{};
     WidgetContent content;
     MusicBars bars;              // a music widget's five bars, following the player's level
     double barsMs = 0;           // their last step
@@ -61,9 +66,9 @@ namespace widget_detail {
 
 inline constexpr float kMargin = design::kWidgetMargin;
 inline constexpr float kGrip = design::kSpaceXxl; // DIP: the corner that resizes a widget when dragged
+inline constexpr UINT_PTR kTickTimer = 1, kSafetyTimer = 4, kCaretTimer = 5, kSaveTimer = 6, kRestackFollowupTimer = 7;
+inline constexpr UINT_PTR kShelfDragTimer = 8, kGlideTimer = 9;
 inline constexpr double kGlideMs = 240;
-inline constexpr UINT_PTR kTickTimer = 1, kGlideTimer = 3, kSafetyTimer = 4, kCaretTimer = 5, kSaveTimer = 6, kRestackFollowupTimer = 7;
-inline constexpr UINT_PTR kShelfDragTimer = 8;
 inline constexpr double kShelfRestMs = 180, kShelfEdgeMs = 450; // as Launchpad's: neighbours slide aside, a page turns
 inline constexpr UINT kCaretMs = 530, kSaveMs = 800;
 inline constexpr UINT kSafetyNormalMs = 3000, kSafetyShowDesktopMs = 250, kFollowupFirstMs = 40, kFollowupSecondMs = 140;
@@ -77,8 +82,6 @@ inline constexpr UINT WM_WIDGET_BLUETOOTH = WM_APP + 5; // the Bluetooth batteri
 inline constexpr UINT WM_WIDGET_MEDIA = WM_APP + 6;     // lParam: a MediaSnapshot (TakePosted), the music widget's session
 inline constexpr UINT WM_WIDGET_SHELF = WM_APP + 7;     // the desktop's items changed (DesktopShelf::Latest)
 inline constexpr UINT WM_WIDGET_BEAT = WM_APP + 8;      // the music came back after a quiet: the bars move again
-
-inline constexpr UINT WM_WIDGET_GPU = WM_APP + 9;       // wParam: the graphics load, percent + 1 (0: no counters)
 
 struct PhotoRead {
     void* widget;

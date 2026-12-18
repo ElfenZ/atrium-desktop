@@ -80,5 +80,7 @@ std::wstring Key(const std::wstring& text);
 // Explorer's record id "uid:<pid>:<hwnd>:<uid>": the icon's owner window and process.
 bool ParseExplorerRecordId(std::wstring_view recordId, uint32_t& pid, uint64_t& hwnd, uint64_t& uid);
 Result Match(const std::vector<Button>& buttons, const std::vector<Record>& records, const std::vector<Program>& programs = {});
+// Compare the GUID or HWND/UID registration itself, not the shared program or tooltip.
+bool SameHostedRegistration(std::wstring_view hostKey, uint32_t hostPid, std::wstring_view explorerId);
 MergedTrayView MergeHostedIcons(const std::vector<HostedEntry>& hosted, const std::vector<ExplorerEntry>& explorer);
 } // namespace atrium::tray

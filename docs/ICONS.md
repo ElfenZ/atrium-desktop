@@ -157,6 +157,7 @@ Atrium 的每一个图标都来自同一套母版，按同一套规则画，一�
 | `moon` | 深色模式 |
 | `leaf` | 节能 |
 | `gauge` | 状态栏（系统占用） |
+| `activity` | 监控胶囊（实时硬件读数） |
 | `cloud` | 云、同步来源 |
 | `shield` | 安全、权限 |
 | `layout-bottombar` | 任务栏 |

@@ -9,6 +9,7 @@
 #include "pinned_app.h"
 #include "shell/desktop_agent_client.h"
 #include "shell/process_integrity.h"
+#include "shell/task_model.h"
 #include "shell/tray_click.h"
 #include "shell/tray_host.h"
 #include "shell/tray_image.h"
@@ -65,6 +66,10 @@ struct TrayIcon {
     std::wstring packageFamily;                    // lower-case MSIX package family name when known
     bool trustedIdentity = true;                   // false when exe is borrowed solely for display fallback
     HWND hostWindow = nullptr; // callback owner, which can exit before the tray host's next prune
+    bool weakTrayPinTarget = false;                // Explorer fallback chosen for display, without a strict action match
+    bool strictPinnedClick = false;                 // resident Dock slots act on the selected registration only
+    HostedRegistration hostedRegistration;         // transient; never persisted as pin identity
+    DWORD OwnerPid() const { return pid ? pid : tray::RecordPid(recordId); }
     tray::TargetKey Target() const { return {shell, runtimeId, recordId, exe, tip}; }
     tray::TargetKey ActionTarget() const { return explorerTarget.value_or(Target()); }
 };
@@ -127,6 +132,120 @@ inline bool IconMatchesTrustedExe(const TrayIcon& icon, const std::wstring& lowe
 }
 
 bool CanOpenExistingIcon(const TrayIcon& icon);
+// These switches select a web app or browser profile. Match complete switch names
+// in the folded command line, including quoted switches and separate values.
+inline bool HasTrayIdentityArguments(std::wstring_view command)
+{
+    for (const std::wstring_view flag : {L"--app-id", L"--app", L"--profile-directory", L"--user-data-dir", L"--profile", L"-profile", L"-p", L"-app"}) {
+        for (size_t pos = command.find(flag); pos != std::wstring_view::npos; pos = command.find(flag, pos + flag.size())) {
+            constexpr std::wstring_view separators = L" \t\r\n\"";
+            const size_t end = pos + flag.size();
+            if ((pos == 0 || separators.find(command[pos - 1]) != std::wstring_view::npos) &&
+                (end == command.size() || command[end] == L'=' || separators.find(command[end]) != std::wstring_view::npos))
+                return true;
+        }
+    }
+    return false;
+}
+
+// Count every matching candidate, even a candidate that cannot currently be clicked.
+// An unclickable second icon is still evidence of ambiguity.
+template<class Range, class Matches> std::optional<size_t> UniqueTrayMatch(const Range& icons, Matches matches)
+{
+    std::optional<size_t> index;
+    for (size_t i = 0; i < icons.size(); ++i) {
+        if (!matches(icons[i]))
+            continue;
+        if (index)
+            return std::nullopt;
+        index = i;
+    }
+    return index;
+}
+
+struct TrayPinIdentity {
+    std::wstring guid, exe, family;
+    explicit operator bool() const { return !guid.empty() || !exe.empty() || !family.empty(); }
+};
+
+inline TrayPinIdentity ResolveTrayPinIdentity(const detail::TaskPin& app)
+{
+    // The tray model cannot verify launch arguments. A PWA or profile shortcut
+    // must not inherit the host browser's registration, even if an older picker
+    // already saved that browser's GUID on the entry.
+    if (app.specific || app.installedWebApp || HasTrayIdentityArguments(FoldCase(app.app.args)) || HasTrayIdentityArguments(FoldCase(app.arguments)))
+        return {};
+    if (!app.app.trayGuid.empty())
+        return {app.app.trayGuid, {}, {}};
+    const auto separator = app.aumid.find(L'!');
+    return {{}, FinalPathFolded(app.exe), separator == std::wstring::npos ? std::wstring{} : FoldCase(app.aumid.substr(0, separator))};
+}
+
+inline std::wstring TrayRegistrationGuid(const TrayIcon& icon)
+{
+    const std::wstring_view key = icon.hostKey.empty() ? icon.recordId : icon.hostKey;
+    return key.starts_with(L"guid:") ? tray::NormalizeTrayGuid(key.substr(5)) : std::wstring{};
+}
+
+// After NotSent, a resident pin may fall back only to the same registration in Explorer.
+inline std::optional<tray::Action> HostedClickFallback(const TrayIcon& icon, tray::HostAction action)
+{
+    const auto& target = icon.explorerTarget;
+    if (icon.strictPinnedClick && (!target || !target->shell.Valid() || !tray::SameHostedRegistration(icon.hostKey, icon.pid, target->identity)))
+        return std::nullopt;
+    switch (action) {
+    case tray::HostAction::Right: return tray::Action::Right;
+    case tray::HostAction::Double: return tray::Action::Double;
+    case tray::HostAction::DoubleContinuation: return tray::Action::DoubleContinuation;
+    default: return tray::Action::Left;
+    }
+}
+
+inline const TrayIcon* SelectTrayPin(const std::vector<TrayIcon>& icons, const TrayPinIdentity& pin, DWORD ownPid = 0)
+{
+    if (!pin)
+        return nullptr;
+    const auto match = UniqueTrayMatch(icons, [&](const TrayIcon& icon) {
+        if (icon.weakTrayPinTarget)
+            return false;
+        if (!pin.guid.empty())
+            return TrayRegistrationGuid(icon) == pin.guid;
+        if (!icon.trustedIdentity)
+            return false;
+        if (!pin.family.empty())
+            return icon.packageFamily == pin.family;
+        return !pin.exe.empty() && IconMatchesTrustedExe(icon, pin.exe);
+    });
+    if (!match)
+        return nullptr;
+    const auto& icon = icons[*match];
+    const bool actionable = icon.hostKey.empty() ? icon.shell.Valid() && (!icon.recordId.empty() || !icon.runtimeId.empty()) : icon.pid != 0;
+    return actionable && (!ownPid || icon.OwnerPid() != ownPid) ? &icon : nullptr;
+}
+
+// Only offer live entries that the persistent matcher can resolve back to this exact icon.
+inline std::optional<PinnedApp> TrayPinForIcon(const std::vector<TrayIcon>& icons, const TrayIcon& icon, DWORD ownPid)
+{
+    if (icon.weakTrayPinTarget)
+        return std::nullopt;
+    PinnedApp pin;
+    pin.trayGuid = TrayRegistrationGuid(icon);
+    if (icon.trustedIdentity)
+        pin.path = icon.exe;
+    if (pin.path.empty() && pin.trayGuid.empty())
+        return std::nullopt;
+    const auto identity = ResolveTrayPinIdentity(detail::ResolveTaskPin(pin));
+    if (SelectTrayPin(icons, identity, ownPid) != &icon)
+        return std::nullopt;
+    if (!pin.path.empty()) {
+        pin.name = pin.path.substr(pin.path.find_last_of(L"\\/") + 1);
+        if (const auto dot = pin.name.find_last_of(L'.'); dot != std::wstring::npos)
+            pin.name.resize(dot);
+    } else {
+        pin.name = icon.packageFamily;
+    }
+    return pin;
+}
 
 inline const TrayIcon* SelectOpenExistingIcon(const std::vector<TrayIcon>& current, const std::wstring& lowerExe, DWORD preferredPid, bool allowOtherPid = true)
 {
@@ -260,7 +379,9 @@ inline bool SameTrayIcon(const TrayIcon& a, const TrayIcon& b)
            a.inkedOnLight == b.inkedOnLight && a.promoted == b.promoted && a.index == b.index && a.runtimeId == b.runtimeId && a.shell == b.shell &&
            a.matchMethod == b.matchMethod && a.fromRecord == b.fromRecord && a.recordId == b.recordId && a.hostKey == b.hostKey && a.pid == b.pid &&
            a.appTooltip == b.appTooltip && a.flashing == b.flashing && a.order == b.order && a.exeOrdinal == b.exeOrdinal &&
-           a.explorerTarget == b.explorerTarget && a.packageFamily == b.packageFamily && a.trustedIdentity == b.trustedIdentity && a.hostWindow == b.hostWindow;
+           a.explorerTarget == b.explorerTarget && a.packageFamily == b.packageFamily && a.trustedIdentity == b.trustedIdentity &&
+           a.hostWindow == b.hostWindow && a.weakTrayPinTarget == b.weakTrayPinTarget && a.strictPinnedClick == b.strictPinnedClick &&
+           a.hostedRegistration == b.hostedRegistration;
 }
 
 template<class InkCache> inline TrayIcon BuildHostedIcon(const HostIcon& h, const tray::HostedEntry& entry, const TrayIcon* displayFb, const TrayIcon* targetFb,
@@ -273,10 +394,13 @@ template<class InkCache> inline TrayIcon BuildHostedIcon(const HostIcon& h, cons
     TrayIcon t{entry.tip, hasExe ? h.exe : (displayFb ? displayFb->exe : std::wstring{})};
     t.hostKey = canSendHosted ? h.key : std::wstring{};
     t.hostWindow = canSendHosted ? h.hwnd : nullptr;
+    if (canSendHosted)
+        t.hostedRegistration = {h.pid, h.hwnd, h.uid};
     t.pid = h.pid;
     t.appTooltip = h.version >= 4 && !h.showTip;
     t.flashing = h.flashUntil > now;
     t.trustedIdentity = hasExe || targetFb != nullptr || identityFb != nullptr;
+    t.weakTrayPinTarget = identityFb && !targetFb;
     t.packageFamily = hasExe     ? (!h.packageFamily.empty() ? h.packageFamily : ExtractPackageFamilyName(h.exe)) :
                       targetFb   ? targetFb->packageFamily :
                       identityFb ? identityFb->packageFamily :
@@ -344,7 +468,9 @@ public:
         return available_;
     }
     // A left click (Invoke) or a right click (the context menu) on `icon`.
-    void Click(const TrayIcon& icon, bool right, RECT cell = {});
+    void Click(const TrayIcon& icon, bool right, RECT cell = {}, HWND fallbackWindow = nullptr);
+    static constexpr WPARAM kTaskWindowFallback = 7; // tray change message: an existing-window fallback is queued
+    std::vector<tray::TaskWindowFallback> TakeTaskWindowFallbacks();
     void DoubleClick(const TrayIcon& icon, bool continuation = false, RECT cell = {});
     void OpenSystemTray(); // explicit asynchronous fallback
     // GetLastInputInfo time of the last real pointer click sent to a tray button (0: none).
@@ -408,7 +534,7 @@ public:
     // A hosted icon only (the shell protocol has these; Explorer's buttons do not):
     // the middle button, and the pointer resting on an icon (null: on none).
     void MiddleClick(const TrayIcon& icon, RECT cell = {});
-    HostSendStatus SendHosted(const std::wstring& key, tray::HostAction action, POINT at, RECT cell);
+    HostSendStatus SendHosted(const std::wstring& key, tray::HostAction action, POINT at, RECT cell, std::optional<HostedRegistration> expected = {});
     void Hover(const TrayIcon* icon, RECT cell = {});
     void SetHostPlaces(RECT anchor)
     {
@@ -448,6 +574,7 @@ private:
         std::optional<tray::HostAction> remote;
         POINT at{};
         RECT cell{};
+        tray::TaskWindowFallback fallbackWindow;
     };
     struct WorkerState;
     void Worker();
@@ -457,10 +584,12 @@ private:
     void RunMetaJob(const std::vector<std::wstring>& exes);
     void EnqueueMetaJobLocked(std::vector<std::wstring> exes);
     void RebuildSnapshot(bool forceNotify, std::optional<bool> shellAvailable = std::nullopt);
-    bool ClickHosted(const TrayIcon& icon, tray::HostAction action, RECT cell = {}, bool allowProgramWake = false);
+    bool ClickHosted(const TrayIcon& icon, tray::HostAction action, RECT cell = {}, bool allowProgramWake = false, tray::TaskWindowFallback fallback = {});
+    bool PostTaskWindowFallback(tray::TaskWindowFallback fallback);
     void EnqueueUrgent(Job job);
     bool DispatchRemote(Job& job);
-    static void PrepareFallback(Job& job, tray::HostAction action);
+    bool PrepareFallback(Job& job, tray::HostAction action);
+    HostSendStatus SendHostedIcon(const TrayIcon& icon, tray::HostAction action, POINT at, RECT cell);
     HWND notify_;
     UINT msg_;
     std::function<std::vector<PinnedApp>()> appNames_;
@@ -469,6 +598,7 @@ private:
     std::mutex snapshotBuildMutex_, dispatchMutex_;
     std::condition_variable cv_;
     std::deque<Job> jobs_;
+    std::vector<tray::TaskWindowFallback> taskWindowFallbacks_;
     std::vector<TrayIcon> icons_;
     std::shared_ptr<const std::vector<TrayIcon>> snapshot_;
     bool loaded_ = false, available_ = false, stop_ = false;

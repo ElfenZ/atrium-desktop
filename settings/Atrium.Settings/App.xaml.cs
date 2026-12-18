@@ -29,7 +29,8 @@ public partial class App : Application
     private static extern IntPtr CreateMutexW(ref SecurityAttributes sa, bool initialOwner, string name);
     [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr handle);
     [DllImport("kernel32.dll")] private static extern IntPtr LocalFree(IntPtr hMem);
-    internal const string WindowProp = "Atrium.Settings.Window";
+    private static string ModeSuffix => CoreClient.Development ? ".Development" : "";
+    internal static string WindowProp => "Atrium.Settings.Window" + ModeSuffix;
     internal const uint OpenPageMessage = 0x8000 + 31;
     internal const uint CloseForUninstallMessage = 0x8000 + 32;
     internal const uint QuitFromMenuMessage = 0x8000 + 33;
@@ -86,7 +87,7 @@ public partial class App : Application
         SyncWinUiLanguage();
         // Single instance: a second launch (tray menu, double click) brings the
         // existing window to the front instead of opening another one.
-        string mutexName = @"Local\Atrium.Settings" + (ThemeOverride == null ? "" : "." + ThemeOverride);
+        string mutexName = @"Local\Atrium.Settings" + ModeSuffix + (ThemeOverride == null ? "" : "." + ThemeOverride);
         for (int attempt = 0; !TryAcquireInstanceMutex(mutexName, out _instance); ++attempt)
         {
             nint other = FindSettingsWindow();
@@ -141,38 +142,6 @@ public partial class App : Application
         var state = (_pendingCurrent, _pendingSaved);
         _pendingCurrent = _pendingSaved = null;
         return state;
-    }
-
-    internal static int? PageFromArgs(string[] args)
-    {
-        int i = Array.IndexOf(args, "--page");
-        if (i < 0 || i + 1 >= args.Length) return null;
-        return args[i + 1] switch
-        {
-            "material" => 0,
-            "shape" => 1,
-            "dock" => 2,
-            "notify" => 3,
-            "widgets" => 4,
-            "stage" => 5,
-            "displays" => 6,
-            "system" => 7,
-            "design" => 8,
-            "about" => 9,
-            "start" => 10,
-            "tray" => 11,
-            "status" => 12,
-            "clock" => 13,
-            "nowplaying" => 15,
-            "stacks" => 16,
-            "launchpad" => 17,
-            "menubar" => 18,
-            "spotlight" => 19,
-            "sidebar" => 20,
-            "icons" => 21,
-            "ime" => 14,
-            _ => null,
-        };
     }
 
     private static void ActivateExistingWindow(nint other)

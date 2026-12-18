@@ -143,8 +143,11 @@ constexpr std::array<std::pair<tray::HostAction, const wchar_t*>, 9> kActionMap{
                                                                                  {tray::HostAction::PopupOpen, L"popup-open"},
                                                                                  {tray::HostAction::PopupClose, L"popup-close"},
                                                                                  {tray::HostAction::Open, L"open"}}};
-constexpr std::array<std::pair<HostSendStatus, const wchar_t*>, 4> kSendStatusMap{
-    {{HostSendStatus::Sent, L"sent"}, {HostSendStatus::Partial, L"partial"}, {HostSendStatus::NotSent, L"not-sent"}, {HostSendStatus::Unknown, L"unknown"}}};
+constexpr std::array<std::pair<HostSendStatus, const wchar_t*>, 5> kSendStatusMap{{{HostSendStatus::Sent, L"sent"},
+                                                                                   {HostSendStatus::Partial, L"partial"},
+                                                                                   {HostSendStatus::NotSent, L"not-sent"},
+                                                                                   {HostSendStatus::Unknown, L"unknown"},
+                                                                                   {HostSendStatus::TargetChanged, L"target-changed"}}};
 constexpr std::array<std::pair<TrayHostYieldReason, const wchar_t*>, 4> kYieldReasonMap{{{TrayHostYieldReason::None, L"none"},
                                                                                          {TrayHostYieldReason::OtherProcess, L"other-process"},
                                                                                          {TrayHostYieldReason::RapidLoss, L"rapid-loss"},
@@ -391,9 +394,16 @@ std::string SerializeAgentCommand(const AgentCommandMessage& msg)
     case AgentCommandType::SetTrayPlaces: SetStr(o, L"cmd", L"set-tray-places"), o.SetNamedValue(L"anchor", RectToJson(msg.anchor)); break;
     case AgentCommandType::TraySend:
     case AgentCommandType::TrayHover:
-        SetStr(o, L"cmd", msg.type == AgentCommandType::TraySend ? L"tray-send" : L"tray-hover"), SetStr(o, L"key", msg.key);
-        if (msg.type == AgentCommandType::TraySend)
+        SetStr(o, L"cmd", msg.type == AgentCommandType::TraySend ? (msg.expected ? L"tray-send-pinned" : L"tray-send") : L"tray-hover");
+        SetStr(o, L"key", msg.key);
+        if (msg.type == AgentCommandType::TraySend) {
             SetStr(o, L"action", ToWire(kActionMap, msg.action));
+            if (const auto& target = msg.expected) {
+                SetStr(o, L"pid", std::to_wstring(target->pid));
+                SetStr(o, L"hwnd", std::to_wstring(reinterpret_cast<uintptr_t>(target->hwnd)));
+                SetStr(o, L"uid", std::to_wstring(target->uid));
+            }
+        }
         o.SetNamedValue(L"at", PointToJson(msg.at)), o.SetNamedValue(L"cell", RectToJson(msg.cell));
         break;
     case AgentCommandType::SyncDropBars: {
@@ -429,6 +439,14 @@ bool ValidateAndParseAgentCommand(const std::string& raw, AgentCommandMessage& o
     if (cmd == L"set-tray-places") {
         json::JsonObject anchorObj{nullptr};
         return out.type = AgentCommandType::SetTrayPlaces, GetNamedObj(o, L"anchor", anchorObj) && JsonToRect(anchorObj, out.anchor);
+    }
+    if (cmd == L"tray-send-pinned") {
+        uint64_t pid = 0, hwnd = 0, uid = 0;
+        if (!ParseTrayClickOrHover(o, true, out) || !ReadUint64(o, L"pid", pid) || pid == 0 || pid > MAXDWORD || !ReadUint64(o, L"hwnd", hwnd) || hwnd == 0 ||
+            hwnd > UINTPTR_MAX || !ReadUint64(o, L"uid", uid) || uid > UINT_MAX)
+            return false;
+        out.expected = HostedRegistration{DWORD(pid), reinterpret_cast<HWND>(uintptr_t(hwnd)), UINT(uid)};
+        return true;
     }
     if (cmd == L"tray-send")
         return ParseTrayClickOrHover(o, true, out);

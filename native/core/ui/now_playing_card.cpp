@@ -189,15 +189,25 @@ NowPlayingCard::NowPlayingCard(HINSTANCE instance) : surface_(instance, L"Atrium
     surface_.onDismiss = [this] { Close(); };
 }
 
-void NowPlayingCard::Open(RECT entry, RECT bar)
+void NowPlayingCard::Open(RECT entry, RECT bar, bool activate)
 {
     entry_ = entry;
     bar_ = bar;
     hover_ = pressed_ = Part::None;
     dragging_ = closing_ = false;
     states_.Clear();
-    Place(true);
+    regular_ = activate;
+    Place(activate);
     SetTimer(surface_.Hwnd(), kTickTimer, kTickMs, nullptr);
+}
+
+void NowPlayingCard::MakeRegular()
+{
+    if (!surface_.Visible())
+        return;
+    regular_ = true;
+    surface_.Activate();
+    surface_.Invalidate();
 }
 
 void NowPlayingCard::Close()
@@ -219,13 +229,13 @@ void NowPlayingCard::Close()
 }
 
 // kPopupGapDip off the bar's glass: centred on the entry along the bar, inside the work area.
-void NowPlayingCard::Place(bool show)
+void NowPlayingCard::Place(bool activate)
 {
     const RECT r = PopupRect(bar_, D2D1::SizeF(kW, kH), PopupAlign::Right, entry_);
-    if (show)
-        surface_.Show(r, true, PopupOrigin(bar_, r, entry_));
-    else
+    if (surface_.Visible())
         surface_.Move(r);
+    else
+        surface_.Show(r, activate, PopupOrigin(bar_, r, entry_));
 }
 
 void NowPlayingCard::Update(const MediaSnapshot& snapshot)
@@ -508,8 +518,13 @@ bool NowPlayingCard::Message(UINT m, WPARAM w, LPARAM l, LRESULT&)
             surface_.Invalidate(); // the progress bar and the time move on
         return true;
     case WM_ACTIVATE:
-        if (LOWORD(w) == WA_INACTIVE)
-            Close();
+        if (LOWORD(w) == WA_INACTIVE) {
+            // A hover-opened card is not active: its showing reports WA_INACTIVE and must stay.
+            if (regular_)
+                Close();
+        } else {
+            regular_ = true;
+        }
         return false;
     case WM_CAPTURECHANGED:
         if (reinterpret_cast<HWND>(l) != surface_.Hwnd()) {
@@ -542,6 +557,8 @@ bool NowPlayingCard::Message(UINT m, WPARAM w, LPARAM l, LRESULT&)
         surface_.Invalidate();
         return true;
     case WM_LBUTTONDOWN:
+        if (onInteract)
+            onInteract();
         pressed_ = HitAt(pt);
         if (pressed_ == Part::Track) {
             dragging_ = true;
@@ -570,6 +587,8 @@ bool NowPlayingCard::Message(UINT m, WPARAM w, LPARAM l, LRESULT&)
         return true;
     }
     case WM_KEYDOWN:
+        if (onInteract)
+            onInteract();
         if (w == VK_ESCAPE)
             Close();
         else if (w == VK_SPACE && media_.canPlayPause)

@@ -55,6 +55,8 @@ bool AdvanceGenerationOrRelease(HANDLE mutex, int& exitCode, const wchar_t* reas
     return false;
 }
 
+bool SameHostMode(HWND host) { return (GetPropW(host, kDevelopmentHostProp) != nullptr) == IsDevelopmentBuild(); }
+
 bool SignalOtherOpenSettings(HWND other)
 {
     if (other && PostMessageW(other, WM_OPEN_SETTINGS, 0, 0) != 0)
@@ -113,7 +115,7 @@ bool QuitOtherInstance(HWND other, DWORD timeoutMs, const std::wstring& expected
     return exited;
 }
 
-void OpenSettingsImpl(const wchar_t* page, bool showErrorUi, const std::wstring& widget = {}, bool addFrom = false)
+void OpenSettingsImpl(const wchar_t* page, bool showErrorUi, const std::wstring& widget = {}, bool addFrom = false, const wchar_t* displayNumber = nullptr)
 {
     const std::wstring dir = ExeDir();
     std::vector<std::wstring> candidates = {dir + L"\\Settings\\Atrium.Settings.exe", dir + L"\\Atrium.Settings.exe"};
@@ -125,6 +127,8 @@ void OpenSettingsImpl(const wchar_t* page, bool showErrorUi, const std::wstring&
         up.resize(pos);
     }
     std::wstring args = FormatSettingsLaunchArgs(page, DataDirectoryArgs());
+    if (displayNumber)
+        args += std::wstring(L" --widget-display ") + displayNumber;
     if (!widget.empty())
         args += (addFrom ? L" --add-from " : L" --widget ") + widget;
     for (const std::wstring& exe : candidates) {
@@ -163,6 +167,23 @@ std::wstring ExeDir() { return ParentDirectoryPath(ModulePath()); }
 // page: the settings app opens on it ("widgets"); an open window just comes to the front.
 void OpenSettings(const wchar_t* page, const std::wstring& widget, bool addFrom) { OpenSettingsImpl(page, true, widget, addFrom); }
 
+void OpenSettingsForWidgetDisplay(HMONITOR monitor)
+{
+    MONITORINFOEXW info{};
+    info.cbSize = sizeof(info);
+    const wchar_t* number = nullptr;
+    if (GetMonitorInfoW(monitor, &info)) {
+        const std::wstring_view name = info.szDevice;
+        const auto prefix = name.rfind(L"DISPLAY");
+        if (prefix != name.npos) {
+            const auto suffix = name.substr(prefix + 7);
+            if (!suffix.empty() && suffix.find_first_not_of(L"0123456789") == name.npos)
+                number = suffix.data();
+        }
+    }
+    OpenSettingsImpl(L"widgets", true, {}, false, number);
+}
+
 void OpenSettingsQuiet(const wchar_t* page) { OpenSettingsImpl(page, false); }
 
 std::thread StartLogonUpdate(const Settings& settings)
@@ -198,7 +219,7 @@ std::optional<int> HandleLaunchCommand(const CoreLaunchOptions& launch, HINSTANC
         return std::nullopt;
     const std::wstring selfExe = ModulePath();
     HWND other = FindWindowForExecutable(kHostClass, selfExe);
-    if (!other)
+    if (!other || !SameHostMode(other))
         return 0;
     return QuitOtherInstance(other, 10000, selfExe) ? 0 : 1;
 }
@@ -240,6 +261,13 @@ HANDLE AcquireInstanceMutex(int& exitCode, bool replace)
     }
     const std::wstring selfExe = ModulePath();
     HWND other = FindWindowW(kHostClass, nullptr);
+    // Keep a single shell owner without forwarding a launch to the other mode.
+    if (other && !SameHostMode(other)) {
+        if (mutex)
+            CloseHandle(mutex);
+        exitCode = 1;
+        return nullptr;
+    }
     const bool same = other && SameExecutableWindow(other, selfExe);
     if ((same || !other) && !replace) {
         SignalOtherOpenSettings(other);

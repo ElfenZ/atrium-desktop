@@ -714,7 +714,7 @@ public sealed partial class MainWindow
                 old.Remove(card);
             }
             var before = card.Tile;
-            bool moved = (card.Widget.Col, card.Widget.Row, card.Widget.Size) != (w.Col, w.Row, w.Size);
+            bool moved = (card.Widget.Col, card.Widget.Row, card.Widget.X, card.Widget.Y, card.Widget.Size) != (w.Col, w.Row, w.X, w.Y, w.Size);
             card.Widget = w;
             bool dark = frame.Lumas[i] > 0.5f;
             long stamp = WidgetFaces.Stamp(w.Kind, w.WeatherOf);
@@ -845,7 +845,7 @@ public sealed partial class MainWindow
             _widgetWatcher.EnableRaisingEvents = true;
         }
 
-        // Match the selected desktop's grid, including mixed scaling.
+        // Draw the free layout on the selected display, including mixed scaling.
         var displays = DesktopDisplay.Read();
         if (_widgetSends > 0) return; // the file is behind the edits; drawn when they are answered
         if (!TryReadWidgets(displays.FirstOrDefault(d => d.Primary)?.Id ?? "", out var read))
@@ -914,6 +914,26 @@ public sealed partial class MainWindow
     {
         var s = CurrentSettings;
         double left = area.Left, top = area.Top, right = area.Right, bottom = area.Bottom;
+        if (s.StageManager && view.Stage)
+        {
+            if (view.StageRight) right -= WStageStrip;
+            else left += WStageStrip;
+        }
+        const double Step = WCell + WGap;
+        var raw = _widgets.Where(w => w.Display == display?.Id).ToList();
+        var free = raw.Where(w => w.X.HasValue && w.Y.HasValue).ToList();
+        List<GlassTile> tiles = [];
+        foreach (var widget in free)
+        {
+            var (wc, wr) = WidgetSpan(widget.Size);
+            double w = wc * Step - WGap, h = wr * Step - WGap;
+            double x = view.WidgetsOnRight ? right - widget.X!.Value - w : left + widget.X!.Value;
+            double y = top + widget.Y!.Value;
+            tiles.Add(new GlassTile(Math.Clamp(x, left, Math.Max(left, right - w)), Math.Clamp(y, top, Math.Max(top, bottom - h)), w, h, Design.RadiusXl));
+        }
+
+        // A disconnected display may still have pre-migration grid records.
+        if (s.MenuBar && view.MenuBar) top += 24;
         switch (s.Bar && (view.Taskbar || s.BarFollowsPointer) ? view.BarEdge : "")
         {
             case "": break;
@@ -922,21 +942,16 @@ public sealed partial class MainWindow
             case "right": right -= WBarReserve; break;
             default: bottom -= WBarReserve; break;
         }
-        if (s.StageManager && view.Stage)
-        {
-            if (view.StageRight) right -= WStageStrip;
-            else left += WStageStrip;
-        }
-        const double Step = WCell + WGap;
         int cols = Math.Max(1, (int)((right - left - 2 * WMargin + WGap) / Step)), rows = Math.Max(1, (int)((bottom - top - 2 * WMargin + WGap) / Step));
-        var placed = RefitMapWidgets([.. _widgets.Where(w => w.Display == display?.Id)], cols, rows);
-        return ([.. placed.Select(widget =>
+        var placed = RefitMapWidgets([.. raw.Where(w => !w.X.HasValue || !w.Y.HasValue)], cols, rows);
+        tiles.AddRange(placed.Select(widget =>
         {
             var (wc, wr) = WidgetSpan(widget.Size);
             double w = wc * Step - WGap, h = wr * Step - WGap;
             double x = view.WidgetsOnRight ? right - WMargin - widget.Col * Step - w : left + WMargin + widget.Col * Step;
             return new GlassTile(x, top + WMargin + widget.Row * Step, w, h, Design.RadiusXl);
-        })], placed);
+        }));
+        return (tiles, [.. free, .. placed]);
     }
 
     private static (int Cols, int Rows) WidgetSpan(string size) => (size == "small" ? 1 : 2, size == "large" ? 2 : 1);
@@ -1023,7 +1038,7 @@ public sealed partial class MainWindow
                     string size = NormalizeWidgetSize(kind, ((string?)o["size"] ?? "small").ToLowerInvariant());
                     int col = (int?)(double?)o["col"] ?? 0, row = (int?)(double?)o["row"] ?? 0;
                     string display = (string?)o["display"] is { Length: > 0 } own ? own : primary;
-                    widgets.Add(new((string?)o["id"] ?? "", kind, size, col, row, display, WidgetOptions.Read(o)));
+                    widgets.Add(new((string?)o["id"] ?? "", kind, size, col, row, display, WidgetOptions.Read(o), (double?)o["x"], (double?)o["y"]));
                 }
                 return true;
             }

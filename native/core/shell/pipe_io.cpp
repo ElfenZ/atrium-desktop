@@ -2,6 +2,17 @@
 
 namespace atrium {
 
+std::wstring CoreSessionPipeName(std::wstring_view service, bool development)
+{
+    DWORD session = 0;
+    ProcessIdToSessionId(GetCurrentProcessId(), &session);
+    std::wstring pipe = LR"(\\.\pipe\Atrium.)";
+    pipe.append(service);
+    if (development)
+        pipe += L".Development";
+    return pipe + L"." + std::to_wstring(session);
+}
+
 namespace {
 
 void ResetOverlapped(OVERLAPPED& ov)

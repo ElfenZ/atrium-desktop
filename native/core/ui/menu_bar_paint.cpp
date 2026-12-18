@@ -9,6 +9,7 @@
 #include "shell/tray_model.h"
 #include "ui/now_playing_card.h"
 #include "ui/popup_theme.h"
+#include "ui/system_telemetry_text.h"
 #include "ui/widget_faces.h"
 
 #include <algorithm>
@@ -36,25 +37,6 @@ bool SameTraySlotBinding(const TrayIcon* a, const TrayIcon* b)
 std::wstring Degrees(float t) { return std::to_wstring(int(std::lround(t))) + L"°"; }
 
 std::wstring Percent(const SystemStatus& s) { return s.batteryPercent < 0 ? std::wstring() : std::to_wstring(s.batteryPercent) + L"%"; }
-
-std::wstring FormatNetRate(double bps)
-{
-    wchar_t b[24] = {};
-    const double v = std::max(0.0, bps);
-    if (v < 1024.0) {
-        swprintf_s(b, L"%d B/s", int(std::lround(v)));
-    } else if (v < 1024.0 * 1024.0) {
-        const double kb = v / 1024.0;
-        swprintf_s(b, kb >= 100.0 ? L"%.0f KB/s" : L"%.1f KB/s", kb);
-    } else if (v < 1024.0 * 1024.0 * 1024.0) {
-        const double mb = v / (1024.0 * 1024.0);
-        swprintf_s(b, mb >= 100.0 ? L"%.0f MB/s" : L"%.1f MB/s", mb);
-    } else {
-        const double gb = v / (1024.0 * 1024.0 * 1024.0);
-        swprintf_s(b, gb >= 100.0 ? L"%.0f GB/s" : L"%.1f GB/s", gb);
-    }
-    return b;
-}
 
 // The network speed's arrows (Canvas::Arrow) beside the Body text.
 constexpr float kArrowW = Canvas::ArrowWidth(design::kTypeBody);
@@ -372,8 +354,7 @@ void MenuBar::LayoutMonitors(float& r)
         const float value = std::ceil(TextWidth(L"100%", false));
         float content = 0;
         for (const wchar_t* name : {L"CPU", L"GPU", L"RAM"})
-            if (name[0] != L'G' || sysMon_.gpu >= 0)
-                content += (content > 0 ? kGroupGap : 0) + std::ceil(TextWidth(name, false)) + kPairGap + value;
+            content += (content > 0 ? kGroupGap : 0) + std::ceil(TextWidth(name, false)) + kPairGap + value;
         PlaceEntry(r, L"#sysmon", content, value);
     }
 }
@@ -897,7 +878,7 @@ void MenuBar::PaintNetSpeed(Canvas& c, const Item& it, D2D1_COLOR_F ink)
     for (const bool down : {true, false}) {
         c.Arrow(x + kArrowW / 2, kMid, design::kTypeBody, down, color);
         x += kArrowW + kPairGap;
-        EntryText(c, FormatNetRate(netSpeed_.linked ? (down ? netSpeed_.downBps : netSpeed_.upBps) : 0.0), x, it.text, color);
+        EntryText(c, telemetry::FormatNetRate(netSpeed_.linked ? (down ? netSpeed_.downBps : netSpeed_.upBps) : 0.0), x, it.text, color);
         x += it.text + kGroupGap;
     }
 }
@@ -907,8 +888,6 @@ int MenuBar::MetricAt(const Item& it, float x) const
 {
     float end = it.left + kPad - kGroupGap / 2;
     for (const auto& [name, metric] : {std::pair{L"CPU", 0}, {L"GPU", 1}}) {
-        if (metric == 1 && sysMon_.gpu < 0)
-            continue;
         end += std::ceil(TextWidth(name, false)) + kPairGap + it.text + kGroupGap;
         if (x < end)
             return metric;
@@ -920,17 +899,16 @@ int MenuBar::MetricAt(const Item& it, float x) const
 void MenuBar::PaintSysMon(Canvas& c, const Item& it, D2D1_COLOR_F ink)
 {
     float x = it.left + kPad;
-    auto metric = [&](const wchar_t* name, int pct) {
+    auto metric = [&](const wchar_t* name, std::optional<int> pct) {
         const float nameW = std::ceil(TextWidth(name, false));
         EntryText(c, name, x, nameW, c.theme.subtext);
         x += nameW + kPairGap;
-        EntryText(c, std::to_wstring(std::clamp(pct, 0, 100)) + L"%", x, it.text, ink, 2);
+        EntryText(c, telemetry::PercentText(pct), x, it.text, ink, 2);
         x += it.text + kGroupGap;
     };
-    metric(L"CPU", sysMon_.cpu);
-    if (sysMon_.gpu >= 0)
-        metric(L"GPU", sysMon_.gpu);
-    metric(L"RAM", sysMon_.ram);
+    metric(L"CPU", sysMon_.cpuPercent);
+    metric(L"GPU", sysMon_.menuGpuPercent);
+    metric(L"RAM", sysMon_.ramPercent);
 }
 
 // What is sung in the bar's ink, the rest in its grey; a line longer than the room scrolls under soft ends.
@@ -1077,9 +1055,14 @@ void MenuBar::PaintEntry(Canvas& c, const Item& it, D2D1_COLOR_F ink)
 
 std::wstring MenuBar::HoverTipTextFor(size_t itemIndex) const
 {
-    if (itemIndex < items_.size() && items_[itemIndex].key == L"#nowplaying")
+    if (itemIndex >= items_.size())
+        return {};
+    const auto& key = items_[itemIndex].key;
+    if (key == L"#nowplaying")
         return TrimTipText(musicTip_); // the track, as on the bar
-    if (itemIndex >= items_.size() || !items_[itemIndex].key.starts_with(L"#app:"))
+    if (key == L"#sysmon")
+        return telemetry::FullTip(sysMon_);
+    if (!key.starts_with(L"#app:"))
         return {};
     const size_t slot = std::stoul(items_[itemIndex].key.substr(5));
     if (const auto tray = TrayForSlot(slot)) {
@@ -1093,7 +1076,8 @@ std::wstring MenuBar::HoverTipTextFor(size_t itemIndex) const
 void MenuBar::ArmHoverTip()
 {
     KillTimer(surface_.Hwnd(), kTipTimer);
-    if (!on_ || !shown_ || hover_ < 0 || HoverTipTextFor(size_t(hover_)).empty()) {
+    if (!on_ || !shown_ || hover_ < 0 || HoverTipTextFor(size_t(hover_)).empty() ||
+        (nowPlayingHoverOpen_ && size_t(hover_) < items_.size() && items_[size_t(hover_)].key == L"#nowplaying")) {
         HideHoverTip();
         return;
     }
@@ -1117,6 +1101,7 @@ void MenuBar::ShowHoverTip()
     }
     hoverTipText_ = text;
     hoverTipItem_ = hover_;
+    telemetryTipDemand_.Set(items_[size_t(hover_)].key == L"#sysmon");
     constexpr float kMaxW = 320.f;
     float wDip = 120.f, hDip = kTipMinH;
     winrt::com_ptr<IDWriteTextFormat> fmt;
@@ -1147,6 +1132,7 @@ void MenuBar::HideHoverTip()
 {
     KillTimer(surface_.Hwnd(), kTipTimer);
     hoverTipItem_ = -1;
+    telemetryTipDemand_.Set(false);
     hoverTipText_.clear();
     if (tooltip_ && tooltip_->Visible())
         tooltip_->Hide(false);
@@ -1250,17 +1236,22 @@ void MenuBar::SetNetSpeed(const MenuBarNetSpeed& speed)
         surface_.Invalidate();
 }
 
-void MenuBar::SetSysMon(const MenuBarSysMon& usage)
+void MenuBar::RefreshSysMon()
 {
-    if (sysMon_ == usage)
+    if (!on_ || !Shows(L"sysmon"))
         return;
-    const bool gpuVisChanged = (usage.gpu >= 0) != (sysMon_.gpu >= 0);
-    sysMon_ = usage;
-    if (on_ && Shows(L"sysmon")) {
-        if (gpuVisChanged)
-            Layout();
+    const auto next = SystemTelemetry::Shared().TryLatest();
+    if (!next || *next == sysMon_)
+        return;
+    const bool changedOnBar =
+        next->cpuPercent != sysMon_.cpuPercent || next->menuGpuPercent != sysMon_.menuGpuPercent || next->ramPercent != sysMon_.ramPercent;
+    sysMon_ = *next;
+    if (onSysMonSampled && sysMon_.sampleId)
+        onSysMonSampled(sysMon_.cpuPercent.value_or(0), sysMon_.menuGpuPercent.value_or(-1), sysMon_.ramPercent.value_or(0));
+    if (changedOnBar)
         surface_.Invalidate();
-    }
+    if (hoverTipItem_ >= 0 && hoverTipItem_ == hover_ && items_[size_t(hoverTipItem_)].key == L"#sysmon")
+        UpdateHoverTip();
 }
 
 // A pinned app acts like its tray icon when it has one.
