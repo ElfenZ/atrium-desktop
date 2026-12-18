@@ -507,15 +507,22 @@ TEST_F(ShellkitTest, DragOutAndDropTargetHelpers)
 
         // Files drag object across two different folders -> CF_HDROP & Shell IDList Array
         const std::vector<std::wstring> srcFiles{fileA.wstring(), fileB.wstring()};
+        // The Shell can expand an 8.3 TEMP path. Check the files in order, including their count.
+        const auto expectSourceFiles = [&srcFiles](IDataObject* data) {
+            const auto paths = drop_target::ExtractPathsFromDataObject(data);
+            ASSERT_EQ(paths.size(), srcFiles.size());
+            for (size_t i = 0; i < paths.size(); ++i)
+                EXPECT_TRUE(fs::equivalent(paths[i], srcFiles[i])) << paths[i] << " vs " << srcFiles[i];
+        };
         const winrt::com_ptr<IDataObject> filesObj = drag_out::CreateFilesDataObject(srcFiles);
         ASSERT_TRUE(filesObj);
         EXPECT_TRUE(drop_target::HasFileDropData(filesObj.get()));
-        EXPECT_EQ(drop_target::ExtractPathsFromDataObject(filesObj.get()), srcFiles);
+        expectSourceFiles(filesObj.get());
 
         const auto cfIdList = static_cast<CLIPFORMAT>(RegisterClipboardFormatW(CFSTR_SHELLIDLIST));
         auto idListOnly = winrt::make<SingleFormatDataObject>(filesObj, cfIdList);
         EXPECT_TRUE(drop_target::HasFileDropData(idListOnly.get()));
-        EXPECT_EQ(drop_target::ExtractPathsFromDataObject(idListOnly.get()), srcFiles);
+        expectSourceFiles(idListOnly.get());
 
         // DropTarget registers cleanly on an OLE-initialized STA HWND.
         NotifyWindow dropWin;
