@@ -1601,6 +1601,12 @@
   "Shows what you copied recently.": "Показывает недавно скопированное.",
   "Kept on this PC with a limit you choose; text, images and files; not synced with Win+V.": "Хранится на этом ПК с выбранным пределом; текст, изображения и файлы; не синхронизируется с Win+V.",
   "Space used: {0}": "Занято: {0}",
-  "Synced with Win+V. Up to 25 items; text and images up to 4 MB; no files.": "Синхронизируется с Win+V. До 25 элементов; текст и изображения до 4 МБ; без файлов."
+  "Synced with Win+V. Up to 25 items; text and images up to 4 MB; no files.": "Синхронизируется с Win+V. До 25 элементов; текст и изображения до 4 МБ; без файлов.",
+  "Taskbar right-side order": "Порядок элементов справа на панели задач",
+  "Drag to reorder. Hidden items keep their place.": "Перетащите элементы, чтобы изменить порядок. Скрытые элементы сохраняют своё место.",
+  "Notification Center": "Центр уведомлений",
+  "Folder stacks": "Стопки папок",
+  "Status spacing": "Интервал между элементами состояния",
+  "Group spacing": "Интервал между группами"
  }
 }

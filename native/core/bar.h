@@ -25,6 +25,7 @@
 #include "shell/task_model.h"
 #include "shell/displays.h"
 #include "shell/taskbar_audio.h"
+#include "shell/taskbar_icon_fit.h"
 #include "taskbar_volume_gesture.h"
 #include "design_tokens.h"
 #include "ui/menu_bar_appbar.h"
@@ -263,12 +264,7 @@ private:
         std::wstring key; // app key, L"#clock", or empty for the bar itself
         RECT rect{};
     };
-    struct CachedIcon {
-        uint64_t version = 0;
-        int px = 0;
-        uint64_t id = 0;
-        std::shared_ptr<const IconImage> image;
-    };
+    using CachedIcon = TaskbarIconEntry; // shell/taskbar_icon_fit.h: the fitted taskbar icon and its texture id
 
     enum class SessionEnd { Exit, Switch, Retry };
 
@@ -304,7 +300,8 @@ private:
     struct LayoutMetrics;
     HMONITOR ResolveRelayoutMonitor(MONITORINFO& mi);
     bool ResolveLayoutTarget(RelayoutTarget& out);
-    void FitAppStrip(LayoutMetrics& m, float scale, int screenW, int maxW, int rightPlates, int statusSlots);
+    void ComputeRightWidths(LayoutMetrics& m, BarEdge edge, float scale, int plate, int gap) const;
+    void FitAppStrip(LayoutMetrics& m, float scale, int screenW, int maxW, int total) const;
     LayoutMetrics ComputeLayoutMetrics(const RelayoutTarget& target);
     BarScene InitLayoutScene(const RelayoutTarget& target, const LayoutMetrics& m) const;
     void ResolveTaskIcon(const TaskItem& t, int iconPx, std::map<std::wstring, CachedIcon>& keep, SceneItem& it);
@@ -330,6 +327,7 @@ private:
     void ClickEntry(const std::wstring& key);
     // The right-hand group (Relayout): each entry from the bar's end leftwards, and the metrics they share.
     struct RightEntry {
+        const wchar_t* id;
         const wchar_t* key;
         int width;
         std::optional<Icon> symbol;

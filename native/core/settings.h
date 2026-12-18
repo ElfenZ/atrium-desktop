@@ -25,6 +25,9 @@ inline constexpr const wchar_t* kMenuBarDefaultItems[] = {L"atrium",  L"settings
 // Always on it: the system's own state (no switch for them).
 inline constexpr const wchar_t* kMenuBarFixedItems[] = {L"weather", L"bluetooth", L"battery", L"network"};
 
+// Bottom bar slots, in reading order. Hidden slots keep their position in the list.
+inline constexpr const wchar_t* kDockRightDefault[] = {L"stacks", L"tray", L"nowplaying", L"status", L"ime", L"clock", L"notifications", L"desktop"};
+
 // One glass material: what a preset sets. Settings keeps the global one in its own fields.
 struct Material {
     std::wstring preset = L"liquid"; // liquid | frosted | custom (informational)
@@ -70,7 +73,9 @@ struct Settings {
     double height = 60;
     double margin = 12;              // gap above the bottom of the work area (DIP, on the 4 grid)
     double iconSize = 30;
-    double iconSpacing = 4;          // gap between neighbouring icon plates (bar and right-hand entries), DIP
+    double groupSpacing = 14;        // clearance on either side of the bottom divider, DIP
+    double statusSpacing = 12;       // visible gap in the bottom right group, DIP (DESIGN.md §12)
+    double iconSpacing = 16;         // gap between neighbouring app plates, DIP (DESIGN.md §12)
     double magnify = 1.7;            // dock magnification under the pointer: icon scale, 1 = off
     bool showStart = true;           // the start button at the left of the taskbar
     bool startTray = true;           // the tray's button in the start menu's capsule
@@ -144,7 +149,8 @@ struct Settings {
     bool barFullscreenHide = true;   // always shown: a full-screen app in front (a video, F11) has the screen, the bar goes (#134)
     bool desktopIconsAvoid = false;  // desktop icons where the bar may be move to the next free places (shell/desktop_icons.h)
     std::wstring barEdge = L"bottom"; // bottom | top | left | right
-    std::wstring statusStyle = L"ring"; // the status entry: ring (a ring round the Wi-Fi fan) | icons (network, volume, battery)
+    std::wstring statusStyle = L"wifi"; // Wi-Fi/network only | ring | icons (network, volume, battery)
+    std::vector<std::wstring> dockRightOrder{std::begin(kDockRightDefault), std::end(kDockRightDefault)};
     // The menu bar at the top of the main display (ui/menu_bar.h), as macOS's: light | dark (acrylic) | transparent.
     bool menuBar = false;
     bool menuBarMonochrome = true; // single-colour app icons on the top bar only

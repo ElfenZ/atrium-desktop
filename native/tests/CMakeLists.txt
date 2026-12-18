@@ -21,6 +21,7 @@ include(GoogleTest)
 add_executable(atrium_unit_tests
     gtest_mta_env.cpp
     app_catalog_rules.cpp
+    bar_dock_layout.cpp
     bar_edge.cpp
     bar_shutdown.cpp
     buoy_model.cpp

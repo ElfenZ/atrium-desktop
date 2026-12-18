@@ -49,7 +49,9 @@ internal sealed partial class BarSettings
     public double Height { get; set; } = 60;
     public double Margin { get; set; } = 12;
     public double IconSize { get; set; } = 30;
-    public double IconSpacing { get; set; } = 4;       // DIP between neighbouring icon plates (apps and right-hand entries)
+    public double GroupSpacing { get; set; } = 14;
+    public double StatusSpacing { get; set; } = 12;    // visible DIP gap in the bottom right group
+    public double IconSpacing { get; set; } = 16;      // DIP between neighbouring app plates
     public double Magnify { get; set; } = 1.7;         // icon scale under the pointer, 1 = off
     public bool HoverRise { get; set; }               // glass follows the magnification wave (off unless chosen)
     public bool RiseNear { get; set; } = true;         // and for a pointer resting just above the bar
@@ -116,7 +118,14 @@ internal sealed partial class BarSettings
     public bool BarFullscreenHide { get; set; } = true; // always shown: a full-screen app in front (a video, F11) has the screen
     public bool DesktopIconsAvoid { get; set; }         // desktop icons where the bar may be move to the next free places
     public string BarEdge { get; set; } = "bottom"; // bottom | top | left | right
-    public string StatusStyle { get; set; } = "ring"; // ring | icons (network, volume, battery as on the Windows taskbar)
+    public string StatusStyle { get; set; } = "wifi"; // standalone network glyph | ring | icons
+    public static readonly string[] DockRightDefault = ["stacks", "tray", "nowplaying", "status", "ime", "clock", "notifications", "desktop"];
+    public List<string> DockRightOrder { get; set; } = [.. DockRightDefault];
+    // Mirrors Bar::FitAppStrip: fixed width is a preference, never a demand to cut permanent entries.
+    internal static double ResolveDockWidth(bool autoWidth, double preferred, double fittedContent, double permanentContent, double screenWidth) =>
+        Math.Max(autoWidth ? Math.Min(fittedContent, preferred) : preferred, Math.Min(permanentContent, screenWidth));
+    internal static List<string> NormalizeDockRightOrder(IEnumerable<string> order) =>
+        [.. order.Where(DockRightDefault.Contains).Concat(DockRightDefault).Distinct(StringComparer.Ordinal)];
     public bool MenuBar { get; set; }                        // the menu bar at the top of the main display
     public bool MenuBarMonochrome { get; set; } = true;
     public string MenuBarStyle { get; set; } = "light";      // light | dark | transparent | system (Windows' light or dark)
@@ -288,6 +297,7 @@ internal sealed partial class BarSettings
         copy.FolderStacks = [.. FolderStacks];
         copy.FolderStackFiles = [.. FolderStackFiles];
         copy.ControlRows = [.. ControlRows];
+        copy.DockRightOrder = [.. DockRightOrder];
         copy.MenuBarItems = [.. MenuBarItems];
         copy.MenuBarApps = [.. MenuBarApps];
         return copy;
@@ -301,7 +311,8 @@ internal sealed partial class BarSettings
     public bool SameAs(BarSettings o) =>
         SameMaterial(o) && Preset == o.Preset && Materials.SequenceEqual(o.Materials) &&
         CornerRadius == o.CornerRadius && Width == o.Width && Height == o.Height &&
-        Margin == o.Margin && IconSize == o.IconSize && IconSpacing == o.IconSpacing && Magnify == o.Magnify &&
+        Margin == o.Margin && IconSize == o.IconSize && IconSpacing == o.IconSpacing &&
+        StatusSpacing == o.StatusSpacing && GroupSpacing == o.GroupSpacing && Magnify == o.Magnify &&
         HoverRise == o.HoverRise && RiseNear == o.RiseNear && MagnifyNear == o.MagnifyNear && NearEnter == o.NearEnter &&
         NearLeave == o.NearLeave && AutoWidth == o.AutoWidth && ShowClock == o.ShowClock &&
         ShowClockSeconds == o.ShowClockSeconds &&
@@ -327,7 +338,8 @@ internal sealed partial class BarSettings
         TextColor == o.TextColor && Language == o.Language && AutoHide == o.AutoHide &&
         BarDodge == o.BarDodge && BarReserve == o.BarReserve && BarFullscreenHide == o.BarFullscreenHide &&
         DesktopIconsAvoid == o.DesktopIconsAvoid &&
-        BarEdge == o.BarEdge && StatusStyle == o.StatusStyle && MenuBar == o.MenuBar && MenuBarStyle == o.MenuBarStyle &&
+        BarEdge == o.BarEdge && StatusStyle == o.StatusStyle && DockRightOrder.SequenceEqual(o.DockRightOrder) &&
+        MenuBar == o.MenuBar && MenuBarStyle == o.MenuBarStyle &&
         MenuBarMonochrome == o.MenuBarMonochrome && MenuBarItems.SequenceEqual(o.MenuBarItems) && MenuBarApps.SequenceEqual(o.MenuBarApps) &&
         ControlRows.SequenceEqual(o.ControlRows) && ControlButtonSize == o.ControlButtonSize && NotifyTimeout == o.NotifyTimeout &&
         NotifyAlways == o.NotifyAlways &&

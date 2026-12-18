@@ -1601,6 +1601,12 @@
   "Shows what you copied recently.": "Son kopyaladıklarınızı gösterir.",
   "Kept on this PC with a limit you choose; text, images and files; not synced with Win+V.": "Seçtiğiniz bir sınırla bu bilgisayarda tutulur; metin, görüntü ve dosyalar; Win+V ile eşitlenmez.",
   "Space used: {0}": "Kullanılan alan: {0}",
-  "Synced with Win+V. Up to 25 items; text and images up to 4 MB; no files.": "Win+V ile eşitlenir. En fazla 25 öğe; 4 MB'a kadar metin ve görüntüler; dosya yok."
+  "Synced with Win+V. Up to 25 items; text and images up to 4 MB; no files.": "Win+V ile eşitlenir. En fazla 25 öğe; 4 MB'a kadar metin ve görüntüler; dosya yok.",
+  "Taskbar right-side order": "Görev çubuğunun sağındaki öğelerin sırası",
+  "Drag to reorder. Hidden items keep their place.": "Sırayı değiştirmek için sürükleyin. Gizli öğeler yerlerini korur.",
+  "Notification Center": "Bildirim Merkezi",
+  "Folder stacks": "Klasör yığınları",
+  "Status spacing": "Durum alanı aralığı",
+  "Group spacing": "Grup aralığı"
  }
 }

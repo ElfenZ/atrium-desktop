@@ -24,14 +24,17 @@ public sealed partial class MainWindow
     // The bar in hero DIP (real DIP * S). Lefts are base positions; Map() is the magnification wave
     // (BarPainter::MapX: the local scale 1 + K * (1 + cos(pi x)) / 2 over Range, integrated from the
     // pointer at Centre), BarX/BarW the stretched glass the wave makes.
+    // Right-hand entries occupy a slot as wide as their ink plus both insets (DESIGN.md §12);
+    // *X are those slots' left edges, *W their widths. Plate slots (apps, Start, Launchpad, Spotlight) are P wide.
     internal sealed record BarGeometry(
         double S, double BaseX, double BarX, double BarY, double BarW, double BarH, double Radius, double MaxW,
         int N, double Icon, double P, double PlateR, double AppsLeft, double Pitch, double PlateY,
         bool Clock, double ClockX, double ClockW, double TimePx, double DatePx, double SepX,
         double StartX, double TrayX, double ImeX, double StatusX, double BellX,
         double K, double Centre, double Range,
-        double LoupeX0, double LoupeY0, double LoupeW, double LoupeH, double StatusExtra = 0, double DeskX = -1,
-        double LaunchX = -1, double MusicX = -1, double StacksX = -1, double SpotlightX = -1)
+        double LoupeX0, double LoupeY0, double LoupeW, double LoupeH, double StatusW = 0, double DeskX = -1,
+        double LaunchX = -1, double MusicX = -1, double StacksX = -1, double SpotlightX = -1, bool StatusIcons = false, bool StatusNetworkOnly = false,
+        double TrayW = 0, double ImeW = 0, double BellW = 0, double MusicW = 0, double StacksW = 0, double StatusPitch = 0, double SepGap = 0)
     {
         public double PlateX(int i) => BaseX + (AppsLeft + i * Pitch) * S;
 
@@ -159,60 +162,108 @@ public sealed partial class MainWindow
     }
 
     // The bar at scale `scale` at the bottom of a view of viewW x viewH; `wave`: as if the pointer
-    // rested on the second app (else no magnification).
+    // rested on the second app (else no magnification). Mirrors Bar::ComputeLayoutMetrics,
+    // ComputeRightWidths and BuildLayoutScene (bar_layout.cpp, DESIGN.md §12).
     private BarGeometry BarLayout(BarSettings s, double viewW, double viewH, double scale, bool wave)
     {
         double h = s.Height, i = Math.Clamp(s.IconSize, 12, h - 16);
-        double p = Math.Max(i + 4, Math.Min(h - 12, Math.Round(i * 1.55)));
-        double v = Math.Floor((h - p) / 2), pad = v + 4, gap = Math.Max(2, Math.Round(s.IconSpacing));
-        double timePx = h * 0.25, datePx = h * 0.19, sepGap = 8;
-        double clockW = s.ShowClock ? Math.Max(timePx * (s.ShowClockSeconds ? 4.8 : 2.75), datePx * 5.7) + 22 : 0;
-        double deskW = s.ShowDesktop ? Math.Max(10, Math.Round(i * 0.45)) : 0; // the Show Desktop slot
-        int rightCount = (s.ShowTray ? 1 : 0) + (s.ImeStatus ? 1 : 0) + (s.ShowStatus ? 1 : 0) +
-            (s.ShowNotifications ? 1 : 0) + (s.ShowClock ? 1 : 0) + (s.ShowDesktop ? 1 : 0) + (s.ShowNowPlaying ? 1 : 0) + (s.ShowFolderStacks ? 1 : 0);
-        // As icons: a slot as wide as an app's for the speaker and for the battery (BarLayout's statusSlots).
-        double statusExtra = s.StatusStyle == "icons" ? (1 + (BarFace.HasBattery() ? 1 : 0)) * (p + gap) : 0;
-        double rightW = (rightCount - (s.ShowClock ? 1 : 0) - (s.ShowDesktop ? 1 : 0)) * p +
-            (s.ShowStatus ? statusExtra : 0) + clockW + deskW + Math.Max(0, rightCount - 1) * gap;
+        double p = Math.Max(i + 4, Math.Min(h - 12, Math.Round(i * 1.55, MidpointRounding.AwayFromZero)));
+        double v = Math.Floor((h - p) / 2), pad = v + 4, gap = Math.Max(2, Math.Round(s.IconSpacing, MidpointRounding.AwayFromZero));
+        double timePx = h * 0.25, datePx = h * 0.19;
+        bool bottom = s.BarEdge == "bottom";
+        double sepGap = bottom ? 0 : 8;
+        double statusGap = Math.Round(s.StatusSpacing, MidpointRounding.AwayFromZero);
+        double clockW = s.ShowClock ? Math.Ceiling(BarFace.MeasureClockWidth(s.ShowClockSeconds, timePx, datePx)) + (bottom ? statusGap : 22) : 0;
+        double deskW = Math.Max(10, Math.Round(i * 0.45)); // the Show Desktop slot
+        var look = StatusLook.Current();
+        bool statusAudio = true; // this computer has a playback device; the ring and the icons style show the speaker
+        double RightGap() => bottom ? 0 : gap;
+        double StatusPitch() => bottom ? Math.Ceiling(DockInk.BatteryInk(p)) + statusGap : p + gap;
+        double SlotForInk(double ink) => DockInk.SlotForInk(ink, bottom, p, i, statusGap);
+        double RightWidth(string id) => id switch
+        {
+            "desktop" => deskW,
+            "notifications" => SlotForInk(DockInk.BellInk(i)),
+            "clock" => clockW,
+            "nowplaying" => SlotForInk(DockInk.MusicInk(i)),
+            "status" => SlotForInk(DockInk.StatusInk(s.StatusStyle, look.Connected, look.Wifi, statusAudio, look.Battery, i, p, StatusPitch())),
+            "ime" => SlotForInk(DockInk.ImeInk(i)),
+            "tray" => bottom ? SlotForInk(DockInk.TrayChevronInk(i)) : p,
+            "stacks" => SlotForInk(DockInk.StacksInk(i)),
+            _ => 0,
+        };
+        var on = new Dictionary<string, bool>
+        {
+            ["desktop"] = s.ShowDesktop,
+            ["notifications"] = s.ShowNotifications,
+            ["clock"] = s.ShowClock,
+            ["nowplaying"] = s.ShowNowPlaying,
+            ["status"] = s.ShowStatus,
+            ["ime"] = s.ImeStatus,
+            ["tray"] = s.ShowTray,
+            ["stacks"] = s.ShowFolderStacks,
+        };
+        int rightCount = on.Values.Count(v => v);
+        double RightWidthSum() => s.DockRightOrder.Where(id => on[id]).Sum(RightWidth);
         int leftCount = (s.ShowStart ? 1 : 0) + (s.LaunchpadOnTaskbar ? 1 : 0) + (s.SpotlightOnTaskbar ? 1 : 0);
-        double leftW = leftCount > 0 ? leftCount * p + (leftCount + 1) * gap : 0;
-        double Content(int n) => Math.Max(2 * h,
-            2 * pad + leftW + n * p + Math.Max(0, n - 1) * gap + (rightCount > 0 ? 2 * sepGap + rightW : 0));
+        double Content(int n)
+        {
+            int plates = leftCount + n;
+            double w = 2 * pad + (plates > 0 ? plates * p + (plates - 1) * gap : 0);
+            if (rightCount > 0) w += 2 * sepGap + RightWidthSum() + (rightCount - 1) * RightGap();
+            return Math.Max(2 * h, w);
+        }
         double mag = Math.Clamp(s.Magnify, 1, 2), pitch = p + gap;
         double stretch = mag > 1.001 ? Math.Ceiling((mag - 1) * pitch * 2.3) : 0;
-        double displayMaxW = Math.Max(2 * h, (viewW - 16) / scale - stretch);
+        double screenW = (viewW - 16) / scale;
+        double displayMaxW = Math.Max(2 * h, screenW - stretch);
         double maxW = s.AutoWidth ? displayMaxW : Math.Max(2 * h, Math.Min(s.Width, displayMaxW));
         int n = _previewPins.Length + (s.ShowRunning ? 1 : 0);
-        while (n > 0 && Content(n) > maxW) n--;
-        double barW = s.AutoWidth ? Math.Min(Content(n), maxW) : maxW;
-
-        double cursor = barW - pad;
-        double Slot(double width, bool on)
+        if (bottom && rightCount > 0) sepGap = DockInk.FitDividerGap(Math.Round(s.GroupSpacing, MidpointRounding.AwayFromZero), maxW - Content(n));
+        while (n > 0 && Content(n) > maxW && gap > 2) gap--;
+        while (n > 0 && Content(n) > maxW && p > i + 4)
         {
-            if (!on) return -1;
-            cursor -= width;
+            p--;
+            v = Math.Floor((h - p) / 2);
+            pad = v + 4;
+        }
+        pitch = p + gap;
+        while (n > 0 && Content(n) > maxW) n--;
+        double barW = BarSettings.ResolveDockWidth(s.AutoWidth, maxW, Content(n), Content(0), screenW);
+
+        // Right-hand entries from the right edge (TakeDockRightSlot): slot left edges.
+        double cursor = barW - pad;
+        double Slot(double slotWidth, bool shown)
+        {
+            if (!shown) return -1;
+            cursor -= slotWidth;
             double x = cursor;
-            cursor -= gap;
+            cursor -= RightGap();
             return x;
         }
-        double deskLeft = Slot(deskW, s.ShowDesktop);
-        double bellLeft = Slot(p, s.ShowNotifications), clockLeft = Slot(clockW, s.ShowClock), musicLeft = Slot(p, s.ShowNowPlaying);
-        double statusLeft = Slot(p + statusExtra, s.ShowStatus), imeLeft = Slot(p, s.ImeStatus), trayLeft = Slot(p, s.ShowTray);
-        double stacksLeft = Slot(p, s.ShowFolderStacks);
-        double rightLeft = rightCount > 0 ? cursor + gap : barW - pad;
-        double appsMin = pad + leftW;
-        double appsLeft = appsMin + Math.Max(0, (rightLeft - (rightCount > 0 ? 2 * sepGap : 0) - appsMin - (n * p + Math.Max(0, n - 1) * gap)) / 2);
+        var slots = new Dictionary<string, double>();
+        foreach (string id in Enumerable.Reverse(s.DockRightOrder))
+            slots[id] = Slot(RightWidth(id), on[id]);
+        double rightLeft = rightCount > 0 ? cursor + RightGap() : barW - pad;
+
+        // DESIGN.md §12: Start, Launchpad, Spotlight and the apps (with overflow) form one group at one
+        // pitch, centred between the bar's content's left end and the separator to the right entries.
+        double rightBound = rightCount > 0 ? rightLeft - 2 * sepGap : barW - pad;
+        int groupPlates = leftCount + n;
+        double groupW = groupPlates > 0 ? groupPlates * p + (groupPlates - 1) * gap : 0;
+        double groupLeft = pad + Math.Max(0, (rightBound - pad - groupW) / 2);
+        double appsLeft = groupLeft + leftCount * pitch;
         double reff = Math.Min(s.CornerRadius, Math.Min(h, barW) / 2);
 
         double bx = (viewW - barW * scale) / 2;
         double by = Math.Max(10, viewH - s.Margin * scale - h * scale);
         double X(double left) => left < 0 ? -1 : bx + left * scale;
-        double leftCursor = pad;
-        double NextLeft(bool on)
+        double leftCursor = groupLeft;
+        double NextLeft(bool shown)
         {
-            if (!on) return -1;
+            if (!shown) return -1;
             double x = leftCursor;
-            leftCursor += p + gap;
+            leftCursor += pitch;
             return x;
         }
         double startLeft = NextLeft(s.ShowStart), launchLeft = NextLeft(s.LaunchpadOnTaskbar), spotlightLeft = NextLeft(s.SpotlightOnTaskbar);
@@ -233,12 +284,15 @@ public sealed partial class MainWindow
         double lw = Math.Max(64, reff + 34), lh = Math.Max(56, reff + 26);
         return new BarGeometry(scale, bx, left, by, right - left, h * scale, reff * scale, maxW * scale,
             n, i * scale, p * scale, Math.Max(4, Math.Min(p / 2, reff - v)) * scale, appsLeft, pitch, by + v * scale,
-            clockW > 0, X(clockLeft), clockW * scale, timePx * scale, datePx * scale, rightCount > 0 ? bx + (rightLeft - sepGap) * scale : -1,
-            X(startLeft), X(trayLeft), X(imeLeft), X(statusLeft), X(bellLeft),
+            clockW > 0, X(slots["clock"]), clockW * scale, timePx * scale, datePx * scale, rightCount > 0 ? bx + (rightLeft - sepGap) * scale : -1,
+            X(startLeft), X(slots["tray"]), X(slots["ime"]), X(slots["status"]), X(slots["notifications"]),
             k, centre, range,
-            right - (lw - 10) * scale, by - 10 * scale, lw * scale, lh * scale, statusExtra * scale,
-            deskLeft < 0 ? -1 : bx + (deskLeft + deskW / 2) * scale,
-            X(launchLeft), X(musicLeft), X(stacksLeft), X(spotlightLeft));
+            right - (lw - 10) * scale, by - 10 * scale, lw * scale, lh * scale, RightWidth("status") * scale,
+            slots["desktop"] < 0 ? -1 : bx + (slots["desktop"] + deskW / 2) * scale,
+            X(launchLeft), X(slots["nowplaying"]), X(slots["stacks"]), X(spotlightLeft),
+            s.StatusStyle is "icons" or "wifi", s.StatusStyle == "wifi",
+            RightWidth("tray") * scale, RightWidth("ime") * scale, RightWidth("notifications") * scale, RightWidth("nowplaying") * scale,
+            RightWidth("stacks") * scale, StatusPitch() * scale, sepGap * scale);
     }
 
     private void UpdateHero()
@@ -404,6 +458,28 @@ public sealed partial class MainWindow
             double x0 = bar.PlateX(0) + bar.P, x1 = bar.PlateX(1), y = bar.BarY - 12;
             Line(x0, y, x1, y); Line(x0, y - 4, x0, y + 4); Line(x1, y - 4, x1, y + 4);
             Chip($"{Math.Round(CurrentSettings.IconSpacing)} px", (x0 + x1) / 2, y - 24);
+        }
+        else if (_engaged == Loc.T("Group spacing") && CurrentSettings.BarEdge == "bottom" && bar.SepX >= 0)
+        {
+            double x0 = bar.Map(bar.SepX - bar.SepGap), x = bar.Map(bar.SepX), x1 = bar.Map(bar.SepX + bar.SepGap);
+            double y = bar.BarY - 12;
+            Line(x0, y, x1, y);
+            foreach (double mark in new[] { x0, x, x1 }) Line(mark, y - 4, mark, y + 4);
+            Chip($"{Math.Round(bar.SepGap / bar.S)} px", x, y - 24);
+        }
+        else if (_engaged == Loc.T("Status spacing") && CurrentSettings.BarEdge == "bottom")
+        {
+            var slots = new[] { (bar.TrayX, bar.TrayW), (bar.ImeX, bar.ImeW), (bar.BellX, bar.BellW),
+                (bar.MusicX, bar.MusicW), (bar.StacksX, bar.StacksW), (bar.StatusX, bar.StatusW), (bar.ClockX, bar.ClockW) }
+                .Where(slot => slot.Item1 >= 0 && slot.Item2 > 0).OrderBy(slot => slot.Item1).ToArray();
+            if (slots.Length < 2) return;
+            double boundary = slots[1].Item1;
+            double gap = Math.Round(CurrentSettings.StatusSpacing, MidpointRounding.AwayFromZero);
+            double x0 = bar.Map(boundary - Math.Ceiling(gap / 2) * bar.S);
+            double x1 = bar.Map(boundary + Math.Floor(gap / 2) * bar.S);
+            double y = bar.BarY - 12;
+            Line(x0, y, x1, y); Line(x0, y - 4, x0, y + 4); Line(x1, y - 4, x1, y + 4);
+            Chip($"{gap} px", (x0 + x1) / 2, y - 24);
         }
     }
 

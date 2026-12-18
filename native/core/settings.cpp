@@ -160,6 +160,8 @@ void ReadBarSettingsJson(const json::JsonObject& o, Settings& s)
     ReadTintJson(o, s.tint);
     num(L"iconSize", s.iconSize);
     num(L"iconSpacing", s.iconSpacing);
+    num(L"statusSpacing", s.statusSpacing);
+    num(L"groupSpacing", s.groupSpacing);
     num(L"magnify", s.magnify);
     auto flag = [&](const wchar_t* k, bool& v) {
         if (o.HasKey(k) && o.GetNamedValue(k).ValueType() == json::JsonValueType::Boolean)
@@ -453,6 +455,8 @@ void WriteBarJson(const json::JsonObject& o, const Settings& s)
     num(L"margin", s.margin);
     num(L"iconSize", s.iconSize);
     num(L"iconSpacing", s.iconSpacing);
+    num(L"statusSpacing", s.statusSpacing);
+    num(L"groupSpacing", s.groupSpacing);
     num(L"magnify", s.magnify);
     flag(L"hoverRise", s.hoverRise);
     flag(L"riseNear", s.riseNear);
@@ -527,6 +531,7 @@ void WriteSystemJson(const json::JsonObject& o, const Settings& s)
     flag(L"menuBar", s.menuBar);
     flag(L"menuBarMonochrome", s.menuBarMonochrome);
     str(L"menuBarStyle", s.menuBarStyle);
+    WriteStringArrayJson(o, L"dockRightOrder", s.dockRightOrder);
     WriteStringArrayJson(o, L"menuBarItems", s.menuBarItems);
     WriteStringArrayJson(o, L"controlRows", s.controlRows);
     o.SetNamedValue(L"controlButtonSize", json::JsonValue::CreateNumberValue(s.controlButtonSize));
@@ -697,6 +702,8 @@ void Settings::Clamp()
     c(margin, 0, 400, d.margin);
     c(iconSize, 16, 64, d.iconSize);
     c(iconSpacing, 2, 40, d.iconSpacing);
+    c(statusSpacing, 0, 40, d.statusSpacing);
+    c(groupSpacing, 0, 40, d.groupSpacing);
     c(magnify, 1, 2, d.magnify);
     c(notifyTimeout, 3, 30, d.notifyTimeout);
     if (moonQuality != L"best" && moonQuality != L"none")
@@ -719,8 +726,18 @@ void Settings::Clamp()
         autoHide = L"fullscreen";
     if (barEdge != L"top" && barEdge != L"left" && barEdge != L"right")
         barEdge = L"bottom";
-    if (statusStyle != L"icons")
-        statusStyle = L"ring";
+    if (statusStyle != L"icons" && statusStyle != L"ring")
+        statusStyle = L"wifi";
+    std::vector<std::wstring> rightOrder;
+    auto addSlot = [&](const std::wstring& id) {
+        if (std::ranges::find(kDockRightDefault, id) != std::end(kDockRightDefault) && std::ranges::find(rightOrder, id) == rightOrder.end())
+            rightOrder.push_back(id);
+    };
+    for (const auto& id : dockRightOrder)
+        addSlot(id);
+    for (const auto* id : kDockRightDefault)
+        addSlot(id);
+    dockRightOrder = std::move(rightOrder);
     if (startSize != L"small" && startSize != L"medium" && startSize != L"large" && startSize != L"xlarge")
         startSize.clear();
     if (startIcon != L"small" && startIcon != L"medium" && startIcon != L"large" && startIcon != L"xlarge")
@@ -815,6 +832,7 @@ bool Settings::FromJson(const std::wstring& text, const Settings& base, Settings
     flag(L"menuBar", s.menuBar);
     flag(L"menuBarMonochrome", s.menuBarMonochrome);
     str(L"menuBarStyle", s.menuBarStyle);
+    ReadStringArrayJson(o, L"dockRightOrder", s.dockRightOrder);
     ReadStringArrayJson(o, L"menuBarItems", s.menuBarItems);
     if (o.HasKey(L"controlButtonSize") && o.GetNamedValue(L"controlButtonSize").ValueType() == json::JsonValueType::Number) {
         const double raw = o.GetNamedNumber(L"controlButtonSize");

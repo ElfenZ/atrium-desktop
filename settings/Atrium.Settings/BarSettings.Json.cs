@@ -25,6 +25,8 @@ internal sealed partial class BarSettings
             ["margin"] = Margin,
             ["iconSize"] = IconSize,
             ["iconSpacing"] = IconSpacing,
+            ["statusSpacing"] = StatusSpacing,
+            ["groupSpacing"] = GroupSpacing,
             ["magnify"] = Magnify,
             ["hoverRise"] = HoverRise,
             ["riseNear"] = RiseNear,
@@ -173,6 +175,7 @@ internal sealed partial class BarSettings
         o["folderStackFiles"] = ToStringArray(FolderStackFiles);
         o["controlRows"] = ToStringArray(ControlRows);
         o["controlButtonSize"] = (double)ControlButtonSize; // as the other numbers: read back as a double in memory too
+        o["dockRightOrder"] = ToStringArray(DockRightOrder);
         o["menuBarItems"] = ToStringArray(MenuBarItems);
         if (StartSize.Length > 0)
             o["startSize"] = StartSize;
@@ -283,6 +286,8 @@ internal sealed partial class BarSettings
         s.Margin = Math.Clamp(Num("margin", f.Margin), 0, 400);
         s.IconSize = Math.Clamp(Num("iconSize", f.IconSize), 16, 64);
         s.IconSpacing = Math.Clamp(Num("iconSpacing", f.IconSpacing), 2, 40);
+        s.GroupSpacing = Math.Clamp(Num("groupSpacing", f.GroupSpacing), 0, 40);
+        s.StatusSpacing = Math.Clamp(Num("statusSpacing", f.StatusSpacing), 0, 40);
         s.Magnify = Math.Clamp(Num("magnify", f.Magnify), 1, 2);
         s.Tint = (TryReadTint(o, out uint tint) ? tint : f.Tint) & 0xFFFFFFu;
         ReadMaterialsJson(o, s, f); // after the global material: theirs start from it
@@ -411,7 +416,8 @@ internal sealed partial class BarSettings
         string language = Str("language", f.Language);
         s.Language = !LocalizationValidation.ValidTag(language) ? "auto" : language == "zh" ? "zh-Hans" : language;
         string statusStyle = Str("statusStyle", f.StatusStyle);
-        s.StatusStyle = statusStyle == "icons" ? "icons" : "ring";
+        s.StatusStyle = statusStyle is "icons" or "ring" ? statusStyle : "wifi";
+        s.DockRightOrder = NormalizeDockRightOrder(ReadStringArray(o, "dockRightOrder", f.DockRightOrder));
         s.MenuBar = Flag("menuBar", f.MenuBar);
         s.MenuBarMonochrome = Flag("menuBarMonochrome", f.MenuBarMonochrome);
         string menuBarStyle = Str("menuBarStyle", f.MenuBarStyle);

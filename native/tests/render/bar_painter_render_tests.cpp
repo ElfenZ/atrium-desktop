@@ -490,6 +490,41 @@ TEST_F(BarPainterRenderTest, SlideThroughLargeEdgeMargin)
     EXPECT_FLOAT_EQ(painter_->Frame().shape.top, 74.f + 45.f);
 }
 
+TEST_F(BarPainterRenderTest, StatusGlyphsStayInTheirSlotsAtFourDpis)
+{
+    for (float scale : {1.0f, 1.25f, 1.5f, 2.0f}) {
+        SCOPED_TRACE(scale);
+        BarScene scene;
+        scene.scale = scale;
+        scene.windowW = 240.f * scale;
+        scene.windowH = 80.f * scale;
+        scene.bar = D2D1::RectF(12.f * scale, 10.f * scale, 228.f * scale, 70.f * scale);
+        scene.status = MakeSampleStatus();
+        scene.status.volume = 90;
+        scene.statusIcons = true;
+        scene.statusPitch = 50.f * scale;
+        SceneItem item;
+        item.key = L"#status";
+        item.plate = D2D1::RectF(47.f * scale, 17.f * scale, 193.f * scale, 63.f * scale);
+        item.icon = D2D1::RectF(item.plate.left, 25.f * scale, item.plate.right, 55.f * scale);
+        scene.extras.push_back(item);
+        InitSurface(int(scene.windowW), int(scene.windowH));
+        AdvanceFrames(scene, 1000.0, 45, 16.0);
+        const auto img = DrawSceneToImage(scene, Ink{0.0f, 0.0f}, L"", L"", L"status-glyphs", BarAnimation{}, true);
+        EXPECT_TRUE(img.AllPremultipliedValid());
+        const float halfGlyph = 13.f * scale; // 46-DIP plate x 0.54, plus pixel rounding
+        int glyphPixels = 0;
+        for (float centre : {70.f, 120.f, 170.f}) {
+            const auto zone =
+                ToPixelRect(D2D1::RectF(centre * scale - halfGlyph, 40.f * scale - halfGlyph, centre * scale + halfGlyph, 40.f * scale + halfGlyph));
+            const int pixels = CountNonZeroAlpha(img, zone);
+            EXPECT_GT(pixels, int(20.f * scale * scale));
+            glyphPixels += pixels;
+        }
+        EXPECT_EQ(glyphPixels, CountNonZeroAlpha(img, FullRect(img)));
+    }
+}
+
 TEST_F(BarPainterRenderTest, IconsAndScale2xHighDpi)
 {
     const BarScene scene = MakeRichScene(BarEdge::Bottom, 2.0f, true);

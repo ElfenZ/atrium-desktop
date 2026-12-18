@@ -774,6 +774,17 @@
                                             AutomationProperties.Name="Restore icon and position defaults" />
                                 </Grid>
                                 <StackPanel x:Name="DockRows" />
+                                <StackPanel Spacing="8" Margin="0,16,0,0">
+                                    <TextBlock Text="Taskbar right-side order" Style="{StaticResource SectionStyle}" />
+                                    <TextBlock Text="Drag to reorder. Hidden items keep their place." TextWrapping="Wrap" />
+                                    <ListView x:Name="DockRightList" MaxHeight="320" DisplayMemberPath="Title" AllowDrop="True"
+                                              CanDragItems="True" CanReorderItems="True" DragItemsCompleted="OnDockRightDragCompleted"
+                                              AutomationProperties.Name="Taskbar right-side order" />
+                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                        <Button Content="Move up" Click="OnMoveDockRightUp" />
+                                        <Button Content="Move down" Click="OnMoveDockRightDown" />
+                                    </StackPanel>
+                                </StackPanel>
                             </StackPanel>
                         </StackPanel>
 
@@ -816,6 +827,8 @@
                                 <StackPanel Style="{StaticResource FlatRowStyle}">
                                     <TextBlock Text="Icon" Style="{StaticResource RowTitleStyle}" />
                                     <local:SegmentTrack>
+                                        <RadioButton x:Name="StatusWifi" GroupName="statusstyle" Content="Network" Tag="wifi"
+                                                     Style="{StaticResource SegmentStyle}" Checked="OnStatusStyleChecked" />
                                         <RadioButton x:Name="StatusRing" GroupName="statusstyle" Content="Ring" Tag="ring" Style="{StaticResource SegmentStyle}"
                                                      Checked="OnStatusStyleChecked" />
                                         <RadioButton x:Name="StatusIcons" GroupName="statusstyle" Content="Icons" Tag="icons"

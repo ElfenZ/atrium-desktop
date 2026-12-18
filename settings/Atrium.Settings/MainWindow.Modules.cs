@@ -594,7 +594,12 @@ public sealed partial class MainWindow
                 MusicX = Slot(a.MusicX, b.MusicX),
                 StacksX = Slot(a.StacksX, b.StacksX),
                 SpotlightX = Slot(a.SpotlightX, b.SpotlightX),
-                StatusExtra = Mix(a.StatusExtra, b.StatusExtra),
+                StatusW = Mix(a.StatusW, b.StatusW),
+                TrayW = Mix(a.TrayW, b.TrayW),
+                ImeW = Mix(a.ImeW, b.ImeW),
+                BellW = Mix(a.BellW, b.BellW),
+                MusicW = Mix(a.MusicW, b.MusicW),
+                StacksW = Mix(a.StacksW, b.StacksW),
             };
         }
 

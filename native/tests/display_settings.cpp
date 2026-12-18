@@ -431,6 +431,41 @@ TEST(DisplaySettingsTest, SettingsNormalization)
     EXPECT_TRUE(Settings::FromJson(spacing.ToJson(), Settings{}, parsed) && parsed.iconSpacing == 12.5) << "iconSpacing survives saving";
 }
 
+TEST(DisplaySettingsTest, GroupSpacingRoundTripsAndClamps)
+{
+    const Settings defaults;
+    EXPECT_EQ(defaults.groupSpacing, 14);
+    EXPECT_EQ(defaults.statusSpacing, 12);
+    EXPECT_EQ(defaults.iconSpacing, 16);
+    EXPECT_EQ(defaults.statusStyle, L"wifi");
+    for (auto [value, expected] : {std::pair{-1, 0}, {0, 0}, {12, 12}, {40, 40}, {41, 40}}) {
+        Settings source, parsed, roundTrip;
+        source.groupSpacing = value;
+        source.iconSpacing = 39;
+        ASSERT_TRUE(Settings::FromJson(source.ToJson(), defaults, parsed));
+        EXPECT_EQ(parsed.groupSpacing, expected);
+        EXPECT_EQ(parsed.iconSpacing, 39);
+        ASSERT_TRUE(Settings::FromJson(parsed.ToJson(), defaults, roundTrip));
+        EXPECT_EQ(roundTrip.groupSpacing, expected);
+    }
+    Settings parsed;
+    EXPECT_TRUE(Settings::FromJson(LR"({"statusSpacing":41})", defaults, parsed) && parsed.statusSpacing == 40) << "statusSpacing clamps upper bound";
+}
+
+TEST(DisplaySettingsTest, DockRightOrderKeepsKnownSlotsAndAppendsMissing)
+{
+    Settings defaults, parsed, roundTrip;
+    ASSERT_TRUE(Settings::FromJson(LR"({"dockRightOrder":["clock","bogus","tray","clock"]})", defaults, parsed));
+    const std::vector<std::wstring> expected{L"clock", L"tray", L"stacks", L"nowplaying", L"status", L"ime", L"notifications", L"desktop"};
+    EXPECT_EQ(parsed.dockRightOrder, expected);
+    ASSERT_TRUE(Settings::FromJson(parsed.ToJson(), defaults, roundTrip));
+    EXPECT_EQ(roundTrip.dockRightOrder, expected);
+    ASSERT_TRUE(Settings::FromJson(LR"({"statusStyle":"bogus"})", defaults, parsed) && parsed.statusStyle == L"wifi")
+        << "unknown statusStyle falls back to wifi";
+    ASSERT_TRUE(Settings::FromJson(LR"({"statusStyle":"ring"})", defaults, parsed) && parsed.statusStyle == L"ring");
+    ASSERT_TRUE(Settings::FromJson(LR"({"statusStyle":"icons"})", defaults, parsed) && parsed.statusStyle == L"icons");
+}
+
 TEST(DisplaySettingsTest, ExtrasSettings)
 {
     Settings defaults, parsed;
