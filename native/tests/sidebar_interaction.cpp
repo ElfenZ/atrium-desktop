@@ -59,8 +59,9 @@ private:
 struct SidebarTestAccess {
     Sidebar bar{GetModuleHandleW(nullptr)};
     HWND window = bar.surface_.Hwnd();
+    int iconReplies = 0;
 
-    template<class Predicate> bool WaitFor(Predicate done) const
+    template<class Predicate> bool WaitFor(Predicate done)
     {
         const auto deadline = GetTickCount64() + 8000;
         while (!done()) {
@@ -73,6 +74,8 @@ struct SidebarTestAccess {
                     continue;
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
+                if (msg.hwnd == window && msg.message == Sidebar::kIconReadyMsg)
+                    ++iconReplies;
             } else {
                 MsgWaitForMultipleObjects(0, nullptr, FALSE, 10, QS_ALLINPUT);
             }
@@ -114,6 +117,7 @@ struct SidebarTestAccess {
 
     void CheckActions()
     {
+        bar.shelf_.Clear();
         auto fake = std::make_unique<TestSource>();
         auto& source = *fake;
         bar.clipboard_ = std::move(fake);
@@ -161,8 +165,11 @@ struct SidebarTestAccess {
         ClickAction(0, 1);
         ASSERT_EQ(bar.shelf_.Items().size(), 1u);
         const auto path = bar.shelf_.Items().front().path;
+        // Shell icon extraction can temporarily hold the new file without delete sharing.
+        // Let it finish before the editor replaces the file or the test removes it.
+        ASSERT_TRUE(WaitFor([&] { return iconReplies == 1; }));
         ASSERT_EQ(ReadTextFile(path), source.text);
-        ASSERT_TRUE(WriteTextFile(path, L"edited"));
+        ASSERT_TRUE(WriteTextFile(path, L"edited")) << GetLastError();
         ClickAction(2, 0);
         EXPECT_TRUE(bar.shelf_.Items().empty());
         EXPECT_EQ(ReadTextFile(path), L"edited");
@@ -170,6 +177,7 @@ struct SidebarTestAccess {
         ASSERT_EQ(bar.shelf_.Items().size(), 1u);
         const auto other = bar.shelf_.Items().front().path;
         ASSERT_NE(other, path);
+        ASSERT_TRUE(WaitFor([&] { return iconReplies == 2; }));
         bar.OnHeaderAction(sidebar::Section::Shelf);
         ASSERT_FALSE(bar.shelf_.Items().empty());
         bar.confirmAtMs_ -= GetDoubleClickTime();
