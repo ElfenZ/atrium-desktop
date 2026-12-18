@@ -30,6 +30,10 @@ struct Notice {
     IconImage icon;                // resolved app logo for the notification card (empty = text-only)
     int64_t toastCreated = 0; // Windows creation time for an individually actionable toast, never its private launch arguments
     bool activationPending = false;
+    std::vector<uint64_t> badgeCredits; // per-toast credits; carried through notification merges
+    bool flashFallback = false;    // textless IM placeholder, eligible for replacement by its dedicated reader
 };
+
+inline bool IsWindowsToast(const Notice& n) { return n.source == L"windows"; }
 
 } // namespace atrium

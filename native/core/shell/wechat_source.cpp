@@ -1114,6 +1114,17 @@ void WeChatSource::PublishStatus(std::set<DWORD> activeReading, std::map<DWORD, 
         PostMessageW(notify_, badgeMsg_, WPARAM(totalUnread), 0);
 }
 
+void WeChatSource::AcknowledgePid(DWORD pid)
+{
+    if (!pid)
+        return;
+    {
+        std::lock_guard lock(flashMu_);
+        pendingBadgeAcks_.insert(pid);
+    }
+    OnForegroundChanged();
+}
+
 DWORD WeChatSource::StepInstances(IUIAutomation* uia, IUIAutomationCondition* cells, IUIAutomationCacheRequest* cache, LoopState& loop, ULONGLONG tick)
 {
     loop.wasRunning = true;
@@ -1126,9 +1137,11 @@ DWORD WeChatSource::StepInstances(IUIAutomation* uia, IUIAutomationCondition* ce
     ULONGLONG soonestFollowUp = 0;
     DWORD minThrottleWait = INFINITE;
     std::map<DWORD, ULONGLONG> pidFlashes;
+    std::set<DWORD> acknowledgments;
     {
         std::lock_guard lock(flashMu_);
         pidFlashes.swap(flashByPid_);
+        acknowledgments.swap(pendingBadgeAcks_);
     }
     const ULONGLONG globalFlash = globalFlash_.exchange(0);
     std::set<DWORD> activeReading;
@@ -1137,6 +1150,10 @@ DWORD WeChatSource::StepInstances(IUIAutomation* uia, IUIAutomationCondition* ce
         WeChatInstance& inst = loop.instances[pid];
         inst.pid = pid;
         inst.exe = program;
+        if (acknowledgments.contains(pid)) {
+            AcknowledgeWeChatUnread(inst.states, inst.ackedUnread);
+            inst.unread = 0;
+        }
         ULONGLONG newFlash = globalFlash;
         if (const auto it = pidFlashes.find(pid); it != pidFlashes.end())
             newFlash = std::max(newFlash, it->second);

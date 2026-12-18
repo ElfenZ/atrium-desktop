@@ -249,6 +249,7 @@ bool MenuBar::OnMenuMouseMove(WPARAM w, POINT pt)
     if (const int i = ItemAt(pt); i != hover_) {
         hover_ = i;
         surface_.Invalidate();
+        SetNowPlayingHovered(nowPlayingHoverOpen_ && i >= 0 && items_[size_t(i)].key == L"#nowplaying");
         ArmHoverTip();
         if (onTrayHover) {
             if (i >= 0 && items_[size_t(i)].key.starts_with(L"#app:")) {
@@ -269,6 +270,7 @@ bool MenuBar::OnMenuMouseLeave()
 {
     tracking_ = false;
     HideHoverTip();
+    SetNowPlayingHovered(false);
     if (onTrayHover)
         onTrayHover(nullptr, {});
     if (appDragging_)

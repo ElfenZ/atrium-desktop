@@ -168,7 +168,7 @@ Atrium has one glass. Bars, popups and widgets share one shader and one paramete
 | Liquid (default) | 0.95 | 0.5 | 30 | 24 | 0.3 | 0.8 | 0.3 | White |
 | Frosted | 0.80 | 1.0 | 6 | 10 | 0.04 | 0.45 | 0.3 | #F5F5FA |
 
-All surfaces inherit the global material by default. The taskbar, start menu, Launchpad, Spotlight and widgets may each override it independently. Before the glass is ready (within the first 300 ms after opening), a panel stands in with a solid colour derived from the tint, then swaps to glass once ready.
+All surfaces inherit the global material by default. The taskbar, start menu, Launchpad, Spotlight and widgets may each override it independently. The monitor capsule follows the widgets’ material. Before the glass is ready (within the first 300 ms after opening), a panel stands in with a solid colour derived from the tint, then swaps to glass once ready.
 
 ### 5 Elevation and Shadows
 
@@ -574,17 +574,20 @@ Convert screen resolution to logical width W = horizontal pixels / scale factor,
 - Icon = bar height / 2, with bar height / 4 around it; at 100% scale, icons are never smaller than 24.
 - Bar height is roughly 6% of logical screen height and never exceeds 7%.
 - Magnified icons never exceed 2 × bar height: larger screens use lower magnification.
-- Icon spacing is adjustable (2–40, default 4). When apps no longer fit, spacing tightens first, then plates narrow, and an overflow entry is used last.
+- App plate spacing (`iconSpacing`) is adjustable (2–40 DIP, default 16 DIP). The visible app gap is plate width − icon width + `iconSpacing`. On a 60 DIP bar with 30 DIP icons and 47 DIP plates, the default gap rises from 25 to 33 DIP (+32%, on the 4 DIP grid). When the bottom bar runs out of room, narrow the clearances around the divider first, then tighten app spacing, narrow plates and finally use overflow.
+- **Icon outline.** Taskbar app icons are normalised by their opaque outline: transparent margins are cropped and the visible content is scaled to the icon square, up to 1.25×. A full-bleed square icon (one with the rounded mask already) is neither cropped nor enlarged. The taskbar only; Start menu and Launchpad keep the icons as given.
+- **Dock group.** Start, Launchpad, Spotlight and the taskbar apps (with the overflow entry) form one group at one pitch, with no extra gap after Start; the group is centred between the left content edge and the clearance before the divider, including at fixed widths (`autoWidth` off). On the bottom bar reserve `groupSpacing` (0–40 DIP, default 14 DIP) on each side of the divider, independently of `iconSpacing`. Both clearances shrink equally, down to zero, if space runs out. Other edges retain 8 DIP on each side.
 - These values are defaults; user settings take precedence.
 
 #### Entries
 
 - Tray, notifications, overflow and similar entry icons: live area = icon square × 0.54, stroke = live area × 1.5 / 14.
+- **Visible gap of right-hand entries.** On the bottom bar, a slot is its ink width + `statusSpacing` (0–40 DIP, default 12 DIP), split evenly, including half pixels for odd gaps; slots touch. The status gap is not compressed. The clock gets the same inset outside the longest typeset line, with no extra 22 DIP. `iconSpacing` does not affect this group. The tray chevron, pinned tray icons, input method, bell, visualiser, folder stacks and status use widths derived from their painters. In the status entry's system-icon style the internal pitch is its widest glyph box + `statusSpacing`; the ring is unchanged. Optional Show Desktop keeps its own line slot. Other edges retain the previous layout (glyph slots add plate width − icon width, the tray occupies a plate, the clock adds 22 DIP, and slots follow app spacing). Hit cells cover the full slot and meet at the midpoint of any slot gap, rounding that midpoint towards the right on odd pixels.
 - **The status entry is a single unit**, offered in ring and system-icon styles with fixed internal proportions; do not alter individual elements in isolation. Volume and brightness in the ring centre, the small speaker in the gap, wired network and airplane are drawn at em size: width em, stroke em / 16; ring centre em = ring size × 0.40, gap × 0.22, network × 0.62.
 - **Alerts.** When an app requests attention, its plate lights up white at 34%, pulsing between 34% and 56% on a 1 s period for the first 4 s, then staying lit until the app comes to the foreground. Optional alert bounce: three hops when the alert begins.
 - **Show Desktop** (optional): a thin vertical line at the right end of the bar, 46% of bar height tall and 1 wide, in a slot max(10, icon × 0.45) wide.
-- **Name bubble:** the same liquid glass as popups, text 12.5 Medium, minimum height 28, padding 12 horizontal and 6 vertical, radius min(height / 2, 16); a 5 tail points at the icon, 8 from the icon; appears after 450 ms hover. Every line is centred and never wraps; the width follows the longest line, limited only by the screen. The clock, control centre and now-playing bubbles are the same.
-- **Badges:** App unread counts use the control library's count badge (Red); the notifications entry uses Accent; height = max(16, icon × 0.44).
+- **Name bubble:** the same liquid glass as popups, text 12.5 Medium, minimum height 28, padding 12 horizontal and 6 vertical, radius min(height / 2, 16); the bubble is 8 from the icon and has a 5-high tail only on the bottom bar. It appears after 450 ms hover. Text is centred without wrapping; the longest line sets the width, up to the screen’s work area minus side margins. The clock, control centre and now-playing bubbles are the same.
+- **Badges:** App unread counts use the control library's count badge (Red); the notifications entry uses Accent; height = max(16, icon × 0.44); above 99 they show "99+". Any unread notice that reaches Atrium counts on the taskbar app item it matches by AUMID, executable, app name or process; it clears when that app comes to the foreground or its notice is opened, closed or cleared, and when the app exits and its taskbar item goes (no window and no longer pinned). Whitelisted apps and chat apps keep their own counts. Other apps gain one badge count per new taskbar or tray flash, up to 99 flash counts; window and tray flashes from the same process within 1.5 seconds count once. The badge uses the larger of the flash and Windows notification counts. Bringing the app forward or clicking its tray icon clears that count. Feishu messages go to Notification Center silently and still count toward badges.
 - **Running indicator:** Dot beneath the icon, diameter 4.6 for the active window and 3.8 for others (Text and Faint); white when requesting attention.
 - **Uncombined windows** (optional): each window of an app has its own icon, after the app's first icon in the order the windows appeared; a pinned app's first window takes its pinned place. A click brings that window forward (minimizes it when it is already in front), the preview shows only that window, and the tooltip is the window's title; the context menu is the app's, and Close Window closes only that one. Attention lights only that window's icon; the unread badge stays on the first icon. Only an app's first icon can be dragged; its other windows follow.
 - **Hover:** Plate and magnification follow the control library's state rates (20/s in, 11/s out).
@@ -700,7 +703,7 @@ Width 384, card gap 8.
 - **Pop-up.** Anchors 12 from the bar by default and may stack: two layers peek by 8, inset 12; scroll wheel flips through the stack. May also be placed in any screen corner, tiled without stacking.
 - **Enter and exit.** New cards slide in 18 from the bar's direction (or from the screen edge in corner mode); exit takes 340 ms Ease Out, shifting 36 sideways and scaling down 7%. Holds for 6 s by default (3–30 s), pausing while hovered. Notifications from the same source with the same title merge counts within 120 s.
 - **Notification centre.** Opened from the taskbar's bell: a 384 × 44 capsule sits beneath the card list, with the count or empty state on the left and "Clear all" and "Collapse" buttons on the right.
-- New notifications hold off while Do Not Disturb, a full-screen app, or another panel is active.
+- Atrium holds back new popup cards while Atrium Do Not Disturb, a full-screen app, or another panel is active. This switch leaves Windows Do Not Disturb unchanged.
 
 #### Tray
 
@@ -724,6 +727,8 @@ One card per window: title row 32 (16 app icon and Footnote title, with a 24 clo
 | Multiple players | "1/2" capsule at the top right; click to cycle |
 
 The artwork's dominant colour (sampled from saturated, bright regions and lifted for legibility on glass) tints the visualiser bars and hovered progress.
+
+- **Open on hover** (`nowPlayingOpenOnHover`, on by default): resting the pointer on the taskbar's or the menu bar's now-playing entry for 150 ms opens the card without taking the focus, and the entry shows no tooltip; once the pointer has been away from the entry and the card together for 300 ms the card closes. Once the entry or the card has been clicked, the card becomes ordinary: it keeps the focus and closes on a click outside; clicking the entry again still closes it.
 
 #### Desktop Lyrics
 
@@ -882,15 +887,25 @@ Dropping on Shelf's grid adds to Shelf (as a reference; the file does not move),
 
 ### 18 Widgets
 
-#### Grid
+#### Free placement
 
-Cell 160, gap 16, padding 16, corner radius 24. Small 160 × 160, Medium 336 × 160, Large 336 × 336 (Medium matches the width of right-hand panels). The left and right halves of the grid anchor to their respective screen edges with a 24 margin. On hover, arc grips appear at both lower corners (6 inside the corner radius, stroke 3.5, Subtext); dragging either side resizes while anchoring the opposite side.
+Small 160 × 160, Medium 336 × 160, Large 336 × 336. Padding 16; corner radius 24. Arc grips appear at both lower corners on hover (6 inside the corner radius, stroke 3.5, Subtext). Drag a grip to resize, using the opposite edge as the anchor.
+
+Widgets follow the pointer and drop on the display under it. Within 12 DIP, align to a neighbor or snap to a 16 DIP gap or the 24 DIP work-area margin. Overlap pushes a widget to the nearest free rectangle; the monitor capsule keeps 8 DIP clearance. The dock and menu bar use their shown rectangles. The work area restores Atrium's own AppBar reservations to the Windows work area and then excludes the Stage Manager strip. Save DIP offsets from its top and the side chosen by `widgetsOnRight`. Convert old grid cells from the original Windows work area. A drop blocked only by a bar or the capsule saves the clamped intended position; a drop blocked by another widget saves the actual landing position. Automatic reflows leave saved coordinates unchanged. Hide a widget if it cannot fit at its full size, then restore it when room returns. Drops, resizing and bar-driven reflows glide over 240 ms using Ease Out; initial placement and display changes do not animate.
+
+Widgets default to the desktop layer. The capsule defaults to topmost and has its own switch. Fullscreen handling is per display; game pause hides all widgets.
+
+#### Monitor capsule
+
+The capsule adapts to its content. It snaps within 12 DIP, stays 8 DIP from safe edges, and Escape cancels dragging. In All displays mode, the screens share an anchor but avoid obstacles independently. The gallery card switches visibility and selects the capsule inspector. The context menu replaces the size commands with Single row and Double row.
 
 #### Material
 
+The monitor capsule shares the widgets’ material, including the resolved glass parameters and the glass, dusk or original-colour mode.
+
 | Material | Specification |
 | --- | --- |
-| Glass | Matches the global material; ink switches with glass luminance |
+| Glass | Uses the resolved Widgets material; ink switches with glass luminance |
 | Dusk | 22% black overlay on glass, ink fixed to white, halo deepened to 50%; accents and charts use white at varying opacities |
 | Colour | Opaque white face, soft outer shadow offset 2 downward, ink #1D1D1F, no halo; accents: red #FF3B30, orange #FF9500, green #34C759, blue #007AFF |
 
@@ -950,6 +965,8 @@ Settings is Atrium's only regular window: a fixed top bar above three columns—
 | Parameter card | White fill, 1-wide stroke, corner radius 24, padding 16, gap 12; contains only a title-and-value row and a slider row |
 | Group card | The control library's grouped list: corner radius 24, row height 56, horizontal padding 16, row dividers aligned with text; empty lists show an empty state |
 | Scrollbar | The control library's scrollbar: a 4-wide capsule, 6 when hovered, visible only while scrolling |
+
+The monitor capsule card in Widgets selects its full inspector. The inspector has 520 DIP of content width when beside the gallery. It folds below the gallery if there is not enough room. Other cards and blank gallery space restore the general inspector.
 
 Settings and the native interface share one definition of every control ([control library](CONTROLS_EN.md)). Supplementary notes for individual options live in tooltips and never occupy row space; notes affecting a whole group or needing to be seen beforehand sit below the group in Footnote Subtext.
 

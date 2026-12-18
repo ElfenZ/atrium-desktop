@@ -4,6 +4,7 @@
 #include "launch_args.h"
 #include "log.h"
 #include "posted.h"
+#include "settings.h"
 #include "shell/pipe_io.h"
 #include "utf8_util.h"
 #include "win32_path.h"
@@ -165,12 +166,7 @@ HANDLE OpenLifecyclePipe(const std::wstring& pipeName, ULONGLONG deadlineMs, DWO
 
 } // namespace
 
-std::wstring LifecyclePipeName()
-{
-    DWORD session = 0;
-    ProcessIdToSessionId(GetCurrentProcessId(), &session);
-    return L"\\\\.\\pipe\\Atrium.Lifecycle." + std::to_wstring(session);
-}
+std::wstring LifecyclePipeName() { return CoreSessionPipeName(L"Lifecycle", IsDevelopmentBuild()); }
 
 LifecycleServer::LifecycleServer(HWND host, std::wstring pipeName, LifecycleCallbacks callbacks)
     : host_(host),

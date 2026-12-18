@@ -201,6 +201,15 @@ TEST(DesktopAgentTest, CommandSerialization)
                 EqualRect(&parsed.cell, &cmd.cell))
         << "tray-send fields + geometry match";
 
+    EXPECT_FALSE(parsed.expected.has_value());
+    cmd.expected = HostedRegistration{42, reinterpret_cast<HWND>(uintptr_t{123456}), 7};
+    const auto pinnedWire = SerializeAgentCommand(cmd);
+    EXPECT_NE(pinnedWire.find("tray-send-pinned"), std::string::npos);
+    ASSERT_TRUE(ValidateAndParseAgentCommand(pinnedWire, parsed));
+    EXPECT_EQ(parsed.expected, cmd.expected);
+    cmd.expected->hwnd = nullptr;
+    EXPECT_FALSE(ValidateAndParseAgentCommand(SerializeAgentCommand(cmd), parsed));
+
     AgentCommandMessage sync{AgentCommandType::SyncDropBars, false, {}, L"",
                              tray::HostAction::Left,         {},    {}, {{1, {0, 1000, 1920, 1080}, true}, {2, {1920, 1000, 3840, 1080}, false}}};
     AgentCommandMessage syncParsed;

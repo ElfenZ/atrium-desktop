@@ -161,6 +161,7 @@ add_library(atrium_core_lib STATIC
     ui/menu_bar.cpp
     ui/menu_bar_input.cpp
     ui/menu_bar_paint.cpp
+    ui/monitor_capsule.cpp
     ui/ime_bubble.cpp
     ui/ime_bubble_model.cpp
     ui/buoy_model.cpp
@@ -200,7 +201,7 @@ add_library(atrium_core_lib STATIC
     shell/bluetooth_audio.cpp
     shell/bluetooth_batteries.cpp
     shell/network_monitor.cpp
-    shell/system_monitor.cpp
+    shell/system_telemetry.cpp
     shell/gpu_engines.cpp
     shell/program_info.cpp
     shell/app_usage.cpp

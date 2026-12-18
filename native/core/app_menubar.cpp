@@ -206,15 +206,7 @@ void ConfigureMenuBarSources(MenuBar& bar)
         if (g_app.control && g_app.control->Visible() && g_app.menuBar)
             g_app.control->SetNetwork(g_app.menuBar->CurrentNetwork());
     };
-    bar.onSysMonSampled = [](const MenuBarSysMon& now) {
-        g_app.control->AddSystemSample(now.cpu, now.gpu, now.ram);
-        if (g_app.widgets && g_app.menuBar->Engines())
-            g_app.widgets->SetGpuPercent(now.gpu);
-    };
-    bar.onSysMonChanged = [](const MenuBarSysMon& usage) {
-        for (const auto& secondary : g_app.secondaryMenuBars)
-            secondary->SetSysMon(usage);
-    };
+    bar.onSysMonSampled = [](const SystemTelemetrySnapshot& sample) { g_app.control->AddSystemSample(sample); };
 }
 
 } // namespace
@@ -230,13 +222,21 @@ void PickAppsForSettings(uint64_t id, PickPurpose purpose)
     namespace json = winrt::Windows::Data::Json;
     const wchar_t* title = purpose == PickPurpose::Stage ? Tr(L"Choose apps Stage Manager leaves alone") :
                            purpose == PickPurpose::Dock  ? Tr(L"Choose apps for the taskbar") :
+                           purpose == PickPurpose::Tray  ? Tr(L"Choose apps for the pinned tray") :
                                                            Tr(L"Choose apps for the menu bar");
-    g_app.extras->PickApps(title, {}, [id](const std::optional<std::vector<CatalogApp>>& picked) {
+    g_app.extras->PickApps(title, {}, [id, purpose](const std::optional<std::vector<CatalogApp>>& picked) {
         json::JsonObject r;
         r.SetNamedValue(L"op", json::JsonValue::CreateStringValue(picked ? L"ok" : L"cancelled"));
         json::JsonArray apps;
+        const auto icons = purpose == PickPurpose::Tray && g_app.tray ? g_app.tray->Icons() : std::vector<TrayIcon>{};
         for (const CatalogApp& app : picked.value_or(std::vector<CatalogApp>{})) {
             const PinnedApp pin = AppCatalog::PinFor(app);
+            tray_detail::TrayPinIdentity trayIdentity;
+            if (purpose == PickPurpose::Tray) {
+                trayIdentity = tray_detail::ResolveTrayPinIdentity(detail::ResolveTaskPin(pin));
+                if (!trayIdentity)
+                    continue; // There is no safe tray registration for this selection.
+            }
             json::JsonObject a;
             a.SetNamedValue(L"name", json::JsonValue::CreateStringValue(pin.name));
             a.SetNamedValue(L"path", json::JsonValue::CreateStringValue(pin.path));
@@ -244,6 +244,13 @@ void PickAppsForSettings(uint64_t id, PickPurpose purpose)
             a.SetNamedValue(L"aumid", json::JsonValue::CreateStringValue(pin.aumid));
             a.SetNamedValue(L"exe", json::JsonValue::CreateStringValue(app.target));
             a.SetNamedValue(L"stageEntry", json::JsonValue::CreateStringValue(StageEntryFor(app)));
+            if (purpose == PickPurpose::Tray && !icons.empty()) {
+                if (const auto* icon = tray_detail::SelectTrayPin(icons, trayIdentity, GetCurrentProcessId())) {
+                    const auto guid = tray_detail::TrayRegistrationGuid(*icon);
+                    if (!guid.empty())
+                        a.SetNamedValue(L"trayGuid", json::JsonValue::CreateStringValue(guid));
+                }
+            }
             apps.Append(a);
         }
         r.SetNamedValue(L"apps", apps);
@@ -269,7 +276,7 @@ void ConfigureMenuBar(MenuBar& bar)
         TogglePanel(
             *g_app.control, bar,
             [&] {
-                g_app.control->SetMetric(chosen, g_app.menuBar->Engines());
+                g_app.control->SetMetric(chosen, bar.Engines());
                 g_app.control->Open(anchor, strip, ControlCenter::Panel::System);
             },
             g_app.control->CurrentPanel() == ControlCenter::Panel::System && g_app.control->Metric() == chosen);
@@ -299,6 +306,10 @@ void ConfigureMenuBar(MenuBar& bar)
     bar.onMediaKey = [](MediaCommand command) {
         if (g_app.extras)
             g_app.extras->Command(command);
+    };
+    bar.onNowPlayingHover = [&bar](bool hovered) {
+        if (g_app.extras)
+            g_app.extras->HoverNowPlaying(bar.EntryRect(L"#nowplaying"), bar.BarRect(), hovered, nullptr); // the menu bar's
     };
     bar.onAtrium = [] { OpenSettings(); }; // as macOS's apple menu opens the system's settings
     bar.onApp = OpenKeptApp;
@@ -524,9 +535,8 @@ void SyncMenuBars(const Settings& settings, bool refresh)
     auto items = settings.menuBarItems;
     if (!settings.spotlight)
         std::erase(items, L"spotlight");
+    g_app.menuBar->SetNowPlayingHoverOpen(settings.nowPlayingOpenOnHover);
     g_app.menuBar->Apply(on, style, items, settings.menuBarApps, settings.menuBarMonochrome, visibility, settings.menuBarAppsRunningOnly);
-    if (g_app.widgets)
-        g_app.widgets->SetMenuGpu(g_app.menuBar->Engines() != nullptr);
     if (!on && g_app.activeMenuBar == g_app.menuBar.get())
         g_app.activeMenuBar = nullptr;
 
@@ -544,7 +554,6 @@ void SyncMenuBars(const Settings& settings, bool refresh)
             bar->SetWeather(g_app.menuBar->CurrentWeather());
             bar->SetRadio(g_app.menuBar->BtPresent(), g_app.menuBar->BtOn());
             bar->SetNetSpeed(g_app.menuBar->CurrentNetSpeed());
-            bar->SetSysMon(g_app.menuBar->CurrentSysMon());
             if (g_app.menuMusicFeed)
                 bar->SetMusic(g_app.menuMusicFeed, g_app.menuMusicShown, g_app.menuMusicTip);
             bar->SetLyrics(g_app.menuLyrics, g_app.menuMedia);
@@ -552,6 +561,7 @@ void SyncMenuBars(const Settings& settings, bool refresh)
         }
     }
     for (const auto& bar : g_app.secondaryMenuBars) {
+        bar->SetNowPlayingHoverOpen(settings.nowPlayingOpenOnHover);
         bar->SetWeatherLocation(weatherLoc);
         if (refresh)
             bar->RefreshDisplays();

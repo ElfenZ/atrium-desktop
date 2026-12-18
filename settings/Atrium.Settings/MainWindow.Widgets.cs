@@ -42,6 +42,7 @@ public sealed partial class MainWindow
         new("deskapps", "small", Loc.T("Desktop Apps"), Loc.T("Nine shortcuts"), "Desktop"),
         new("deskapps", "medium", Loc.T("Desktop Apps"), Loc.T("The desktop's shortcuts in one box"), "Desktop"),
         new("deskapps", "large", Loc.T("Desktop Apps"), Loc.T("Up to sixteen at a glance"), "Desktop"),
+        new("monitorCapsule", "free", Loc.T("Monitor capsule"), Loc.T("Live hardware readings"), "System"),
         new("battery", "small", Loc.T("Battery"), Loc.T("Battery ring"), "System"),
         new("system", "small", Loc.T("System monitor"), Loc.T("CPU, memory and disk"), "System"),
         new("system", "medium", Loc.T("System monitor"), Loc.T("Three rings"), "System"),
@@ -51,6 +52,54 @@ public sealed partial class MainWindow
         new("network", "medium", Loc.T("Network"), Loc.T("Rates, the last minute and this session's traffic"), "System"),
     ];
 
+    private bool _capsuleSelected;
+    private Button? _capsuleCard;
+
+    private void SelectCapsuleInspector(bool select)
+    {
+        if (_capsuleSelected == select) return;
+        _capsuleSelected = select;
+        SyncCapsuleInspector();
+        if (select)
+        {
+            InspectorScroll.ChangeView(null, 0, null, true);
+        }
+        RefreshCapsuleCard();
+        ArrangeInspector();
+    }
+
+    private void SyncCapsuleInspector()
+    {
+        SideWidgets.ShowCapsule(_capsuleSelected);
+        if (_capsuleSelected && SideWidgets.WidgetsOn)
+        {
+            if (_monitorLiveTimer == null)
+            {
+                LoadMonitorPage();
+                StartMonitorLive();
+            }
+        }
+        else { StopMonitorLive(); }
+    }
+
+    private void RevealCapsuleCard()
+    {
+        if (_capsuleCard == null) return;
+        WidgetSystemCategory.IsChecked = true;
+        DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+        {
+            if (_capsuleSelected && _page == 4)
+                _capsuleCard.StartBringIntoView();
+        });
+    }
+
+    private void OnWidgetGalleryTapped(object sender, Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e)
+    {
+        for (var source = e.OriginalSource as DependencyObject; source != null; source = VisualTreeHelper.GetParent(source))
+            if (source is Button) return;
+        SelectCapsuleInspector(false);
+    }
+    private TextBlock? _capsuleCardTitle;
     private readonly Dictionary<string, FrameworkElement> _widgetSections = [];
 
     private void BuildWidgetGallery()
@@ -70,8 +119,10 @@ public sealed partial class MainWindow
     private void UpdateGallery()
     {
         bool on = SideWidgets.WidgetsOn;
-        WidgetGallery.Opacity = on ? 1 : Design.ControlDisabledContent;
-        WidgetGallery.IsHitTestVisible = on;
+        SyncCapsuleInspector();
+        foreach (var preview in _galleryStages)
+            preview.Button!.IsEnabled = on;
+        RefreshCapsuleCard();
         // Only why the gallery does not answer: the widgets are off.
         WidgetHint.Text = Loc.T("Turn on Desktop widgets first.");
         WidgetHint.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
@@ -80,6 +131,7 @@ public sealed partial class MainWindow
     // A gallery card: the widget on a piece of the bar's glass over the picture, rendered like the hero.
     private sealed record GalleryPreview(WidgetChoice Choice, Border Stage, Viewbox Face, Canvas Viewport)
     {
+        public Button? Button;
         public bool? DarkInk;
         public long Stamp;
         public string? Material;
@@ -94,6 +146,7 @@ public sealed partial class MainWindow
 
     private Button GalleryCard(WidgetChoice c)
     {
+        bool capsule = c.Kind == "monitorCapsule";
         var stage = new Border { Height = 118, CornerRadius = new CornerRadius(16), Background = PhotoBrush() };
         var face = new Viewbox { Stretch = Stretch.Fill };
         // The bitmap and the face share the last completed viewport. While a
@@ -101,11 +154,26 @@ public sealed partial class MainWindow
         var holder = new Canvas { Width = 1, Height = 1, IsHitTestVisible = false, Children = { face } };
         stage.Child = new Viewbox { Stretch = Stretch.Fill, Child = holder };
         var preview = new GalleryPreview(c, stage, face, holder);
-        _galleryStages.Add(preview);
-        stage.SizeChanged += (_, _) => RenderGalleryCard(preview);
+        if (capsule)
+        {
+            stage.Child = new Border
+            {
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                CornerRadius = new CornerRadius(Design.ControlCardRadius),
+                Padding = new Thickness(12, 4, 12, 4),
+                Background = Tokens.Brush("CardBrush"),
+                Child = new TextBlock { Text = "CPU  —    GPU  —", Style = (Style)Application.Current.Resources["FootnoteStyle"] },
+            };
+        }
+        else
+        {
+            _galleryStages.Add(preview);
+            stage.SizeChanged += (_, _) => RenderGalleryCard(preview);
+        }
         var name = new TextBlock
         {
-            Text = c.Name + " · " + Loc.T(c.Size switch { "small" => "Small", "medium" => "Medium", _ => "Large" }),
+            Text = capsule ? c.Name : c.Name + " · " + Loc.T(c.Size switch { "small" => "Small", "medium" => "Medium", _ => "Large" }),
             Style = (Style)Application.Current.Resources["RowTitleStyle"],
             Margin = new Thickness(4, 0, 4, 2),
             TextTrimming = TextTrimming.CharacterEllipsis,
@@ -122,26 +190,57 @@ public sealed partial class MainWindow
             BorderBrush = Tokens.Brush("CardStrokeBrush"),
             BorderThickness = new Thickness(1),
         };
-        AutomationProperties.SetName(button, c.Size == "small" ? Loc.F("Add {0} (small)", c.Name)
-            : c.Size == "medium" ? Loc.F("Add {0} (medium)", c.Name) : Loc.F("Add {0} (large)", c.Name));
+        preview.Button = button;
+        if (capsule)
+        {
+            _capsuleCard = button;
+            _capsuleCardTitle = name;
+            RefreshCapsuleCard();
+        }
+        else
+        {
+            AutomationProperties.SetName(button, c.Size == "small" ? Loc.F("Add {0} (small)", c.Name)
+                : c.Size == "medium" ? Loc.F("Add {0} (medium)", c.Name) : Loc.F("Add {0} (large)", c.Name));
+        }
         ToolTipService.SetToolTip(button, c.Note);
         button.Click += (_, _) => OnWidgetCardClick(button, c);
         return button;
     }
 
+    private void RefreshCapsuleCard()
+    {
+        if (_capsuleCard == null || _capsuleCardTitle == null) return;
+        _capsuleCard.IsEnabled = SideWidgets.WidgetsOn && !_addingWidget;
+        _capsuleCard.BorderBrush = Tokens.Brush(_capsuleSelected ? "AccentBrush" : "CardStrokeBrush");
+        bool on = CurrentSettings.MonitorCapsule;
+        _capsuleCardTitle.Text = Loc.T("Monitor capsule") + (on ? "  ✓" : "");
+        AutomationProperties.SetName(_capsuleCard, on ? Loc.T("Remove monitor capsule") : Loc.T("Add monitor capsule"));
+    }
+
     private async void OnWidgetCardClick(Button button, WidgetChoice choice)
     {
-        if (_addingWidget || _tilesStopped) return;
+        if (_addingWidget || _tilesStopped || !SideWidgets.WidgetsOn) return;
+        SelectCapsuleInspector(choice.Kind == "monitorCapsule");
         _addingWidget = true;
         button.IsEnabled = false;
         try
         {
-            _widgetsBefore = [.. _widgets.Select(w => w.Id)];
-            string? error = await _client.AddWidgetAsync(choice.Kind, choice.Size, _widgetDisplay);
+            bool capsule = choice.Kind == "monitorCapsule";
+            bool show = !CurrentSettings.MonitorCapsule;
+            if (!capsule) _widgetsBefore = [.. _widgets.Select(w => w.Id)];
+            string? error = capsule ? await _client.SetMonitorCapsuleAsync(show) : await _client.AddWidgetAsync(choice.Kind, choice.Size, _widgetDisplay);
             if (_tilesStopped || _session.Closed) return;
+            if (capsule && error == null)
+            {
+                CurrentSettings.MonitorCapsule = show;
+                RefreshCapsuleCard();
+                ReloadExternal();
+                return;
+            }
             if (error == null) ShowWidgetMap();
             else _widgetsBefore = null;
             WidgetHint.Text = error == null ? ""
+                : capsule ? Loc.T(show ? "Could not show the monitor capsule." : "Could not hide the monitor capsule.")
                 : error.Contains("room", StringComparison.OrdinalIgnoreCase) ? Loc.T("No room on the desktop: remove or shrink a widget first.")
                 : Loc.F("Not added: {0}", error);
             WidgetHint.Visibility = error == null ? Visibility.Collapsed : Visibility.Visible;
@@ -149,7 +248,7 @@ public sealed partial class MainWindow
         finally
         {
             _addingWidget = false;
-            if (!_tilesStopped && !_session.Closed) button.IsEnabled = true;
+            if (!_tilesStopped && !_session.Closed) button.IsEnabled = SideWidgets.WidgetsOn;
         }
     }
 

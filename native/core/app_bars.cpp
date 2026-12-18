@@ -5,6 +5,7 @@
 #include "app_launch.h"
 #include "bar.h"
 #include "bar_edge.h"
+#include "bar_tray_tasks.h"
 #include "desktop_helpers.h"
 #include "extras_host.h"
 #include "guard_process.h"
@@ -39,9 +40,11 @@
 #include "ui/calendar_panel.h"
 #include "ui/control_center.h"
 #include "ui/desktop_widgets.h"
+#include "ui/widget_stacking.h"
 #include "ui/genie_minimize.h"
 #include "ui/glass_menu.h"
 #include "ui/menu_bar.h"
+#include "ui/monitor_capsule.h"
 #include "ui/ime_bubble.h"
 #include "ui/moonrise.h"
 #include "ui/notifications.h"
@@ -60,6 +63,8 @@
 #include <optional>
 
 namespace atrium {
+
+RECT CapsuleWorkArea(HMONITOR monitor, const MONITORINFO& info);
 
 namespace {
 
@@ -154,11 +159,16 @@ void AnnounceMoonrise(Bar& bar, const std::wstring& key)
 
 void ApplyNotificationSources(const Settings& s, bool badgesChanged)
 {
-    const bool toasts = s.notifyListener || s.notifyQQ || s.barBadges;
+    const bool toasts = s.notifyListener || s.notifyQQ || s.notifyKiki || s.barBadges;
     if (s.bar && toasts && !g_app.listener)
-        g_app.listener = std::make_unique<NotificationListener>(g_app.host, WM_NOTICE, WM_LISTENER_ACCESS, WM_TOAST_ACTIVATED);
-    else if (!(s.bar && toasts) && g_app.listener)
+        g_app.listener = std::make_unique<NotificationListener>(g_app.host, WM_WINDOWS_NOTICES, WM_TOAST_ACTIVATED, s.notifyAlways);
+    else if (!(s.bar && toasts) && g_app.listener) {
         g_app.listener.reset();
+        // Stop prevents more completions; discard those already queued before a new listener starts.
+        MSG completion{};
+        while (PeekMessageW(&completion, g_app.host, WM_TOAST_ACTIVATED, WM_TOAST_ACTIVATED, PM_REMOVE)) {}
+        g_app.notes->CancelToastActivations();
+    }
     if (g_app.listener)
         g_app.listener->SetAlways(s.notifyAlways);
     const bool needWeChat = s.bar && (s.notifyWeChat || s.barBadges);
@@ -175,6 +185,7 @@ void ApplyNotificationSources(const Settings& s, bool badgesChanged)
         if (!s.barBadges) {
             g_app.messengerBadges.ClearAll();
             g_app.appBadges.ClearAll();
+            g_app.noticeBadges.ClearAll();
         }
         if (g_app.tasks && g_app.bar) {
             const std::vector<TaskItem> items = BarItems();
@@ -221,8 +232,36 @@ std::vector<WidgetDisplay> BuildWidgetDisplays(const Settings& s, const std::vec
     for (const DisplayInfo& d : displays) {
         const DisplayView view = ConnectedView(s, d, displays);
         const bool hasBar = s.bar && (view.taskbar || BarFollowsPointer(s));
-        out.push_back({d.id, d.monitor, d.bounds, d.work, d.primary, g_app.stage ? g_app.stage->StageSideOnMonitor(d.monitor) : 0,
-                       hasBar ? std::optional<BarEdge>(view.edge) : std::nullopt, 0.f, s.menuBar && view.menuBar, view.widgets, view.widgetsOnRight});
+        RECT dock{}, menu{};
+        if (s.bar)
+            ForBars([&](const Bar& bar) {
+                if (bar.Monitor() == d.monitor)
+                    dock = bar.BarRect(); // the logical footprint is unchanged when tucked
+            });
+        if (s.menuBar)
+            ForMenuBars([&](const MenuBar& bar) {
+                if (bar.On() && bar.Monitor() == d.monitor)
+                    menu = bar.BarRect();
+            });
+        const MONITORINFO info{sizeof(info), d.bounds, d.work};
+        out.push_back({d.id,
+                       d.monitor,
+                       d.bounds,
+                       CapsuleWorkArea(d.monitor, info),
+                       d.primary,
+                       g_app.stage ? g_app.stage->StageSideOnMonitor(d.monitor) : 0,
+                       hasBar ? std::optional<BarEdge>(view.edge) : std::nullopt,
+                       0.f,
+                       s.menuBar && view.menuBar,
+                       view.widgets,
+                       view.widgetsOnRight,
+                       dock,
+                       menu,
+                       {},
+                       d.work});
+        for (const auto& capsule : g_app.monitorCapsules)
+            if (capsule->monitor == d.monitor)
+                out.back().capsule = capsule->Bounds();
     }
     return out;
 }
@@ -252,6 +291,7 @@ void ApplyDesktopAndSystemSettings(const Settings& s)
     widgetLoc.coords = s.widgetLocationCoords;
     widgetLoc.timezone = s.widgetLocationTimezone;
     g_app.widgets->SetLocation(widgetLoc);
+    SyncWidgetFullscreen(s);
     g_app.widgets->SetAtriumLyrics(s.nowPlayingLyrics == L"atrium" ? std::optional(s.desktopLyrics) : std::nullopt);
     g_app.widgets->SetEnabled(s.widgets);
     g_app.widgetsOn = s.widgets;
@@ -452,6 +492,7 @@ void RequestIconPack(const std::wstring& id)
 
 void ApplyEffectiveSettings(Settings s, bool refreshDisplays)
 {
+    ApplyNotificationRuntimePolicy(s, IsDevelopmentBuild());
     const bool pollUu = s.remoteAuto && !s.remoteVisible;
     if (pollUu != g_app.pollUu) {
         if (pollUu) {
@@ -503,6 +544,7 @@ void ApplyEffectiveSettings(Settings s, bool refreshDisplays)
         const std::vector<TaskItem> items = BarItems();
         ForBars([&](Bar& bar) { bar.SetItems(items); });
     }
+    g_app.widgets->CapsulePlacement(s);
     if (g_app.barOn != s.bar) {
         g_app.barOn = s.bar;
         if (!s.bar)
@@ -530,6 +572,24 @@ void HandleIconPackReadyMessage()
         Log(L"icons: %s (pack %s)", result->error.c_str(), result->id.c_str());
     g_app.iconPack = std::move(result->pack);
     ApplyIconPackToSurfaces();
+}
+
+void SyncWidgetFullscreen(const Settings& s)
+{
+    if (!g_app.widgets)
+        return;
+    g_app.widgets->SetTopmost(
+        s.widgetAlwaysOnTop,
+        WidgetFullscreenDisplays(CachedDisplays(), s.widgetAlwaysOnTop, s.autoHide != L"never" || s.barFullscreenHide, FullScreenInFront, ExclusiveD3dInFront));
+}
+
+void SyncWidgetBars()
+{
+    if (!g_app.widgets || !g_app.displaysReady)
+        return;
+    const auto& s = g_app.displaySettings;
+    const auto& displays = CachedDisplays();
+    g_app.widgets->SetDisplays(BuildWidgetDisplays(s, displays), PrimaryDisplayId(displays), true);
 }
 
 const std::vector<DisplayInfo>& CachedDisplays(bool refresh)
@@ -651,9 +711,7 @@ void ApplyShellSettings(const Settings& s)
     if (g_app.chrome) {
         g_app.chrome->SetTaskbarClear(s.hideTaskbarKeepWindow);
         g_app.chrome->SetTaskbarHidden(wantHideTaskbar);
-        const bool hideBanners = s.bar && s.hideBanners && (s.notifyListener || s.notifyQQ) && g_app.listener && g_app.listener->AccessAllowed();
-        g_app.chrome->SetBannersHidden(hideBanners);
-        if ((s.bar && (s.hideTaskbar || hideBanners)) || s.trayHost)
+        if ((s.bar && s.hideTaskbar) || s.trayHost)
             EnsureGuard(g_app.guard);
     }
     if (g_app.host && handOver)
@@ -666,7 +724,22 @@ void ApplyShellSettings(const Settings& s)
 void ApplySettings(const Settings& s)
 {
     ScopedFlag updating(g_app.gamePauseUpdating);
+    // The settings wire fields remain the editor and rollback mirror. Only a committed
+    // display change updates the authoritative widget record; preview stays in memory.
+    static std::pair<std::wstring, std::wstring> committedDisplay{s.monitorCapsuleDisplayMode, s.monitorCapsuleDisplay};
+    if (g_app.server && g_app.widgets) {
+        const auto saved = g_app.server->Saved();
+        auto display = std::pair{saved.monitorCapsuleDisplayMode, saved.monitorCapsuleDisplay};
+        if (display != committedDisplay) {
+            auto placement = g_app.widgets->CapsulePlacement(saved);
+            placement.displayMode = display.first;
+            placement.display = display.second;
+            g_app.widgets->SetCapsulePlacement(std::move(placement));
+            committedDisplay = std::move(display);
+        }
+    }
     g_app.userSettings = s;
+    SystemTelemetry::Shared().SetNetworkAdapter(s.monitorCapsuleNetworkAdapter);
     SetUserGames(s.stageExcluded);
     const GamePauseStep step = StepAndWatchGamePause(false, false);
     if (step.action == GamePauseAction::EnterPause) {
@@ -776,6 +849,43 @@ void ConfigureBar(Bar& bar)
     bar.onStartMenu = ShowStartMenu;
     bar.onNotifyClick = [](RECT) { g_app.notes->ToggleCenter(); };
     bar.onTrayClick = ToggleTray;
+    bar.resolveTrayPins = [saved = std::vector<PinnedApp>{},
+                           identities = std::vector<tray_detail::TrayPinIdentity>{}](const std::vector<PinnedApp>& pins) mutable {
+        std::vector<std::shared_ptr<const TrayIcon>> kept;
+        if (!g_app.tray || pins.empty())
+            return kept;
+        if (pins != saved) {
+            saved = pins;
+            identities.clear();
+            for (const auto& pin : pins)
+                identities.push_back(tray_detail::ResolveTrayPinIdentity(detail::ResolveTaskPin(pin)));
+        }
+        const auto icons = g_app.tray->Icons();
+        for (const auto* match : FindLiveDockTrayPins(icons, identities, GetCurrentProcessId())) {
+            auto pin = std::make_shared<TrayIcon>(*match);
+            pin->strictPinnedClick = true;
+            pin->flashing = g_app.trayPanel ? g_app.trayPanel->HasAttention(*match) : match->flashing;
+            kept.push_back(std::move(pin));
+        }
+        return kept;
+    };
+    bar.trayBadge = [](const TrayIcon& icon) {
+        if (!icon.trustedIdentity)
+            return 0;
+        const DWORD pid = icon.OwnerPid();
+        const auto messenger = MessengerOfProgram(icon.exe);
+        const int messages = messenger == Messenger::WeChat && pid && g_app.wechat && g_app.wechat->ReadingPid(pid) ?
+                                 g_app.wechat->UnreadForPid(pid) :
+                                 g_app.messengerBadges.TrayCount(messenger, pid, HasOnlyMessengerTrayIcon(messenger));
+        const int general = g_app.noticeBadges.CountFor(notice_badges::TrayKey(icon.exe));
+        return messages + general + g_app.appBadges.Count(BadgeAppOfProgram(icon.exe));
+    };
+    bar.onTrayPinClick = [](const TrayIcon& icon, RECT cell, bool right, HWND fallbackWindow) {
+        if (g_app.menu)
+            g_app.menu->Close(); // a pinned icon has no Atrium context-menu command
+        if (g_app.trayPanel)
+            g_app.trayPanel->ActivateIcon(icon, cell, right, fallbackWindow);
+    };
     bar.onDesktopClick = [] { SendWinShortcut('D'); }; // the system's Show Desktop: a second click brings the windows back
     bar.onStatusClick = ToggleControl;
     g_app.extras->ConfigureBar(bar);
@@ -832,9 +942,15 @@ void ConfigureBar(Bar& bar)
     bar.onItemsChanged = [&bar] {
         if (g_app.activeBar == &bar)
             g_app.preview->Refresh(bar.Items());
+        if (g_app.trayPanel && g_app.trayPanel->IsDockOverflowFor(bar.DropBarId()))
+            g_app.trayPanel->SyncDockOverflow(bar.DropBarId(), bar.TrayEntryRect(), bar.BarRect(), bar.VisibleTrayTargets());
     };
     bar.onCloseRequest = [] { PostMessageW(g_app.host, WM_CLOSE, 0, 0); };
-    bar.onDropLayoutChanged = [] { SyncDesktopDropBars(); };
+    bar.onDropLayoutChanged = [] {
+        SyncDesktopDropBars();
+        if (g_app.displaysReady)
+            PostMessageW(g_app.host, WM_MONITOR_CAPSULE_REFRESH, 0, 0);
+    };
 }
 
 std::vector<DWORD> TaskItemPids(const TaskItem& t)
@@ -970,6 +1086,7 @@ std::vector<TaskItem> SelectBaseBarItems(const std::vector<TaskItem>* allTasks, 
 void ApplyAllBarBadges(std::vector<TaskItem>& items, const std::vector<FlashingTrayIcon>& flashing, bool badgesOn, bool wechatLive, int wechatUnread,
                        bool anyAppBadges)
 {
+    const bool anyNoticeBadges = badgesOn && !g_app.noticeBadges.Empty();
     std::map<Messenger, std::vector<DWORD>> messengerPids;
     std::map<Messenger, size_t> unclaimedOwner;
     struct Meta {
@@ -983,6 +1100,8 @@ void ApplyAllBarBadges(std::vector<TaskItem>& items, const std::vector<FlashingT
         const PinnedApp pin = g_app.tasks->PinFor(items[i].key);
         if (anyAppBadges)
             items[i].badge = std::max(items[i].badge, BadgeCountForAppItem(items[i], pin));
+        if (anyNoticeBadges)
+            items[i].badge = std::max(items[i].badge, g_app.noticeBadges.CountFor(items[i].key));
         std::wstring exe;
         const Messenger messenger = ItemMessenger(items[i], pin, exe);
         std::vector<DWORD> pids = TaskItemPids(items[i]);
@@ -1030,7 +1149,7 @@ std::vector<TaskItem> BarItems(const std::vector<TaskItem>* allTasks)
 {
     const bool badgesOn = g_app.displaySettings.barBadges;
     std::vector<TaskItem> items = SelectBaseBarItems(allTasks, badgesOn);
-    const std::vector<FlashingTrayIcon> flashing = g_app.tray ? g_app.tray->FlashingIcons() : std::vector<FlashingTrayIcon>{};
+    const std::vector<FlashingTrayIcon> flashing = g_app.tray && !IsDevelopmentBuild() ? g_app.tray->FlashingIcons() : std::vector<FlashingTrayIcon>{};
     const bool wechatLive = badgesOn && g_app.wechat && g_app.wechat->Reading();
     const int wechatUnread = wechatLive ? g_app.wechat->Unread() : 0;
     const bool anyMessengerBadges =
@@ -1038,7 +1157,7 @@ std::vector<TaskItem> BarItems(const std::vector<TaskItem>* allTasks)
         (wechatUnread > 0 || std::ranges::any_of(std::array{Messenger::WeChat, Messenger::QQ, Messenger::Feishu, Messenger::WeCom, Messenger::DingTalk},
                                                  [](Messenger m) { return g_app.messengerBadges.Count(m) > 0; }));
     const bool anyAppBadges = badgesOn && g_app.appBadges.Any();
-    if (!flashing.empty() || anyMessengerBadges || anyAppBadges)
+    if (!flashing.empty() || anyMessengerBadges || anyAppBadges || (badgesOn && !g_app.noticeBadges.Empty()))
         ApplyAllBarBadges(items, flashing, badgesOn, wechatLive, wechatUnread, anyAppBadges);
     if (g_app.displaySettings.barCombine)
         return items;
@@ -1126,9 +1245,137 @@ void SyncDisplayBars(const Settings& s, bool refresh, bool workAreaOnly)
         Surface::SetGlassHost(PublishGlassPanel);
     if (!workAreaOnly)
         SyncMenuBars(settings, refresh);
+    SyncWidgetBars();
+    g_app.widgets->SetEnabled(settings.widgets);
+    SyncMonitorCapsules();
+    SyncWidgetBars();
     SyncDesktopBackdropPause();
     g_app.notes->PanelsChanged();
     SyncDesktopDropBars();
+}
+
+RECT CapsuleWorkArea(HMONITOR monitor, const MONITORINFO& info)
+{
+    RECT work = info.rcWork;
+    // The Dock and menu bar can both reserve the top edge. Restore in work-boundary
+    // order, regardless of which of the two Explorer granted the innermost strip.
+    RECT previous;
+    do {
+        previous = work;
+        ForBars([&](const Bar& bar) { bar.RestoreAppBarWorkArea(monitor, info.rcMonitor, work); });
+        ForMenuBars([&](const MenuBar& bar) { bar.RestoreAppBarWorkArea(monitor, info.rcMonitor, work); });
+    } while (!EqualRect(&previous, &work));
+    return work;
+}
+
+void SyncMonitorCapsules()
+{
+    const Settings& s = g_app.displaySettings;
+    if (!g_app.widgets)
+        return;
+    if (!s.monitorCapsule || s.monitorCapsuleItems == 0 || g_app.gamePause.paused) {
+        g_app.widgets->SetCapsuleWindows({});
+        g_app.monitorCapsules.clear();
+        return;
+    }
+    const auto& displays = CachedDisplays();
+    auto placement = g_app.widgets->CapsulePlacement(s);
+    if (g_app.server) {
+        const auto saved = g_app.server->Saved();
+        if (s.monitorCapsuleDisplayMode != saved.monitorCapsuleDisplayMode || s.monitorCapsuleDisplay != saved.monitorCapsuleDisplay) {
+            placement.displayMode = s.monitorCapsuleDisplayMode;
+            placement.display = s.monitorCapsuleDisplay;
+        }
+    }
+    const HMONITOR fixed = placement.displayMode == L"fixed" ? ResolveDisplay(displays, placement.display) : nullptr;
+    const auto selected = [&](const DisplayInfo& d) { return placement.displayMode == L"all" || (fixed ? d.monitor == fixed : d.primary); };
+    std::erase_if(g_app.monitorCapsules, [&](const auto& capsule) {
+        return std::ranges::none_of(displays, [&](const DisplayInfo& d) { return d.monitor == capsule->monitor && selected(d); });
+    });
+    const auto fullscreen =
+        WidgetFullscreenDisplays(displays, placement.alwaysOnTop, s.autoHide != L"never" || s.barFullscreenHide, FullScreenInFront, ExclusiveD3dInFront);
+    std::vector<std::pair<HMONITOR, HWND>> desktopCapsules;
+    const auto sample = SystemTelemetry::Shared().TryLatest();
+    for (const auto& d : displays) {
+        if (!selected(d))
+            continue;
+        auto it = std::ranges::find_if(g_app.monitorCapsules, [&](const auto& capsule) { return capsule->monitor == d.monitor; });
+        if (it == g_app.monitorCapsules.end()) {
+            auto capsule = std::make_unique<MonitorCapsule>(g_app.instance);
+            capsule->monitor = d.monitor;
+            capsule->onRefresh = [] { PostMessageW(g_app.host, WM_MONITOR_CAPSULE_REFRESH, 0, 0); };
+            capsule->onMenu = [monitor = d.monitor](POINT at) {
+                auto& widgets = *g_app.widgets;
+                const auto state = widgets.CapsulePlacement(g_app.userSettings);
+                widgets.CapsuleMenu(at, g_app.displaySettings.monitorCapsuleRows == L"double", state.alwaysOnTop,
+                                    [monitor](DesktopWidgets::CapsuleCommand command) {
+                                        using C = DesktopWidgets::CapsuleCommand;
+                                        if (command == C::Add) {
+                                            OpenSettingsForWidgetDisplay(monitor);
+                                        } else if (command == C::Topmost || command == C::Reset) {
+                                            auto state = g_app.widgets->CapsulePlacement(g_app.userSettings);
+                                            if (command == C::Topmost)
+                                                state.alwaysOnTop = !state.alwaysOnTop;
+                                            else {
+                                                state.anchor = {};
+                                                if (g_app.server)
+                                                    g_app.server->Modify([](Settings& settings) {
+                                                        settings.monitorCapsuleCorner = L"left";
+                                                        settings.monitorCapsuleVertical = L"bottom";
+                                                        settings.monitorCapsuleX = settings.monitorCapsuleY = 0;
+                                                    });
+                                            }
+                                            g_app.widgets->SetCapsulePlacement(std::move(state));
+                                            PostMessageW(g_app.host, WM_MONITOR_CAPSULE_REFRESH, 0, 0);
+                                        } else if (g_app.server) {
+                                            g_app.server->Modify([command](Settings& settings) {
+                                                if (command == C::Single || command == C::Double)
+                                                    settings.monitorCapsuleRows = command == C::Single ? L"single" : L"double";
+                                                else if (command == C::Remove)
+                                                    settings.monitorCapsule = false;
+                                            });
+                                        }
+                                    });
+            };
+            capsule->onPlace = [](MonitorPosition position) {
+                auto state = g_app.widgets->CapsulePlacement(g_app.userSettings);
+                state.anchor = position;
+                g_app.widgets->SetCapsulePlacement(std::move(state));
+                if (g_app.server)
+                    g_app.server->Modify([position](Settings& settings) {
+                        settings.monitorCapsuleCorner = position.right ? L"right" : L"left";
+                        settings.monitorCapsuleVertical = position.top ? L"top" : L"bottom";
+                        settings.monitorCapsuleX = position.x;
+                        settings.monitorCapsuleY = position.y;
+                    });
+                PostMessageW(g_app.host, WM_MONITOR_CAPSULE_REFRESH, 0, 0);
+                return true;
+            };
+            it = g_app.monitorCapsules.insert(it, std::move(capsule));
+        }
+        MONITORINFO info{sizeof(info)};
+        if (!GetMonitorInfoW(d.monitor, &info))
+            continue;
+        UINT dpi = 96, dpiY = 96;
+        GetDpiForMonitor(d.monitor, MDT_EFFECTIVE_DPI, &dpi, &dpiY);
+        RECT dock{};
+        if (s.bar)
+            ForBars([&](Bar& bar) {
+                if (bar.Monitor() == d.monitor)
+                    dock = bar.BarRect();
+            });
+        RECT menuBar{};
+        ForMenuBars([&](const MenuBar& bar) {
+            if (bar.On() && bar.Monitor() == d.monitor)
+                menuBar = bar.BarRect();
+        });
+        const bool covered = std::ranges::find(fullscreen, d.monitor) != fullscreen.end();
+        (*it)->Update(CapsuleWorkArea(d.monitor, info), dock, menuBar, dpi, s, placement.anchor, placement.alwaysOnTop, covered,
+                      g_app.widgets->GridRects(d.monitor), sample);
+        if (!placement.alwaysOnTop && (*it)->Visible())
+            desktopCapsules.emplace_back(d.monitor, (*it)->Hwnd());
+    }
+    g_app.widgets->SetCapsuleWindows(std::move(desktopCapsules));
 }
 
 void SyncDesktopDropBars()

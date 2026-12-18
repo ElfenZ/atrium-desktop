@@ -87,6 +87,7 @@ public sealed partial class MainWindow
         FollowGlobalSwitch.Visibility = global ? Visibility.Collapsed : Visibility.Visible;
         FollowGlobalSwitch.IsOn = follows;
         MaterialGlobalNote.Visibility = global ? Visibility.Visible : Visibility.Collapsed;
+        MaterialWidgetsNote.Visibility = _materialSurface == MaterialSurface.Widgets ? Visibility.Visible : Visibility.Collapsed;
         foreach (var part in new FrameworkElement[] { MainMaterial, SideMaterial })
         {
             part.Opacity = follows ? Design.ControlDisabledContent : 1;

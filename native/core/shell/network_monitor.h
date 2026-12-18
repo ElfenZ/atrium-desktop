@@ -9,7 +9,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -24,6 +26,21 @@ inline double LinkSpeedMbps(uint64_t bitsPerSecond) { return bitsPerSecond == ~u
 struct NetworkRate {
     float down = 0, up = 0;
 };
+
+// nullopt denotes an unreadable rate; a disconnected adapter reports zero.
+inline std::optional<double> CapsuleNetworkRate(bool connected, bool sameAdapter, double seconds, uint64_t before, uint64_t after)
+{
+    if (!connected)
+        return 0.0;
+    if (!sameAdapter || seconds <= 0 || after < before)
+        return std::nullopt;
+    return double(after - before) / seconds;
+}
+
+inline bool PreferCurrentCapsuleAdapter(uint64_t currentBytes, uint64_t busiestBytes)
+{
+    return busiestBytes <= currentBytes || busiestBytes - currentBytes <= currentBytes / 2;
+}
 
 // Value snapshot of the link's live rates, totals and last-minute history (used by the menu bar's network card).
 struct NetworkSnapshot {
@@ -50,6 +67,10 @@ public:
 
     void Sample(NetworkMonitor* peer = nullptr);
     void Observe(const MIB_IF_TABLE2& table, uint64_t now);
+    void SetPreferred(std::wstring_view alias);
+    void SetCapsuleSelection() { capsuleSelection_ = true; }
+    std::optional<double> CapsuleDownBps() const { return capsuleDown_; }
+    std::optional<double> CapsuleUpBps() const { return capsuleUp_; }
 
     bool Linked() const { return linked_; }       // a link is connected and carrying traffic
     const std::wstring& Name() const { return name_; } // the adapter's alias: "以太网", "WLAN"
@@ -67,6 +88,9 @@ private:
         uint64_t in = 0, out = 0;
     };
 
+    std::wstring preferred_;
+    std::optional<double> capsuleDown_, capsuleUp_;
+    bool capsuleSelection_ = false;
     bool active_ = false;
     bool linked_ = false;
     std::wstring name_;

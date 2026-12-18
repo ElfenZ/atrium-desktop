@@ -261,6 +261,13 @@ bool WidgetsAlreadyOrdered(const std::vector<StackWindow>& windows, const Widget
 
 } // namespace
 
+void ApplyTopmostWidgetOrder(const std::vector<HWND>& widgets)
+{
+    for (HWND hwnd : widgets)
+        if (!(GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST))
+            SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, kFlags);
+}
+
 bool ShouldWidgetWinEventTriggerRestack(DWORD event, bool isOurs, bool topmost, bool toolwindow, bool owned, bool clickThrough, bool inShowDesktop)
 {
     if (isOurs)

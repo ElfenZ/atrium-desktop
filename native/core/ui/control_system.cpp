@@ -27,14 +27,14 @@ constexpr float kIconPx = 24, kShareW = 64, kShareGap = 64; // an app's bar, and
 constexpr float kPickRate = 16, kCountRate = 8, kRowRate = 10; // per second
 constexpr int kPoints = 60;
 
-std::wstring Gigabytes(uint64_t bytes)
+std::wstring Gigabytes(double bytes)
 {
     wchar_t s[32];
-    swprintf_s(s, L"%.1f GB", double(bytes) / (1024.0 * 1024 * 1024));
+    swprintf_s(s, L"%.1f GB", bytes / (1024.0 * 1024 * 1024));
     return s;
 }
 
-std::wstring MemoryText(uint64_t bytes) { return bytes >= 1024ull * 1024 * 1024 ? Gigabytes(bytes) : std::to_wstring(bytes / (1024 * 1024)) + L" MB"; }
+std::wstring MemoryText(uint64_t bytes) { return bytes >= 1024ull * 1024 * 1024 ? Gigabytes(double(bytes)) : std::to_wstring(bytes / (1024 * 1024)) + L" MB"; }
 
 std::wstring Share(double percent)
 {
@@ -49,12 +49,18 @@ std::wstring Duration(int minutes) { return minutes >= 60 ? TrFormat(L"%d h %d m
 
 // ---- system ------------------------------------------------------------------------------------
 
-void ControlCenter::AddSystemSample(int cpu, int gpu, int ram)
+void ControlCenter::AddSystemSample(const SystemTelemetrySnapshot& sample)
 {
-    system_.push_back({cpu, gpu, ram});
-    sampleMs_ = ClockMs();
-    if (system_.size() > size_t(kPoints) + 1)
-        system_.pop_front();
+    systemRamUsedBytes_ = sample.ramUsedBytes;
+    systemRamTotalBytes_ = sample.ramTotalBytes;
+    if (sample.sampleId) {
+        system_.push_back({sample.cpuPercent, sample.menuGpuPercent, sample.ramPercent});
+        sampleMs_ = ClockMs();
+        if (system_.size() > size_t(kPoints) + 1)
+            system_.pop_front();
+    } else {
+        system_.clear();
+    }
     if (surface_.Visible() && page_ == Page::System)
         surface_.Invalidate();
 }
@@ -93,16 +99,15 @@ void ControlCenter::StepSystem(Canvas& c)
     };
     for (size_t m = 0; m < 3; ++m) {
         approach(metricMix_[m], size_t(metric_) == m ? 1.f : 0.f, kPickRate, 0.002f);
-        approach(metricNow_[m], system_.empty() ? 0.f : float(std::clamp(system_.back()[m], 0, 100)), kCountRate, 0.1f);
+        if (!system_.empty() && system_.back()[m])
+            approach(metricNow_[m], float(*system_.back()[m]), kCountRate, 0.1f);
     }
 }
 
 void ControlCenter::PaintSystem(Canvas& c, const Theme& t, D2D1_RECT_F card)
 {
-    if (metric_ == SystemMetric::Gpu && !system_.empty() && system_.back()[size_t(SystemMetric::Gpu)] < 0)
-        metric_ = SystemMetric::Cpu;
     StepSystem(c);
-    const int pct = system_.empty() ? 0 : system_.back()[size_t(metric_)];
+    const int pct = system_.empty() ? 0 : system_.back()[size_t(metric_)].value_or(0);
     const D2D1_COLOR_F tint = kit::Mix(kit::Mix(t.accent, kit::Argb(design::kColorOrange), states_.Toggle(c, L"system#warm", pct >= 70)), kit::Red(t),
                                        states_.Toggle(c, L"system#hot", pct >= 90));
     float y = card.top;
@@ -123,7 +128,7 @@ void ControlCenter::PaintSystemPick(Canvas& c, const Theme& t, float y)
 {
     const wchar_t* names[] = {L"CPU", L"GPU", Tr(L"Memory")};
     std::vector<size_t> metrics{0, 1, 2};
-    if (system_.empty() || system_.back()[1] < 0)
+    if (metric_ != SystemMetric::Gpu && (system_.empty() || !system_.back()[size_t(SystemMetric::Gpu)]))
         metrics.erase(metrics.begin() + 1);
     const D2D1_RECT_F track = D2D1::RectF(kPad, y + kPad, kW - kPad, y + kPad + design::kControlSegmentHeight);
     const float inset = (design::kControlSegmentHeight - design::kControlSegmentThumb) / 2;
@@ -158,19 +163,25 @@ void ControlCenter::PaintSystemPick(Canvas& c, const Theme& t, float y)
 void ControlCenter::PaintSystemNow(Canvas& c, const Theme& t, float y)
 {
     const float left = kPad + 4, right = kW - kPad - 4;
-    float now = 0;
-    for (size_t m = 0; m < 3; ++m)
-        now += metricMix_[m] * metricNow_[m];
-    const std::wstring number = std::to_wstring(std::lround(now));
+    const size_t chosen = size_t(metric_);
+    const bool available = !system_.empty() && system_.back()[chosen].has_value();
+    std::wstring number = L"--";
+    if (available) {
+        float now = 0;
+        for (size_t m = 0; m < 3; ++m)
+            now += metricMix_[m] * (system_.back()[m] ? metricNow_[m] : metricNow_[chosen]);
+        number = std::to_wstring(std::lround(now));
+    }
     const float unit = left + c.TextWidth(number, design::kTypeDisplay, DWRITE_FONT_WEIGHT_SEMI_BOLD) + 3;
     c.BeginInkArea(D2D1::RectF(left, y, unit + design::kTypeTitle, y + design::kTypeDisplayLine));
     c.Text(number, D2D1::RectF(left, y, right, y + design::kTypeDisplayLine), design::kTypeDisplay, t.text, DWRITE_FONT_WEIGHT_SEMI_BOLD);
-    c.Text(L"%", D2D1::RectF(unit, y + 10, right, y + 10 + design::kTypeTitleLine), design::kTypeTitle, t.subtext, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+    if (available)
+        c.Text(L"%", D2D1::RectF(unit, y + 10, right, y + 10 + design::kTypeTitleLine), design::kTypeTitle, t.subtext, DWRITE_FONT_WEIGHT_SEMI_BOLD);
     c.EndInkArea();
 
     std::array<std::wstring, 3> about{processor_, usage_.graphics, L""};
-    if (MEMORYSTATUSEX ms{sizeof(ms)}; GlobalMemoryStatusEx(&ms))
-        about[2] = TrFormat(L"%s used of %s", Gigabytes(ms.ullTotalPhys - ms.ullAvailPhys).c_str(), Gigabytes(ms.ullTotalPhys).c_str());
+    if (systemRamUsedBytes_ && systemRamTotalBytes_)
+        about[2] = TrFormat(L"%s used of %s", Gigabytes(*systemRamUsedBytes_).c_str(), Gigabytes(*systemRamTotalBytes_).c_str());
     for (size_t m = 0; m < 3; ++m)
         if (const float shown = 2 * metricMix_[m] - 1; shown > 0) // one leaves before the next comes
             c.Text(about[m], D2D1::RectF(left, y + design::kTypeDisplayLine + 2, right, y + design::kTypeDisplayLine + 20), design::kTypeFootnote,
@@ -183,20 +194,29 @@ void ControlCenter::PaintSystemGraph(Canvas& c, float y, D2D1_COLOR_F tint)
     const D2D1_RECT_F plot = D2D1::RectF(0, y + 8, kW - kPad - 4, y + kSysGraphH - 4);
     const float half = (plot.top + plot.bottom) / 2;
     c.Line(kPad + 4, half, plot.right, half, kit::Alpha(c.theme.divider, 0.5f));
+    const size_t chosen = size_t(metric_);
+    // Draw from the last uninterrupted run of readings; an unavailable reading is not 0%.
+    const auto gap = std::find_if(system_.rbegin(), system_.rend(), [chosen](const auto& sample) { return !sample[chosen]; });
     std::vector<float> levels;
-    for (const auto& sample : system_) {
+    for (auto it = gap.base(); it != system_.end(); ++it) {
+        const auto& sample = *it;
         float level = 0;
         for (size_t m = 0; m < 3; ++m)
-            level += metricMix_[m] * float(std::clamp(sample[m], 0, 100)) / 100;
+            level += metricMix_[m] * float(sample[m].value_or(*sample[chosen])) / 100;
         levels.push_back(level);
     }
-    kit::Trend(c, plot, levels, kPoints, kit::TrendArrived(c, sampleMs_), tint);
+    if (levels.size() >= 2)
+        kit::Trend(c, plot, levels, kPoints, kit::TrendArrived(c, sampleMs_), tint);
 }
 
 void ControlCenter::PaintSystemApps(Canvas& c, const Theme& t, float y, D2D1_COLOR_F tint)
 {
     kit::SectionHeader(c, t, D2D1::RectF(kPad + 4, y + 8, kW - kPad, y + kSection), Tr(L"Using the most"));
     y += kSection;
+    if (metric_ == SystemMetric::Gpu && (system_.empty() || !system_.back()[size_t(SystemMetric::Gpu)])) {
+        kit::EmptyState(c, t, D2D1::RectF(0, y, kW, y + float(AppUsageReader::kTop) * kSysRowH), {std::nullopt, Tr(L"Unavailable")});
+        return;
+    }
     if (!usage_.read) {
         kit::ActivityLabel(c, t, D2D1::RectF(0, y, kW, y + kSysRowH), Tr(L"Reading…"), pageMs_);
         return;

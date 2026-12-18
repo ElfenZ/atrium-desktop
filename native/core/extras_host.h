@@ -73,6 +73,13 @@ public:
     std::function<void(bool on)> onDesktopLyrics; // Atrium's desktop lyrics turned on or off by the lyrics button
     // Where they were dragged to.
     std::function<void(int x, int y, const std::wstring& display)> onDesktopLyricsMoved;
+    // Hover handling for the now-playing entry (nowPlayingOpenOnHover, DESIGN.md §13): the bar's
+    // #music and the menu bar's #nowplaying. `entry`/`bar` are screen px; `origin` is the bar
+    // that owns the entry (nullptr for the menu bar's), remembered so a click on that entry after
+    // the hover card turns regular closes it like any other.
+    void HoverNowPlaying(RECT entry, RECT bar, bool hovered, Bar* origin = nullptr);
+    // True while the card is open because of a hover (closes when the pointer leaves it).
+    bool NowPlayingHoverCard() const { return cardHoverOpened_ && card_.Visible(); }
     void SetAppMenu(decltype(Launchpad::onAppMenu) menu, GlassMenu* popup = nullptr)
     {
         launchpad_.onAppMenu = std::move(menu);
@@ -98,6 +105,14 @@ private:
     void UpdateLyrics();    // the lyrics of the track playing, looked up while something shows them
     void ShowLyrics(std::shared_ptr<const Lyrics> lyrics);
     void UpdateCard();
+    void CloseNowPlayingHoverCard();
+    void CheckNowPlayingLeave();
+    RECT hoverEntry_{}, hoverBar_{};
+    Bar* hoverOrigin_ = nullptr; // where the hovered entry lives: the bar, or nullptr for the menu bar's
+    bool hoverOpen_ = true, cardHoverOpened_ = false, hoverOverEntry_ = false, closedByHover_ = false;
+    ULONGLONG hoverLeaveAt_ = 0;
+    static constexpr UINT_PTR kHoverEnterTimer = 0x4E51, kHoverLeaveTimer = 0x4E52;
+    static constexpr UINT kHoverEnterMs = 150, kHoverLeaveMs = 300, kHoverCheckMs = 80;
     std::wstring MusicTip() const; // the entry's tooltip: the track
     void UpdateSampling();   // the player's level is read only while a bar shows it
     void WakeMusic();        // wakes bar render threads and the card on audio or rhythm changes

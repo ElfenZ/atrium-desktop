@@ -496,7 +496,8 @@ void QuitFromMenu(HWND host)
     bool delegated = false;
     EnumWindows(
         [](HWND hwnd, LPARAM data) -> BOOL {
-            if (!GetPropW(hwnd, L"Atrium.Settings.Window"))
+            const auto* property = IsDevelopmentBuild() ? L"Atrium.Settings.Window.Development" : L"Atrium.Settings.Window";
+            if (!GetPropW(hwnd, property))
                 return TRUE;
             constexpr UINT kQuitFromMenu = WM_APP + 33; // App.QuitFromMenuMessage
             DWORD_PTR accepted = 0;
@@ -512,7 +513,7 @@ void QuitFromMenu(HWND host)
 
 } // namespace
 
-void ShowBarContextMenu(const AppMenuEnv& env, POINT pt)
+void ShowBarContextMenu(const AppMenuEnv& env, POINT pt, const wchar_t* target)
 {
     const bool widgetsOn = env.widgetsOn();
     const bool barOn = env.barOn();
@@ -534,24 +535,27 @@ void ShowBarContextMenu(const AppMenuEnv& env, POINT pt)
     entries.push_back({Tr(L"Desktop Widgets"), CmdWidgetsModule, widgetsOn});
     entries.push_back({Tr(L"Stage Manager"), CmdStage, stageOn});
     entries.push_back({});
-    entries.push_back({Tr(L"Quit Atrium"), CmdExit});
-    env.menu->Open(std::move(entries), pt, BarMenuPlace(env.activeBar(), false), [env](int cmd) {
-        switch (cmd) {
-        case CmdResumeGamePause:
-            if (env.resumeFromGamePause)
-                env.resumeFromGamePause();
-            break;
-        case CmdSettings: env.openSettings(nullptr); break;
-        case CmdWidgets: env.openSettings(L"widgets"); break;
-        case CmdToggle: env.setBar(!env.barOn()); break;
-        case CmdWidgetsModule: env.setWidgets(!env.widgetsOn()); break;
-        case CmdDesktop: SendWinShortcut('D'); break;
-        case CmdStage: env.setStage(!(env.stageOn ? env.stageOn() : (env.stage && env.stage->Enabled()))); break;
-        case CmdTaskManager: LaunchShellAsync(L"open", L"taskmgr.exe"); break;
-        case CmdExit: QuitFromMenu(env.host); break;
-        default: break;
-        }
-    });
+    entries.push_back({.text = Tr(L"Quit Atrium"), .id = CmdExit, .primaryOnly = true});
+    env.menu->Open(
+        std::move(entries), pt, BarMenuPlace(env.activeBar(), false),
+        [env](int cmd) {
+            switch (cmd) {
+            case CmdResumeGamePause:
+                if (env.resumeFromGamePause)
+                    env.resumeFromGamePause();
+                break;
+            case CmdSettings: env.openSettings(nullptr); break;
+            case CmdWidgets: env.openSettings(L"widgets"); break;
+            case CmdToggle: env.setBar(!env.barOn()); break;
+            case CmdWidgetsModule: env.setWidgets(!env.widgetsOn()); break;
+            case CmdDesktop: SendWinShortcut('D'); break;
+            case CmdStage: env.setStage(!(env.stageOn ? env.stageOn() : (env.stage && env.stage->Enabled()))); break;
+            case CmdTaskManager: LaunchShellAsync(L"open", L"taskmgr.exe"); break;
+            case CmdExit: QuitFromMenu(env.host); break;
+            default: break;
+            }
+        },
+        nullptr, target);
 }
 
 void ShowStartContextMenu(const AppMenuEnv& env, POINT pt)

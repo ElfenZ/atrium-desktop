@@ -5,8 +5,12 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 
 namespace atrium {
+
+// The installed endpoint name stays compatible; development has no fallback to it.
+std::wstring CoreSessionPipeName(std::wstring_view service, bool development);
 
 struct PipeDisconnectGuard {
     HANDLE pipe = INVALID_HANDLE_VALUE;

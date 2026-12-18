@@ -48,7 +48,6 @@ public sealed partial class SystemPage : UserControl
         HideTaskbarSwitch.IsOn = s.HideTaskbar;
         KeepTaskbarWindowSwitch.IsOn = s.HideTaskbarKeepWindow;
         PeekSwitch.IsOn = s.WindowPeek;
-        HideBannersSwitch.IsOn = s.HideBanners;
         WinKeySwitch.IsOn = s.WinKeyStart;
         WinNumbersSwitch.IsOn = s.WinNumbers;
         (s.RemoteVisible ? RemoteAlways : s.RemoteAuto ? RemoteAuto : RemoteOff).IsChecked = true;
@@ -116,7 +115,6 @@ public sealed partial class SystemPage : UserControl
     private void OnHideTaskbarToggled(object sender, RoutedEventArgs e) => Apply(s => s.HideTaskbar = HideTaskbarSwitch.IsOn);
     private void OnKeepTaskbarWindowToggled(object sender, RoutedEventArgs e) => Apply(s => s.HideTaskbarKeepWindow = KeepTaskbarWindowSwitch.IsOn);
     private void OnPeekToggled(object sender, RoutedEventArgs e) => Apply(s => s.WindowPeek = PeekSwitch.IsOn);
-    private void OnHideBannersToggled(object sender, RoutedEventArgs e) => Apply(s => s.HideBanners = HideBannersSwitch.IsOn);
     private void OnWinKeyToggled(object sender, RoutedEventArgs e) => Apply(s => s.WinKeyStart = WinKeySwitch.IsOn);
     private void OnWinNumbersToggled(object sender, RoutedEventArgs e) => Apply(s => s.WinNumbers = WinNumbersSwitch.IsOn);
     private void OnModeRowSizeChanged(object sender, SizeChangedEventArgs e)
@@ -135,15 +133,6 @@ public sealed partial class SystemPage : UserControl
             : RemoteAuto.IsChecked != true ? Loc.T("Some remote apps may miss the taskbar.")
             : trayHost ? Loc.T("Detect RustDesk and UU Remote. Keep the RustDesk tray icon visible.")
             : Loc.T("Detects UU Remote only. To detect RustDesk too, enable Host tray icons and show the RustDesk tray icon.");
-    }
-
-    internal void SyncHideBanners(bool hide)
-    {
-        if (HideBannersSwitch.IsOn == hide) return;
-        bool was = _populating;
-        _populating = true;
-        HideBannersSwitch.IsOn = hide;
-        _populating = was;
     }
 
     private void OnRemoteModeChanged(object sender, RoutedEventArgs e)

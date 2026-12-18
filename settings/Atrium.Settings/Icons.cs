@@ -42,9 +42,23 @@ internal static class Icons
     // The ink around the icon's centre (left, top, right, bottom), the stroke included, as the core's IconInk.
     internal static (double Left, double Top, double Right, double Bottom) Ink(Icon icon, IconSize size)
     {
+        var (live, stroke) = Metrics(size);
+        return Ink(icon, live, stroke);
+    }
+
+    // The ink of an icon in a live area `live` wide, stroked in the small size's proportion (a derived size).
+    internal static (double Left, double Top, double Right, double Bottom) Ink(Icon icon, double live, double stroke)
+    {
         var (_, filled, b) = IconData.Shapes[(int)icon];
-        double k = Scale(size), half = filled ? 0 : Metrics(size).Stroke / 2;
+        double k = (live - stroke) / GridSpan, half = filled ? 0 : stroke / 2;
         return ((b[0] - GridMid) * k - half, (b[1] - GridMid) * k - half, (b[2] - GridMid) * k + half, (b[3] - GridMid) * k + half);
+    }
+
+    // Ink width of an icon in a derived live area `live` (the taskbar's glyphs, bar_right_ink.h).
+    internal static double InkWidth(Icon icon, double live)
+    {
+        var (left, _, right, _) = Ink(icon, live, live * Design.IconSmStroke / Design.IconSmLive);
+        return right - left;
     }
 
     // The icon as a shape: a square of the scaled grid (24 × the scale), the icon centred in it.

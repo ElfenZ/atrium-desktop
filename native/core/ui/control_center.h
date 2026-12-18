@@ -24,6 +24,7 @@
 #include "shell/radios.h"
 #include "shell/studio_effects.h"
 #include "shell/system_status.h"
+#include "shell/system_telemetry.h"
 #include "shell/vpn.h"
 #include "shell/weather.h"
 #include "shell/wifi.h"
@@ -86,8 +87,8 @@ public:
     void SetWeather(const Weather& weather);
     // Live network throughput and 60-second history, for the menu bar's network speed page.
     void SetNetwork(const NetworkSnapshot& net);
-    // The menu bar's reading of each second (gpu -1: none), and which of them the system page opens on.
-    void AddSystemSample(int cpu, int gpu, int ram);
+    // The menu bar's latest shared reading (sampleId 0 clears stale history), and the metric it opens on.
+    void AddSystemSample(const SystemTelemetrySnapshot& sample);
     void SetMetric(SystemMetric metric, std::weak_ptr<const GpuEngines> engines)
     {
         metric_ = metric;
@@ -103,21 +104,19 @@ public:
     void SetIconPack(std::shared_ptr<IconPack> pack);
     // Stage Manager's state, for its switch.
     void SetStage(bool on, bool onRight);
-    void SetDoNotDisturb(bool on);
     // The optional modules under the connections, in their rows (controlRows, control_rows.h): Stage
-    // Manager's switch, the system's (energy saver, dark mode, mobile hotspot, Do Not Disturb, airplane
-    // mode, the desktop's icons), VPN (its own page with the phonebook's connections), studio effects (their own page)
+    // Manager and Atrium Do Not Disturb, the system switches (energy saver, dark mode, mobile hotspot,
+    // airplane mode, the desktop's icons), VPN (its own page with the phonebook's connections), studio effects (their own page)
     // and the actions (a screenshot, a recording, live captions, the calculator, Settings).
     // buttonSize: a round module's diameter (controlButtonSize).
     void SetModules(std::vector<std::wstring> rows, int buttonSize);
 
     std::function<void()> onChanged; // volume, mute or the network changed: the bar's icon updates
     std::function<void(bool)> onStage; // Stage Manager's switch was pressed: on or off
-    std::function<void(bool)> onDnd;   // Do Not Disturb switch was pressed: on or off
+    std::function<void(bool)> onDnd; // whether Atrium should suppress its own popup cards
     // Join the sampled process IDs to one task snapshot. Showing a stale task never starts it.
     std::function<std::map<DWORD, std::wstring>()> appWindows;
     std::function<void(const std::wstring&)> showApp;
-    std::function<bool()> quietIsOurs; // True when Windows DND is held by Atrium's hideBanners setting
 
 private:
     friend struct ControlCenterAudioProbe;
@@ -383,7 +382,6 @@ private:
     void PaintModuleTip(Canvas& c, const Theme& t); // a round button's name and state while hovered
     std::optional<bool> ModuleOn(const std::wstring& id, bool& known) const;
     void RunAction(const std::wstring& id);
-    void FlipDnd();
     void ReadModules(std::vector<std::wstring> ids);
     void ReadModules();                      // the system's switches, on the slow worker
     void FlipModule(const std::wstring& id); // a press on a system switch
@@ -519,7 +517,8 @@ private:
     std::optional<VpnOpResult> vpnOpSlot_;
     Weather weather_;
     NetworkSnapshot network_;
-    std::deque<std::array<int, 3>> system_; // the last minute, by SystemMetric
+    std::deque<std::array<std::optional<int>, 3>> system_; // the last minute, by SystemMetric
+    std::optional<double> systemRamUsedBytes_, systemRamTotalBytes_;
     SystemMetric metric_ = SystemMetric::Cpu;
     // The system page in motion: how much of each value it shows (all of metric_'s at rest), the values as
     // they count, and each app's row on its way to its place.

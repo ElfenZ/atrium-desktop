@@ -3,6 +3,8 @@
 // the input and the saved layout.
 #pragma once
 
+#include <functional>
+
 #include "icon_image.h"
 #include "shell/bluetooth_batteries.h"
 #include "shell/desktop_shelf.h"
@@ -42,7 +44,8 @@ enum class WidgetKind {
     Music,
     DeskFiles,
     DeskApps,
-    WeatherCalendar
+    WeatherCalendar,
+    MonitorCapsule
 };
 inline bool ShowsWeather(WidgetKind kind) { return kind == WidgetKind::Weather || kind == WidgetKind::WeatherCalendar; }
 enum class WidgetSize { Small, Medium, Large };
@@ -72,7 +75,7 @@ struct WidgetGridSlot {
 // Two-pass grid refit onto `cols x rows`: pass 1 locks every widget whose saved (savedCol, savedRow)
 // still fits so overflowing widgets never evict valid placements; pass 2 assigns remaining widgets
 // to the nearest non-overlapping cell or marks overflowHidden while preserving savedCol/savedRow.
-inline void RefitWidgetGrid(std::vector<WidgetGridSlot>& items, int cols, int rows)
+inline void RefitWidgetGrid(std::vector<WidgetGridSlot>& items, int cols, int rows, const std::function<bool(int, int, WidgetSize)>& available = {})
 {
     cols = (std::max)(1, cols);
     rows = (std::max)(1, rows);
@@ -82,7 +85,7 @@ inline void RefitWidgetGrid(std::vector<WidgetGridSlot>& items, int cols, int ro
     auto fits = [&](const WidgetGridSlot& item, int c, int r) {
         const int spanC = WidgetCols(item.size);
         const int spanR = WidgetRows(item.size);
-        if (c < 0 || r < 0 || c + spanC > cols || r + spanR > rows)
+        if (c < 0 || r < 0 || c + spanC > cols || r + spanR > rows || (available && !available(c, r, item.size)))
             return false;
         for (size_t j : placed) {
             const WidgetGridSlot& o = items[j];
@@ -91,15 +94,19 @@ inline void RefitWidgetGrid(std::vector<WidgetGridSlot>& items, int cols, int ro
         }
         return true;
     };
-    for (size_t i = 0; i < items.size(); ++i) {
-        WidgetGridSlot& item = items[i];
-        if (fits(item, item.savedCol, item.savedRow)) {
-            item.col = item.savedCol;
-            item.row = item.savedRow;
-            item.overflowHidden = false;
-            placed.push_back(i);
-        } else {
-            displaced.push_back(i);
+    for (bool hidden : {false, true}) {
+        for (size_t i = 0; i < items.size(); ++i) {
+            WidgetGridSlot& item = items[i];
+            if (item.overflowHidden != hidden)
+                continue;
+            if (fits(item, item.savedCol, item.savedRow)) {
+                item.col = item.savedCol;
+                item.row = item.savedRow;
+                item.overflowHidden = false;
+                placed.push_back(i);
+            } else {
+                displaced.push_back(i);
+            }
         }
     }
     for (size_t i : displaced) {

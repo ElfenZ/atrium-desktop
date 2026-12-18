@@ -17,6 +17,7 @@
 
 #include <cerrno>
 #include <chrono>
+#include <climits>
 #include <cstdint>
 #include <cwchar>
 #include <cwctype>
@@ -60,6 +61,8 @@ bool AdvanceGenerationOrRelease(HANDLE mutex, int& exitCode, const wchar_t* reas
     exitCode = 1;
     return false;
 }
+
+bool SameHostMode(HWND host) { return (GetPropW(host, kDevelopmentHostProp) != nullptr) == IsDevelopmentBuild(); }
 
 bool SignalOtherOpenSettings(HWND other)
 {
@@ -126,7 +129,7 @@ std::optional<int> SettingsPageIndex(const wchar_t* page)
     static constexpr std::pair<std::wstring_view, int> kPages[] = {
         {L"material", 0}, {L"shape", 1},      {L"dock", 2},     {L"notify", 3},     {L"widgets", 4},  {L"stage", 5},  {L"displays", 6}, {L"system", 7},
         {L"design", 8},   {L"about", 9},      {L"start", 10},   {L"tray", 11},      {L"status", 12},  {L"clock", 13}, {L"ime", 14},     {L"nowplaying", 15},
-        {L"stacks", 16},  {L"launchpad", 17}, {L"menubar", 18}, {L"spotlight", 19}, {L"sidebar", 20}, {L"icons", 21},
+        {L"stacks", 16},  {L"launchpad", 17}, {L"menubar", 18}, {L"spotlight", 19}, {L"sidebar", 20}, {L"icons", 21}, {L"monitor", 22},
     };
     const std::wstring_view id(page);
     for (const auto& [name, index] : kPages) {
@@ -136,8 +139,11 @@ std::optional<int> SettingsPageIndex(const wchar_t* page)
     return std::nullopt;
 }
 
-LPARAM SettingsWidgetTarget(const std::wstring& widget, bool addFrom)
+LPARAM SettingsWidgetTarget(const std::wstring& widget, bool addFrom, int displayNumber)
 {
+    constexpr LPARAM kDisplayTag = 1LL << 32; // Settings.WidgetTarget.DisplayTag
+    if (displayNumber > 0)
+        return kDisplayTag + displayNumber;
     if (widget.empty() || widget.size() > 8)
         return 0;
     for (wchar_t ch : widget) {
@@ -153,18 +159,19 @@ LPARAM SettingsWidgetTarget(const std::wstring& widget, bool addFrom)
     return id == 0 ? 0 : (addFrom ? -static_cast<LPARAM>(id) : static_cast<LPARAM>(id));
 }
 
-bool ActivateExistingSettingsWindow(const std::wstring& exe, const wchar_t* page, const std::wstring& widget, bool addFrom)
+bool ActivateExistingSettingsWindow(const std::wstring& exe, const wchar_t* page, const std::wstring& widget, bool addFrom, int displayNumber)
 {
     struct Match {
-        const std::wstring* exe = nullptr;
+        const std::wstring* exe;
+        const wchar_t* property;
         HWND hwnd = nullptr;
     };
-    Match match{&exe, nullptr};
+    Match match{&exe, IsDevelopmentBuild() ? L"Atrium.Settings.Window.Development" : L"Atrium.Settings.Window"};
     EnumWindows(
         [](HWND hwnd, LPARAM data) -> BOOL {
-            if (!IsWindow(hwnd) || !GetPropW(hwnd, L"Atrium.Settings.Window"))
-                return TRUE;
             auto* m = reinterpret_cast<Match*>(data);
+            if (!IsWindow(hwnd) || !GetPropW(hwnd, m->property))
+                return TRUE;
             if (!SameExecutableWindow(hwnd, *m->exe))
                 return TRUE;
             m->hwnd = hwnd;
@@ -181,13 +188,13 @@ bool ActivateExistingSettingsWindow(const std::wstring& exe, const wchar_t* page
     SetForegroundWindow(match.hwnd);
     if (const auto pageIndex = SettingsPageIndex(page)) {
         constexpr UINT kOpenPageMessage = WM_APP + 31; // App.OpenPageMessage
-        if (!PostMessageW(match.hwnd, kOpenPageMessage, static_cast<WPARAM>(*pageIndex), SettingsWidgetTarget(widget, addFrom)))
+        if (!PostMessageW(match.hwnd, kOpenPageMessage, static_cast<WPARAM>(*pageIndex), SettingsWidgetTarget(widget, addFrom, displayNumber)))
             return false;
     }
     return true;
 }
 
-void OpenSettingsImpl(const wchar_t* page, bool showErrorUi, const std::wstring& widget = {}, bool addFrom = false)
+void OpenSettingsImpl(const wchar_t* page, bool showErrorUi, const std::wstring& widget = {}, bool addFrom = false, int displayNumber = 0)
 {
     const std::wstring dir = ExeDir();
     std::vector<std::wstring> candidates = {dir + L"\\Settings\\Atrium.Settings.exe", dir + L"\\Atrium.Settings.exe"};
@@ -201,9 +208,11 @@ void OpenSettingsImpl(const wchar_t* page, bool showErrorUi, const std::wstring&
     for (const std::wstring& exe : candidates) {
         if (GetFileAttributesW(exe.c_str()) == INVALID_FILE_ATTRIBUTES)
             continue;
-        if (ActivateExistingSettingsWindow(exe, page, widget, addFrom))
+        if (ActivateExistingSettingsWindow(exe, page, widget, addFrom, displayNumber))
             return;
         std::wstring args = FormatSettingsLaunchArgs(page, DataDirectoryArgs());
+        if (displayNumber > 0)
+            args += L" --widget-display " + std::to_wstring(displayNumber);
         if (!widget.empty())
             args += (addFrom ? L" --add-from " : L" --widget ") + widget;
         // The settings app keeps a single instance itself and activates it; fail closed if delegation fails.
@@ -238,6 +247,27 @@ std::wstring ExeDir() { return ParentDirectoryPath(ModulePath()); }
 
 // page: the settings app opens on it ("widgets"); an open window just comes to the front.
 void OpenSettings(const wchar_t* page, const std::wstring& widget, bool addFrom) { OpenSettingsImpl(page, true, widget, addFrom); }
+
+void OpenSettingsForWidgetDisplay(HMONITOR monitor)
+{
+    MONITORINFOEXW info{};
+    info.cbSize = sizeof(info);
+    int number = 0;
+    if (GetMonitorInfoW(monitor, &info)) {
+        const std::wstring_view name = info.szDevice;
+        const auto prefix = name.rfind(L"DISPLAY");
+        if (prefix != name.npos) {
+            const auto suffix = name.substr(prefix + 7);
+            if (!suffix.empty() && suffix.find_first_not_of(L"0123456789") == name.npos) {
+                errno = 0;
+                const long parsed = std::wcstol(suffix.data(), nullptr, 10);
+                if (errno != ERANGE && parsed > 0 && parsed <= INT_MAX)
+                    number = static_cast<int>(parsed);
+            }
+        }
+    }
+    OpenSettingsImpl(L"widgets", true, {}, false, number);
+}
 
 void OpenSettingsQuiet(const wchar_t* page) { OpenSettingsImpl(page, false); }
 
@@ -274,7 +304,7 @@ std::optional<int> HandleLaunchCommand(const CoreLaunchOptions& launch, HINSTANC
         return std::nullopt;
     const std::wstring selfExe = ModulePath();
     HWND other = FindWindowForExecutable(kHostClass, selfExe);
-    if (!other)
+    if (!other || !SameHostMode(other))
         return 0;
     return QuitOtherInstance(other, 10000, selfExe) ? 0 : 1;
 }
@@ -316,6 +346,13 @@ HANDLE AcquireInstanceMutex(int& exitCode, bool replace)
     }
     const std::wstring selfExe = ModulePath();
     HWND other = FindWindowW(kHostClass, nullptr);
+    // Keep a single shell owner without forwarding a launch to the other mode.
+    if (other && !SameHostMode(other)) {
+        if (mutex)
+            CloseHandle(mutex);
+        exitCode = 1;
+        return nullptr;
+    }
     const bool same = other && SameExecutableWindow(other, selfExe);
     if ((same || !other) && !replace) {
         SignalOtherOpenSettings(other);

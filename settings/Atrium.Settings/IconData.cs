@@ -5,6 +5,7 @@ namespace Atrium.Settings;
 public enum Icon
 {
     AccessPoint,
+    Activity,
     AppWindow,
     ArrowLeft,
     Background,
@@ -114,6 +115,11 @@ internal static class IconData
                 2, 3.994f, 9.878f, 4.837f, 7.843f, 6.337f, 6.343f,
             ],
             false, [3.994f, 6.343f, 20, 17.657f]),
+        (
+            [
+                0, 3, 12, 1, 7, 12, 1, 10, 20, 1, 14, 4, 1, 17, 12, 1, 21, 12,
+            ],
+            false, [3, 4, 21, 20]),
         (
             [
                 0, 3, 7, 2, 3, 5.895f, 3.895f, 5, 5, 5, 1, 19, 5, 2, 20.105f, 5, 21, 5.895f, 21, 7, 1, 21, 17, 2, 21, 18.105f, 20.105f, 19, 19, 19,
@@ -897,6 +903,7 @@ internal static class IconData
             (Icon.Moon, "Dark mode", "深色模式"),
             (Icon.Leaf, "Energy saver", "节能"),
             (Icon.Gauge, "Status bar (system usage)", "状态栏（系统占用）"),
+            (Icon.Activity, "Monitor capsule (live hardware readings)", "监控胶囊（实时硬件读数）"),
             (Icon.Cloud, "Cloud, a sync source", "云、同步来源"),
             (Icon.Shield, "Security, permissions", "安全、权限"),
             (Icon.LayoutBottombar, "Taskbar", "任务栏"),

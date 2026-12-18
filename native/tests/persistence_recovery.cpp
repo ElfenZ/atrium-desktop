@@ -345,110 +345,6 @@ TEST(PersistenceRecoveryTest, SystemChromeTaskbar)
     EXPECT_FALSE(lastRecord.autoHide) << "failed SetAutoHide rolls back autoHide claim in system.json";
 }
 
-TEST(PersistenceRecoveryTest, SystemChromeBanners)
-{
-    using namespace atrium;
-    std::vector<std::string> events;
-    bool saveShouldSucceed = false;
-    bool setQuietShouldSucceed = true;
-    std::wstring currentQuiet = kQuietProfileOff;
-    bool autoPlayShown = true;
-    int setQuietCount = 0;
-    int setAutoPlayCount = 0;
-    ChromeRecord lastRecord;
-    BannerChromeState state;
-    BannerChromeOps ops{
-        .quietProfile = [&] { return currentQuiet; },
-        .setQuietProfile =
-            [&](const wchar_t* profile) {
-                ++setQuietCount;
-                events.emplace_back("setQuietProfile");
-                if (!setQuietShouldSucceed)
-                    return false;
-                currentQuiet = profile;
-                return true;
-            },
-        .autoPlayBannerShown = [&] { return autoPlayShown; },
-        .setAutoPlayBanner =
-            [&](bool shown) {
-                ++setAutoPlayCount;
-                autoPlayShown = shown;
-                events.emplace_back("setAutoPlayBanner");
-                return true;
-            },
-        .saveRecord =
-            [&](const ChromeRecord& rec) {
-                lastRecord = rec;
-                events.emplace_back("saveRecord");
-                return saveShouldSucceed;
-            },
-    };
-
-    ApplyBannersHidden(true, state, {}, ops);
-    EXPECT_FALSE(state.bannersHidden) << "banner hide aborted when SaveRecord fails";
-    EXPECT_FALSE(state.quietOurs) << "banner hide aborted when SaveRecord fails";
-    EXPECT_FALSE(state.quietReady) << "banner hide aborted when SaveRecord fails";
-    EXPECT_FALSE(state.autoPlayBannerOurs) << "banner hide aborted when SaveRecord fails";
-    EXPECT_FALSE(state.autoPlayBannerReady) << "banner hide aborted when SaveRecord fails";
-    EXPECT_EQ(setQuietCount, 0) << "no DND or AutoPlay registry mutation when SaveRecord fails";
-    EXPECT_EQ(setAutoPlayCount, 0) << "no DND or AutoPlay registry mutation when SaveRecord fails";
-    EXPECT_EQ(currentQuiet, kQuietProfileOff) << "no DND or AutoPlay registry mutation when SaveRecord fails";
-    EXPECT_TRUE(autoPlayShown) << "no DND or AutoPlay registry mutation when SaveRecord fails";
-
-    events.clear();
-    saveShouldSucceed = true;
-    ApplyBannersHidden(true, state, {}, ops);
-    EXPECT_TRUE(state.bannersHidden) << "banner hide succeeds when SaveRecord succeeds";
-    EXPECT_TRUE(state.quietOurs) << "banner hide succeeds when SaveRecord succeeds";
-    EXPECT_TRUE(state.quietReady) << "banner hide succeeds when SaveRecord succeeds";
-    EXPECT_TRUE(state.autoPlayBannerOurs) << "banner hide succeeds when SaveRecord succeeds";
-    EXPECT_TRUE(state.autoPlayBannerReady) << "banner hide succeeds when SaveRecord succeeds";
-    EXPECT_TRUE(lastRecord.quiet) << "SaveRecord received intended DND + AutoPlay record";
-    EXPECT_EQ(lastRecord.quietRestore, kQuietProfileOff) << "SaveRecord received intended DND + AutoPlay record";
-    EXPECT_TRUE(lastRecord.autoPlayBanner) << "SaveRecord received intended DND + AutoPlay record";
-    const auto saveIt = std::ranges::find(events, "saveRecord");
-    const auto quietIt = std::ranges::find(events, "setQuietProfile");
-    const auto autoPlayIt = std::ranges::find(events, "setAutoPlayBanner");
-    EXPECT_NE(saveIt, events.end()) << "SaveRecord executes strictly before SetQuietProfile and SetAutoPlayBanner";
-    EXPECT_NE(quietIt, events.end()) << "SaveRecord executes strictly before SetQuietProfile and SetAutoPlayBanner";
-    EXPECT_NE(autoPlayIt, events.end()) << "SaveRecord executes strictly before SetQuietProfile and SetAutoPlayBanner";
-    EXPECT_LT(saveIt, quietIt) << "SaveRecord executes strictly before SetQuietProfile and SetAutoPlayBanner";
-    EXPECT_LT(saveIt, autoPlayIt) << "SaveRecord executes strictly before SetQuietProfile and SetAutoPlayBanner";
-
-    setQuietShouldSucceed = false;
-    ApplyBannersHidden(false, state, {}, ops);
-    EXPECT_FALSE(state.bannersHidden) << "failed DND restore keeps quietOurs and system.json quiet recovery record";
-    EXPECT_TRUE(state.quietOurs) << "failed DND restore keeps quietOurs and system.json quiet recovery record";
-    EXPECT_EQ(state.quietBefore, kQuietProfileOff) << "failed DND restore keeps quietOurs and system.json quiet recovery record";
-    EXPECT_TRUE(lastRecord.quiet) << "failed DND restore keeps quietOurs and system.json quiet recovery record";
-    EXPECT_EQ(lastRecord.quietRestore, kQuietProfileOff) << "failed DND restore keeps quietOurs and system.json quiet recovery record";
-    EXPECT_FALSE(state.autoPlayBannerOurs) << "failed DND restore keeps quietOurs and system.json quiet recovery record";
-    EXPECT_TRUE(autoPlayShown) << "failed DND restore keeps quietOurs and system.json quiet recovery record";
-    setQuietShouldSucceed = true;
-    ApplyBannersHidden(false, state, {}, ops);
-    EXPECT_FALSE(state.quietOurs) << "subsequent retry completes DND restore and clears quiet record";
-    EXPECT_TRUE(state.quietBefore.empty()) << "subsequent retry completes DND restore and clears quiet record";
-    EXPECT_EQ(currentQuiet, kQuietProfileOff) << "subsequent retry completes DND restore and clears quiet record";
-    EXPECT_FALSE(lastRecord.quiet) << "subsequent retry completes DND restore and clears quiet record";
-
-    ApplyBannersHidden(true, state, {}, ops);
-    currentQuiet.clear();
-    ApplyBannersHidden(false, state, {}, ops);
-    EXPECT_TRUE(state.quietOurs) << "unavailable QuietHours service keeps quietOurs and recovery record for retry";
-    EXPECT_TRUE(lastRecord.quiet) << "unavailable QuietHours service keeps quietOurs and recovery record for retry";
-    EXPECT_EQ(lastRecord.quietRestore, kQuietProfileOff) << "unavailable QuietHours service keeps quietOurs and recovery record for retry";
-    currentQuiet = kQuietProfile;
-    saveShouldSucceed = false;
-    ApplyBannersHidden(false, state, {}, ops);
-    EXPECT_FALSE(state.bannersHidden) << "banner restore clears flags even when SaveRecord fails";
-    EXPECT_FALSE(state.quietOurs) << "banner restore clears flags even when SaveRecord fails";
-    EXPECT_FALSE(state.quietReady) << "banner restore clears flags even when SaveRecord fails";
-    EXPECT_FALSE(state.autoPlayBannerOurs) << "banner restore clears flags even when SaveRecord fails";
-    EXPECT_FALSE(state.autoPlayBannerReady) << "banner restore clears flags even when SaveRecord fails";
-    EXPECT_EQ(currentQuiet, kQuietProfileOff) << "banner restore reverts DND and AutoPlay despite SaveRecord failure";
-    EXPECT_TRUE(autoPlayShown) << "banner restore reverts DND and AutoPlay despite SaveRecord failure";
-}
-
 TEST(PersistenceRecoveryTest, SaveChromeRecord)
 {
     const TempDir temp(L"atrium-persist-");
@@ -488,22 +384,25 @@ TEST(PersistenceRecoveryTest, UndoLeftoverRetry)
                 events.emplace_back(on ? "setAutoHide(true)" : "setAutoHide(false)");
                 return autoHideSucceeds;
             },
-        .quietProfile = [&] { return currentQuiet; },
-        .setQuietProfile =
-            [&](const wchar_t* profile) {
-                ++setQuietCalls;
-                events.emplace_back("setQuietProfile");
-                if (!setQuietSucceeds)
-                    return false;
-                restoredQuiet = profile;
-                currentQuiet = profile;
-                return true;
-            },
-        .setAutoPlayBanner =
-            [&](bool shown) {
-                ++autoPlayCalls;
-                events.emplace_back(shown ? "setAutoPlay(true)" : "setAutoPlay(false)");
-                return autoPlaySucceeds;
+        .notifications =
+            {
+                .quietProfile = [&] { return currentQuiet; },
+                .restoreQuietProfile =
+                    [&](const wchar_t* profile) {
+                        ++setQuietCalls;
+                        events.emplace_back("setQuietProfile");
+                        if (!setQuietSucceeds)
+                            return false;
+                        restoredQuiet = profile;
+                        currentQuiet = profile;
+                        return true;
+                    },
+                .restoreAutoPlayBanner =
+                    [&] {
+                        ++autoPlayCalls;
+                        events.emplace_back("restoreAutoPlayBanner");
+                        return autoPlaySucceeds;
+                    },
             },
         .saveRecord = [&](const ChromeRecord& rec) { return SaveChromeRecord(sysPath.wstring(), rec); },
     };
@@ -584,9 +483,12 @@ TEST(PersistenceRecoveryTest, StartupHandoffFromLeftover)
     UndoLeftoverOps undoOps{
         .showTaskbars = [] {},
         .setAutoHide = [&](bool) { return ++setAutoHideCalls, autoHideSucceeds; },
-        .quietProfile = [&] { return currentQuiet; },
-        .setQuietProfile = [&](const wchar_t*) { return false; },
-        .setAutoPlayBanner = [&](bool) { return false; },
+        .notifications =
+            {
+                .quietProfile = [&] { return currentQuiet; },
+                .restoreQuietProfile = [&](const wchar_t*) { return false; },
+                .restoreAutoPlayBanner = [&] { return false; },
+            },
         .saveRecord = [&](const ChromeRecord& rec) { return SaveChromeRecord(sysPath.wstring(), rec); },
     };
 
@@ -600,7 +502,6 @@ TEST(PersistenceRecoveryTest, StartupHandoffFromLeftover)
     EXPECT_TRUE(leftover.autoPlayBanner) << "leftover captures un-restored autoHide, quiet, quietRestore, autoPlayBanner";
 
     TaskbarChromeState tbState{false, leftover.autoHide};
-    BannerChromeState bnState{false, false, leftover.quiet, leftover.quietRestore, leftover.autoPlayBanner, false};
     TaskbarChromeOps tbOps{
         .queryAutoHide = []() -> std::optional<bool> { return true; },
         .setAutoHide = [&](bool) { return ++setAutoHideCalls, autoHideSucceeds; },
@@ -613,25 +514,22 @@ TEST(PersistenceRecoveryTest, StartupHandoffFromLeftover)
         .setHidden = [](bool) {},
         .saveRecord = [&](const ChromeRecord& rec) { return SaveChromeRecord(sysPath.wstring(), rec); },
     };
-    BannerChromeOps bnOps{
+    const NotificationRecoveryOps bnOps{
         .quietProfile = [&] { return currentQuiet; },
-        .setQuietProfile =
+        .restoreQuietProfile =
             [&](const wchar_t* profile) {
                 currentQuiet = profile;
                 return true;
             },
-        .autoPlayBannerShown = [&] { return autoPlayShown; },
-        .setAutoPlayBanner =
-            [&](bool shown) {
-                autoPlayShown = shown;
+        .restoreAutoPlayBanner =
+            [&] {
+                autoPlayShown = true;
                 return true;
             },
-        .saveRecord = [&](const ChromeRecord& rec) { return SaveChromeRecord(sysPath.wstring(), rec); },
     };
 
-    // Failure A: SetTaskbarHidden(true) must preserve adopted quiet/autoPlay recovery records in system.json
-    const ChromeRecord adoptedBanner{false, false, bnState.quietOurs, bnState.quietBefore, bnState.autoPlayBannerOurs};
-    ApplyTaskbarHidden(true, tbState, adoptedBanner, tbOps);
+    // Taskbar changes must preserve adopted notification recovery records.
+    ApplyTaskbarHidden(true, tbState, leftover, tbOps);
     winrt::Windows::Data::Json::JsonObject parsed{nullptr};
     EXPECT_TRUE(ParseJsonFile(sysPath, parsed)) << "SetTaskbarHidden preserves leftover quiet, quietRestore and autoPlayBanner";
     EXPECT_TRUE(JsonFlag(parsed, L"taskbarHidden")) << "SetTaskbarHidden preserves leftover quiet, quietRestore and autoPlayBanner";
@@ -640,21 +538,20 @@ TEST(PersistenceRecoveryTest, StartupHandoffFromLeftover)
     EXPECT_EQ(JsonText(parsed, L"quietRestore"), priorQuiet) << "SetTaskbarHidden preserves leftover quiet, quietRestore and autoPlayBanner";
     EXPECT_TRUE(JsonFlag(parsed, L"autoPlayBanner")) << "SetTaskbarHidden preserves leftover quiet, quietRestore and autoPlayBanner";
 
-    // Failure B: SetBannersHidden(true) -> (false) preserves and restores priorQuiet instead of treating AlarmsOnly as user-owned
+    // Clean exit retries notification recovery without creating new ownership.
     currentQuiet = kQuietProfile;
-    ApplyBannersHidden(true, bnState, {tbState.hidden, tbState.autoHideOurs, false, {}, false}, bnOps);
-    EXPECT_TRUE(bnState.quietReady) << "SetBannersHidden(true) preserves leftover quietBefore and autoPlay ownership";
-    EXPECT_TRUE(bnState.quietOurs) << "SetBannersHidden(true) preserves leftover quietBefore and autoPlay ownership";
-    EXPECT_EQ(bnState.quietBefore, priorQuiet) << "SetBannersHidden(true) preserves leftover quietBefore and autoPlay ownership";
-    EXPECT_TRUE(bnState.autoPlayBannerReady) << "SetBannersHidden(true) preserves leftover quietBefore and autoPlay ownership";
-    EXPECT_TRUE(bnState.autoPlayBannerOurs) << "SetBannersHidden(true) preserves leftover quietBefore and autoPlay ownership";
-    ApplyBannersHidden(false, bnState, {false, false, false, {}, false}, bnOps);
-    EXPECT_EQ(currentQuiet, priorQuiet) << "SetBannersHidden(false) restores priorQuiet/AutoPlay and cleans system.json";
-    EXPECT_TRUE(autoPlayShown) << "SetBannersHidden(false) restores priorQuiet/AutoPlay and cleans system.json";
-    EXPECT_FALSE(bnState.quietOurs) << "SetBannersHidden(false) restores priorQuiet/AutoPlay and cleans system.json";
-    EXPECT_TRUE(bnState.quietBefore.empty()) << "SetBannersHidden(false) restores priorQuiet/AutoPlay and cleans system.json";
-    EXPECT_FALSE(bnState.autoPlayBannerOurs) << "SetBannersHidden(false) restores priorQuiet/AutoPlay and cleans system.json";
-    EXPECT_FALSE(fs::exists(sysPath)) << "SetBannersHidden(false) restores priorQuiet/AutoPlay and cleans system.json";
+    RestoreNotificationChrome(leftover, bnOps);
+    EXPECT_EQ(currentQuiet, priorQuiet);
+    EXPECT_TRUE(autoPlayShown);
+    EXPECT_FALSE(leftover.quiet);
+    EXPECT_TRUE(leftover.quietRestore.empty());
+    EXPECT_FALSE(leftover.autoPlayBanner);
+    ASSERT_TRUE(SaveChromeRecord(sysPath.wstring(), leftover));
+    ASSERT_TRUE(ParseJsonFile(sysPath, parsed));
+    EXPECT_TRUE(JsonFlag(parsed, L"autoHide")) << "retrying only notifications preserves the remaining taskbar obligation";
+    EXPECT_FALSE(JsonFlag(parsed, L"quiet"));
+    EXPECT_FALSE(JsonFlag(parsed, L"autoPlayBanner"));
+    EXPECT_FALSE(parsed.HasKey(L"quietRestore"));
 
     // Failure C: ApplyTaskbarHidden(false) must retry autoHide when hidden==false but autoHideOurs==true
     TaskbarChromeState tbRetry{false, true};

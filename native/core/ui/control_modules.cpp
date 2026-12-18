@@ -6,13 +6,14 @@
 // page with the phonebook's connections (shell/vpn.h), studio effects theirs (control_studio.cpp); the
 // actions (a screenshot, a recording, live captions, the calculator, Windows' Settings) close the centre and start.
 #include "ui/control_center.h"
+
+#include "settings.h"
 #include "design_tokens.h"
 
 #include "localization.h"
 #include "log.h"
 #include "shell/quick_toggles.h"
 #include "shell/shell_launch.h"
-#include "shell/system_chrome.h"
 #include "ui/control_layout.h"
 
 #include <algorithm>
@@ -42,7 +43,7 @@ constexpr ModuleSpec kSpecs[] = {
     {L"energysaver", Icon::Leaf, L"Energy saver"},
     {L"darkmode", Icon::Moon, L"Dark mode"},
     {L"hotspot", Icon::AccessPoint, L"Mobile hotspot"},
-    {L"dnd", Icon::BellOff, L"Do Not Disturb", nullptr, design::kColorIndigo},
+    {L"dnd", Icon::BellOff, L"Atrium Do Not Disturb", nullptr, design::kColorIndigo},
     {L"airplane", Icon::Plane, L"Airplane mode", nullptr, design::kColorOrange},
     {L"hideicons", Icon::EyeOff, L"Hide desktop icons"},
     {L"vpn", Icon::Vpn, L"VPN"}, // not a switch and not an action: its page with the connections
@@ -125,16 +126,6 @@ std::wstring ModuleStateText(const ModuleSpec& spec, bool wide, bool stageOn, bo
 
 } // namespace
 
-void ControlCenter::SetDoNotDisturb(bool on)
-{
-    if (dndOn_ == on)
-        return;
-    dndOn_ = on;
-    moduleOn_[L"dnd"] = on;
-    if (surface_.Visible())
-        surface_.Invalidate();
-}
-
 void ControlCenter::SetModules(std::vector<std::wstring> rows, int buttonSize)
 {
     const float size = float(std::clamp(buttonSize, 56, 72));
@@ -163,10 +154,10 @@ std::optional<bool> ControlCenter::ModuleOn(const std::wstring& id, bool& known)
         return false;
     if (id == L"stage")
         return stageOn_;
-    if (read != moduleOn_.end())
-        return read->second;
     if (id == L"dnd")
         return dndOn_;
+    if (read != moduleOn_.end())
+        return read->second;
     return std::nullopt;
 }
 
@@ -280,7 +271,7 @@ void ControlCenter::ReadModules()
 {
     std::vector<std::wstring> ids;
     for (const ControlPlace& p : places_)
-        if (p.id != L"stage" && p.id != L"vpn" && p.id != L"studio" && !Spec(p.id)->action) // read with their pages (ReadVpns, ReadStudio)
+        if (p.id != L"stage" && p.id != L"dnd" && p.id != L"vpn" && p.id != L"studio" && !Spec(p.id)->action) // read with their pages (ReadVpns, ReadStudio)
             ids.push_back(p.id);
     ReadModules(std::move(ids));
 }
@@ -289,16 +280,10 @@ void ControlCenter::ReadModules(std::vector<std::wstring> ids)
 {
     if (ids.empty())
         return;
-    const bool dndLocal = dndOn_;
-    const bool ours = quietIsOurs && quietIsOurs();
-    slowWorker_.Post(L"modules", [this, ids = std::move(ids), dndLocal, ours] {
+    slowWorker_.Post(L"modules", [this, ids = std::move(ids)] {
         std::map<std::wstring, std::optional<bool>> read;
-        for (const std::wstring& id : ids) {
-            if (id == L"dnd")
-                read[id] = dndLocal ? true : (ours ? false : IsQuietProfileActive(QuietProfile()));
-            else
-                read[id] = ReadSwitch(id);
-        }
+        for (const std::wstring& id : ids)
+            read[id] = ReadSwitch(id);
         PostResult(WM_CC_MODULES, [&] { moduleSlot_ = std::move(read); });
     });
 }
@@ -328,31 +313,6 @@ void ControlCenter::RunAction(const std::wstring& id)
     });
 }
 
-void ControlCenter::FlipDnd()
-{
-    if (moduleBusy_.contains(L"dnd"))
-        return;
-    const auto it = moduleOn_.find(L"dnd");
-    const bool cur = it != moduleOn_.end() && it->second.has_value() ? *it->second : dndOn_;
-    const bool want = !cur;
-    dndOn_ = want;
-    moduleOn_[L"dnd"] = want;
-    moduleBusy_.insert(L"dnd");
-    surface_.Invalidate();
-    if (onDnd)
-        onDnd(want);
-    const bool ours = quietIsOurs && quietIsOurs();
-    slowWorker_.Post({}, [this, want, ours] {
-        if (!ours && !SetQuietProfile(want ? QuietProfileOn() : kQuietProfileOff))
-            Log(L"control: dnd could not be switched %s in Windows", want ? L"on" : L"off");
-        PostResult(WM_CC_MODULES, [&] {
-            if (!moduleSlot_)
-                moduleSlot_.emplace();
-            (*moduleSlot_)[L"dnd"] = want;
-        });
-    });
-}
-
 void ControlCenter::FlipModule(const std::wstring& id)
 {
     if (const ModuleSpec* spec = Spec(id); spec && spec->action) {
@@ -368,7 +328,10 @@ void ControlCenter::FlipModule(const std::wstring& id)
         return;
     }
     if (id == L"dnd") {
-        FlipDnd();
+        dndOn_ = !dndOn_;
+        if (onDnd)
+            onDnd(dndOn_);
+        surface_.Invalidate();
         return;
     }
     const auto it = moduleOn_.find(id);
@@ -401,13 +364,11 @@ void ControlCenter::FlipModule(const std::wstring& id)
 
 void ControlCenter::TakeModules()
 {
-    auto read = TakeResult(moduleSlot_);
+    const auto read = TakeResult(moduleSlot_);
     if (!read)
         return;
     bool airplaneChanged = false;
-    for (auto& [id, on] : *read) {
-        if (id == L"dnd" && on.has_value())
-            dndOn_ = *on;
+    for (const auto& [id, on] : *read) {
         if (id == L"airplane" && moduleBusy_.contains(id))
             airplaneChanged = true;
         moduleOn_[id] = on;

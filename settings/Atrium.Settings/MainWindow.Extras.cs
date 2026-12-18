@@ -24,7 +24,7 @@ public sealed partial class MainWindow
     private ModuleScene? _npScene, _stScene, _lpScene, _spScene, _sbScene;
     private ToggleTile? _npMenuBarSwitch, _spMenuBarSwitch; // MenuBarToggle
     private ToggleTile? _spTaskbarSwitch, _spWslSwitch;
-    private ToggleTile? _lpSwitch, _launchpadSwitch, _lpHideLabelsSwitch, _npSwitch, _npPausedSwitch, _stSwitch, _spSwitch, _spEnhancedSwitch;
+    private ToggleTile? _lpSwitch, _launchpadSwitch, _lpHideLabelsSwitch, _npSwitch, _npPausedSwitch, _npHoverSwitch, _stSwitch, _spSwitch, _spEnhancedSwitch;
     private ToggleTile? _sbSwitch, _sbClipboardSwitch, _sbRecentSwitch, _sbShelfSwitch;
     private TextBlock? _spEnhancedState;
     private Button? _spEnhancedUpdate;
@@ -386,6 +386,9 @@ public sealed partial class MainWindow
         _npSwitch = Toggle("Show on the taskbar", "Show now playing",
             "Right of the status entry, while a music or video app is playing. Its five bars move with the sound.", (s, on) => s.ShowNowPlaying = on);
         _npPausedSwitch = Toggle("Keep while paused", "Keep now playing while paused", "", (s, on) => s.NowPlayingShowPaused = on);
+        _npHoverSwitch = Toggle("Open on hover", "Open now playing on hover",
+            "Rest the pointer on the now playing entry for a moment: the card opens without a click and closes when the pointer leaves. A click keeps it open.",
+            (s, on) => s.NowPlayingOpenOnHover = on);
         _npMotion = Segments("nowplayingmotion", [("Off", "off"), ("Subtle", "subtle"), ("Standard", "normal"), ("Vivid", "vivid")],
             tag => CurrentSettings.NowPlayingMotion = tag);
         _npRhythm = Segments("nowplayingrhythm", [("Follows the music", "live"), ("Steady animation", "loop")],
@@ -419,7 +422,7 @@ public sealed partial class MainWindow
                 _npLyricsTranslation, _npLyricsLocked,
             },
         };
-        return Side("Now Playing", _npSwitch, _npMenuBarSwitch, _npPausedSwitch, Row("Bars' rhythm", _npRhythm), Row("Bars' motion", _npMotion),
+        return Side("Now Playing", _npSwitch, _npMenuBarSwitch, _npPausedSwitch, _npHoverSwitch, Row("Bars' rhythm", _npRhythm), Row("Bars' motion", _npMotion),
             Row("Desktop lyrics", _npLyrics), _npLyricsRows);
     }
 
@@ -579,6 +582,7 @@ public sealed partial class MainWindow
             case NowPlayingPage:
                 _npSwitch?.IsOn = s.ShowNowPlaying;
                 _npPausedSwitch?.IsOn = s.NowPlayingShowPaused;
+                _npHoverSwitch?.IsOn = s.NowPlayingOpenOnHover;
                 Check(_npMotion, MotionTags.Contains(s.NowPlayingMotion) ? s.NowPlayingMotion : "normal");
                 Check(_npRhythm, s.NowPlayingRhythm == "loop" ? "loop" : "live");
                 Check(_npLyrics, s.NowPlayingLyrics);

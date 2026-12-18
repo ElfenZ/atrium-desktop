@@ -36,7 +36,7 @@ public sealed partial class MainWindow
         "energysaver" => "Energy saver",
         "darkmode" => "Dark mode",
         "hotspot" => "Mobile hotspot",
-        "dnd" => "Do Not Disturb",
+        "dnd" => "Atrium Do Not Disturb",
         "airplane" => "Airplane mode",
         "hideicons" => "Hide desktop icons",
         "vpn" => "VPN",

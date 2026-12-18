@@ -49,6 +49,10 @@ public sealed partial class MainWindow : Window, IDisposable
             s => s.IconSize, (s, v) => s.IconSize = v, false),
         new("dock", Loc.T("Icon spacing"), 2, 40, 1, "px",
             s => s.IconSpacing, (s, v) => s.IconSpacing = v, false),
+        new("dock", Loc.T("Status spacing"), 0, 40, 1, "px",
+            s => s.StatusSpacing, (s, v) => s.StatusSpacing = v, false),
+        new("dock", Loc.T("Group spacing"), 0, 40, 1, "px",
+            s => s.GroupSpacing, (s, v) => s.GroupSpacing = v, false),
         new("width", Loc.T("Fixed width"), 300, 4000, 10, "px",
             s => s.Width, (s, v) => s.Width = v, false),
         new("dock", Loc.T("Edge spacing"), 0, 200, 1, "px",
@@ -151,7 +155,7 @@ public sealed partial class MainWindow : Window, IDisposable
         {
             if (message == App.OpenPageMessage)
             {
-                if (wparam.ToUInt64() < (ulong)_mains.Length) SelectPage((int)wparam.ToUInt64());
+                if (wparam.ToUInt64() < (ulong)_mains.Length || wparam.ToUInt64() == App.MonitorCapsuleLink) SelectPage((int)wparam.ToUInt64());
                 if (lparam != 0) SelectWidget(lparam);
                 return IntPtr.Zero;
             }
@@ -194,6 +198,7 @@ public sealed partial class MainWindow : Window, IDisposable
             _fixedSwatchWorker?.Stop();
             _photoThawTimer?.Stop();
             ++_photoSelection;
+            StopMonitorLive();
             StopTiles();
             StopModules();
         };
@@ -246,17 +251,7 @@ public sealed partial class MainWindow : Window, IDisposable
 
     private void BindPages()
     {
-        MainSystem.Bind(() => CurrentSettings, () => _loading, () =>
-        {
-            if (NotifyHideBannersSwitch.IsOn != CurrentSettings.HideBanners)
-            {
-                bool was = _loading;
-                _loading = true;
-                NotifyHideBannersSwitch.IsOn = CurrentSettings.HideBanners;
-                _loading = was;
-            }
-            Changed();
-        });
+        MainSystem.Bind(() => CurrentSettings, () => _loading, Changed);
         SideStart.Bind(() => CurrentSettings, () => _loading, Changed);
         SideStage.Bind(() => CurrentSettings, () => _loading, refreshPreview =>
         {
@@ -459,14 +454,15 @@ public sealed partial class MainWindow : Window, IDisposable
         TaskbarAppVolumeSwitch.IsOn = CurrentSettings.TaskbarAppVolume;
         TaskbarAppVolumeOptions.Visibility = CurrentSettings.TaskbarAppVolume ? Visibility.Visible : Visibility.Collapsed;
         GenieSwitch.IsOn = CurrentSettings.GenieMinimize;
+        if (_page == 4 && _capsuleSelected) LoadMonitorPage();
         LoadMenuBarPage();
+        LoadTrayPage();
         GenieSpeedRow.Visibility = CurrentSettings.GenieMinimize ? Visibility.Visible : Visibility.Collapsed;
         (CurrentSettings.GenieSpeed switch
         { "fastest" => GenieSpeedFastest, "fast" => GenieSpeedFast, "slow" => GenieSpeedSlow, _ => GenieSpeedNormal }).IsChecked = true;
         NotifyShowIconSwitch.IsOn = CurrentSettings.NotifyShowIcon;
         HideBodySwitch.IsOn = CurrentSettings.NotifyHideBody;
         NotifyFullscreenSwitch.IsOn = CurrentSettings.NotifyFullscreen;
-        NotifyHideBannersSwitch.IsOn = CurrentSettings.HideBanners;
         ImeStatusSwitch.IsOn = CurrentSettings.ImeStatus;
         ImeBubbleSwitch.IsOn = CurrentSettings.ImeBubble;
         ImeBubbleSwitch.IsEnabled = CurrentSettings.ImeStatus;
@@ -488,7 +484,8 @@ public sealed partial class MainWindow : Window, IDisposable
         RebuildExcluded();
         MainSystem.Load(CurrentSettings);
         MainAbout.Load(CurrentSettings);
-        (CurrentSettings.StatusStyle == "icons" ? StatusIcons : StatusRing).IsChecked = true;
+        (CurrentSettings.StatusStyle switch { "icons" => StatusIcons, "ring" => StatusRing, _ => StatusWifi }).IsChecked = true;
+        LoadDockRightOrder();
         (CurrentSettings.ControlButtonSize <= 56 ? ButtonSmall : CurrentSettings.ControlButtonSize >= 72 ? ButtonLarge : ButtonMedium).IsChecked = true;
         (CurrentSettings.AutoHide switch { "never" => HideNever, "always" => HideAlways, _ => HideFullscreen }).IsChecked = true;
         BarDodgeSwitch.IsOn = CurrentSettings.BarDodge;
@@ -505,6 +502,7 @@ public sealed partial class MainWindow : Window, IDisposable
         MainDock.ContextMenuSwitch.IsOn = CurrentSettings.WindowsContextMenu;
         _loading = false;
         RefreshLoadedPreviews(true);
+        if (_windowLoaded && _sides[_page] == SideTray) _ = LoadTrayAppsAsync();
     }
 
     private static Color TintColor(uint rgb) => Color.FromArgb(255, (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb);
@@ -873,6 +871,7 @@ public sealed partial class MainWindow : Window, IDisposable
         foreach (var (def, _) in _rows)
             if (def.Group == group) def.Set(CurrentSettings, def.Get(d));
         if (group == "width") CurrentSettings.AutoWidth = d.AutoWidth;
+        if (group == "dock") CurrentSettings.DockRightOrder = [.. d.DockRightOrder];
         if (group == "size")
         {
             CurrentSettings.HoverRise = d.HoverRise;
@@ -886,7 +885,6 @@ public sealed partial class MainWindow : Window, IDisposable
             CurrentSettings.NotifyShowIcon = d.NotifyShowIcon;
             CurrentSettings.NotifyHideBody = d.NotifyHideBody;
             CurrentSettings.NotifyFullscreen = d.NotifyFullscreen;
-            CurrentSettings.HideBanners = d.HideBanners;
             CurrentSettings.NotifyPlacement = d.NotifyPlacement;
             CurrentSettings.Moonrise = d.Moonrise;
             CurrentSettings.MoonriseGameHide = d.MoonriseGameHide;
