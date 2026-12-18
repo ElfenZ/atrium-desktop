@@ -166,168 +166,25 @@ void WaitTaskbarsVisible(bool visible)
     });
 }
 
-// AutoPlay's "a drive was inserted" toast is one of the system notifications
-// Windows still shows in "alarms only" (that is why the USB banner survived Do
-// Not Disturb). Its per-app "show banners" switch still applies: with the banner
-// off the toast stays in the notification centre, where Atrium's listener reads
-// it for a card, but Windows shows no banner.
-constexpr wchar_t kAutoPlayKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings\\Windows.SystemToast.AutoPlay";
-constexpr wchar_t kShowBanner[] = L"ShowBanner";
-
-bool AutoPlayBannerShown()
+// Older builds disabled only AutoPlay's per-app banner. Undo that override
+// without creating a registry key or writing a new setting over a user's choice.
+bool RestoreAutoPlayBanner()
 {
+    constexpr wchar_t kKey[] = LR"(Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\Windows.SystemToast.AutoPlay)";
+    constexpr wchar_t kValue[] = L"ShowBanner";
     HKEY key = nullptr;
-    if (RegOpenKeyExW(HKEY_CURRENT_USER, kAutoPlayKey, 0, KEY_QUERY_VALUE, &key) != ERROR_SUCCESS)
-        return true; // no per-app override: Windows shows the banner
-    DWORD value = 1, size = sizeof(value), type = 0;
-    const LSTATUS status = RegQueryValueExW(key, kShowBanner, nullptr, &type, reinterpret_cast<BYTE*>(&value), &size);
+    LSTATUS status = RegOpenKeyExW(HKEY_CURRENT_USER, kKey, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &key);
+    if (status != ERROR_SUCCESS)
+        return status == ERROR_FILE_NOT_FOUND || status == ERROR_PATH_NOT_FOUND;
+    DWORD value = 0, size = sizeof(value), type = 0;
+    status = RegQueryValueExW(key, kValue, nullptr, &type, reinterpret_cast<BYTE*>(&value), &size);
+    if (status == ERROR_SUCCESS && type == REG_DWORD && value == 0)
+        status = RegDeleteValueW(key, kValue);
     RegCloseKey(key);
-    return status != ERROR_SUCCESS || type != REG_DWORD || value != 0;
+    return status == ERROR_SUCCESS || status == ERROR_FILE_NOT_FOUND || status == ERROR_MORE_DATA;
 }
 
-bool SetAutoPlayBanner(bool shown)
-{
-    HKEY key = nullptr;
-    if (RegCreateKeyExW(HKEY_CURRENT_USER, kAutoPlayKey, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr) != ERROR_SUCCESS)
-        return false;
-    LSTATUS status = ERROR_SUCCESS;
-    if (shown) {
-        // Absent is Windows' default; removing the override restores the banner.
-        status = RegDeleteValueW(key, kShowBanner);
-        if (status == ERROR_FILE_NOT_FOUND)
-            status = ERROR_SUCCESS;
-    } else {
-        const DWORD value = 0;
-        status = RegSetValueExW(key, kShowBanner, 0, REG_DWORD, reinterpret_cast<const BYTE*>(&value), sizeof(value));
-    }
-    RegCloseKey(key);
-    return status == ERROR_SUCCESS;
-}
-
-void ApplyBannersEnable(BannerChromeState& state, const ChromeRecord& taskbarRecord, const BannerChromeOps& ops)
-{
-    const std::wstring now = ops.quietProfile();
-    const QuietPlan plan = PlanQuiet(now, true, state.quietOurs, state.quietBefore);
-    const bool needAutoPlay = !state.autoPlayBannerReady && ops.autoPlayBannerShown();
-    ChromeRecord intended = taskbarRecord;
-    intended.quiet = state.quietOurs || plan.action == QuietAction::Hide;
-    intended.quietRestore = plan.action == QuietAction::Hide ? now : state.quietBefore;
-    intended.autoPlayBanner = state.autoPlayBannerOurs || needAutoPlay;
-    if ((plan.action == QuietAction::Hide || needAutoPlay) && !ops.saveRecord(intended)) {
-        Log(L"chrome: could not save recovery record; system banners left as they are");
-        return;
-    }
-    state.bannersHidden = true;
-    if (plan.action == QuietAction::Hide) {
-        if (ops.setQuietProfile(plan.profile.c_str())) {
-            state.quietBefore = now;
-            state.quietOurs = true;
-            state.quietReady = true;
-            // "Priority only" and "unrestricted" both let banners through; only
-            // alarms-only hides the system's own toasts as well as apps'.
-            Log(L"chrome: Do Not Disturb on (alarms only; was %s)", now.c_str());
-        } else {
-            state.quietReady = false;
-            Log(L"chrome: Do Not Disturb could not be turned on (was %s)", now.c_str());
-        }
-    } else if (now.empty()) {
-        state.quietReady = false;
-        Log(L"chrome: Do Not Disturb is not available; banners stay");
-    } else {
-        state.quietReady = true;
-        Log(L"chrome: Do Not Disturb already hides banners (alarms only); left as it is");
-    }
-    if (!state.autoPlayBannerReady) {
-        if (!needAutoPlay) {
-            state.autoPlayBannerReady = true;
-            Log(L"chrome: AutoPlay banners already off; left as it is");
-        } else if (ops.setAutoPlayBanner(false)) {
-            state.autoPlayBannerOurs = true;
-            state.autoPlayBannerReady = true;
-            Log(L"chrome: AutoPlay banners off (the drive toast bypasses Do Not Disturb)");
-        } else {
-            Log(L"chrome: could not turn off AutoPlay banners");
-        }
-    }
-    ChromeRecord actual = taskbarRecord;
-    actual.quiet = state.quietOurs;
-    actual.quietRestore = state.quietBefore;
-    actual.autoPlayBanner = state.autoPlayBannerOurs;
-    if (actual != intended && !ops.saveRecord(actual))
-        Log(L"chrome: could not update recovery record");
-}
-
-void ApplyBannersDisable(BannerChromeState& state, const ChromeRecord& taskbarRecord, const BannerChromeOps& ops)
-{
-    state.bannersHidden = false;
-    const std::wstring now = ops.quietProfile();
-    const QuietPlan plan = PlanQuiet(now, false, state.quietOurs, state.quietBefore);
-    state.quietReady = false;
-    if (plan.action == QuietAction::Restore) {
-        if (now == kQuietProfile) {
-            if (ops.setQuietProfile(plan.profile.c_str())) {
-                Log(L"chrome: Do Not Disturb restored (%s)", plan.profile.c_str());
-                state.quietOurs = false;
-                state.quietBefore.clear();
-            } else {
-                Log(L"chrome: Do Not Disturb could not be restored (%s)", plan.profile.c_str());
-            }
-        } else if (!now.empty()) {
-            // The user chose another profile while it was Atrium's: leave theirs.
-            Log(L"chrome: Do Not Disturb changed by the user (%s); left as it is", now.c_str());
-            state.quietOurs = false;
-            state.quietBefore.clear();
-        } else {
-            // Keep ownership so system.json / next retry restores Do Not Disturb when available.
-            Log(L"chrome: Do Not Disturb is not available; keeping restore record (%s)", plan.profile.c_str());
-        }
-    } else {
-        Log(L"chrome: Do Not Disturb off (banners shown)");
-    }
-    state.autoPlayBannerReady = false;
-    if (state.autoPlayBannerOurs) {
-        if (ops.setAutoPlayBanner(true)) {
-            state.autoPlayBannerOurs = false;
-            Log(L"chrome: AutoPlay banners restored");
-        } else {
-            // Keep the ownership so system.json (and the guard) retries it.
-            Log(L"chrome: could not restore AutoPlay banners");
-        }
-    }
-    ChromeRecord after = taskbarRecord;
-    after.quiet = state.quietOurs;
-    after.quietRestore = state.quietBefore;
-    after.autoPlayBanner = state.autoPlayBannerOurs;
-    if (!ops.saveRecord(after))
-        Log(L"chrome: could not update recovery record after restoring banners");
-}
-
-void UndoQuietLeftover(const json::JsonObject& o, const UndoLeftoverOps& ops, ChromeRecord& remaining)
-{
-    std::wstring restore = kQuietProfileOff;
-    if (o.HasKey(L"quietRestore") && o.GetNamedValue(L"quietRestore").ValueType() == json::JsonValueType::String)
-        restore = std::wstring(o.GetNamedString(L"quietRestore"));
-    if (restore.empty() || restore == kQuietProfile)
-        restore = kQuietProfileOff;
-    const std::wstring now = ops.quietProfile();
-    if (now == kQuietProfile) {
-        if (ops.setQuietProfile(restore.c_str())) {
-            Log(L"chrome: Do Not Disturb restored (%s)", restore.c_str());
-        } else {
-            remaining.quiet = true;
-            remaining.quietRestore = restore;
-            Log(L"chrome: could not restore Do Not Disturb (%s)", restore.c_str());
-        }
-        return;
-    }
-    if (now.empty()) {
-        remaining.quiet = true;
-        remaining.quietRestore = restore;
-        Log(L"chrome: Do Not Disturb service unavailable; keeping restore record (%s)", restore.c_str());
-        return;
-    }
-    Log(L"chrome: Do Not Disturb changed by the user (%s); left as it is", now.c_str());
-}
+NotificationRecoveryOps SystemNotificationRecoveryOps() { return {QuietProfile, SetQuietProfile, RestoreAutoPlayBanner}; }
 
 } // namespace
 
@@ -401,16 +258,48 @@ void ApplyTaskbarHidden(bool hidden, TaskbarChromeState& state, const ChromeReco
     Log(L"chrome: system taskbar %s", hidden ? L"hidden" : L"shown");
 }
 
-void ApplyBannersHidden(bool hidden, BannerChromeState& state, const ChromeRecord& taskbarRecord, const BannerChromeOps& ops)
+void RestoreNotificationChrome(ChromeRecord& record, const NotificationRecoveryOps& ops, bool restoreQuiet)
 {
-    if (hidden == state.bannersHidden) {
-        if (hidden ? (state.quietReady && state.autoPlayBannerReady) : (!state.quietOurs && !state.autoPlayBannerOurs))
-            return;
+    if (restoreQuiet && record.quiet) {
+        // A missing service is not evidence that Windows changed. Keep the obligation
+        // for the next recovery attempt. Only ever restore *away* from AlarmsOnly.
+        if (record.quietRestore.empty() || record.quietRestore == kQuietProfile)
+            record.quietRestore = kQuietProfileOff;
+        const std::wstring now = ops.quietProfile();
+        if (!now.empty() && (now != kQuietProfile || ops.restoreQuietProfile(record.quietRestore.c_str()))) {
+            record.quiet = false;
+            record.quietRestore.clear();
+        } else {
+            Log(L"chrome: could not restore Do Not Disturb; keeping recovery record");
+        }
     }
-    if (hidden)
-        ApplyBannersEnable(state, taskbarRecord, ops);
-    else
-        ApplyBannersDisable(state, taskbarRecord, ops);
+    if (record.autoPlayBanner) {
+        if (ops.restoreAutoPlayBanner())
+            record.autoPlayBanner = false;
+        else
+            Log(L"chrome: could not restore AutoPlay banners; keeping recovery record");
+    }
+}
+
+QuietChoiceResult SelectQuietProfile(bool on, const NotificationRecoveryOps& ops, const std::function<bool()>& retireRecovery)
+{
+    const auto active = [](const std::wstring& profile) { return profile.empty() ? std::nullopt : std::optional<bool>(profile != kQuietProfileOff); };
+    if (on && retireRecovery) {
+        const std::wstring before = ops.quietProfile();
+        // The legacy guard restores only from AlarmsOnly. Do not write that profile
+        // while the obligation is unresolved or its removal cannot be persisted.
+        if (before.empty() || before == kQuietProfile || !retireRecovery())
+            return {false, active(before)};
+    }
+    const wchar_t* wanted = on ? kQuietProfile : kQuietProfileOff;
+    const bool set = ops.restoreQuietProfile(wanted);
+    const std::wstring observed = ops.quietProfile();
+    const bool confirmed = set && observed == wanted;
+    // A confirmed switch off is safe even if disk cleanup fails: the guard
+    // sees Unrestricted and leaves it alone. Keep the record until cleanup succeeds.
+    if (!on && confirmed && retireRecovery)
+        retireRecovery();
+    return {confirmed, active(observed)};
 }
 
 std::wstring QuietProfile()
@@ -441,9 +330,7 @@ SystemChrome::SystemChrome()
 {
     g_chrome = this;
     g_taskbarVisibility.stopping = false;
-    // Left over from a run that did not end cleanly: put it back first (the
-    // settings then hide again what they ask for), and keep ownership of
-    // anything that could not be restored yet so the next exit/toggle retries it.
+    // Recover previous changes, retaining any failed obligations for clean exit or the guard.
     ChromeRecord leftover{};
     UndoLeftover(&leftover);
     autoHideOurs_ = leftover.autoHide;
@@ -473,18 +360,19 @@ bool ApplyUndoLeftover(const std::wstring& statePath, const UndoLeftoverOps& ops
         remaining.autoHide = true;
         Log(L"chrome: could not restore taskbar auto-hide");
     }
-    if (flag(L"quiet"))
-        UndoQuietLeftover(o, ops, remaining);
-    if (flag(L"autoPlayBanner")) {
-        if (ops.setAutoPlayBanner(true))
-            Log(L"chrome: AutoPlay banners restored");
-        else {
-            remaining.autoPlayBanner = true;
-            Log(L"chrome: could not restore AutoPlay banners");
-        }
-    }
-    if (!ops.saveRecord(remaining))
+    remaining.quiet = flag(L"quiet");
+    if (remaining.quiet && o.HasKey(L"quietRestore") && o.GetNamedValue(L"quietRestore").ValueType() == json::JsonValueType::String)
+        remaining.quietRestore = std::wstring(o.GetNamedString(L"quietRestore"));
+    remaining.autoPlayBanner = flag(L"autoPlayBanner");
+    const ChromeRecord before = remaining;
+    if (ops.restoreNotifications)
+        RestoreNotificationChrome(remaining, ops.notifications);
+    if (!ops.saveRecord(remaining)) {
+        // A later crash guard can still read the old quiet fields from disk.
+        remaining.quiet = before.quiet;
+        remaining.quietRestore = before.quietRestore;
         Log(L"chrome: could not update recovery record after UndoLeftover");
+    }
     if (remainingOut)
         *remainingOut = remaining;
     return true;
@@ -496,9 +384,8 @@ bool SystemChrome::UndoLeftover(ChromeRecord* remainingOut)
     UndoLeftoverOps ops{
         .showTaskbars = ShowTaskbars,
         .setAutoHide = [](bool on) { return SetAutoHide(on); },
-        .quietProfile = QuietProfile,
-        .setQuietProfile = SetQuietProfile,
-        .setAutoPlayBanner = SetAutoPlayBanner,
+        .notifications = SystemNotificationRecoveryOps(),
+        .restoreNotifications = !IsDevelopmentBuild(),
         .saveRecord = [&path](const ChromeRecord& record) { return SaveChromeRecord(path, record); },
     };
     return ApplyUndoLeftover(path, ops, remainingOut);
@@ -539,17 +426,34 @@ SystemChrome::~SystemChrome()
 
 void SystemChrome::RestoreForExit()
 {
-    if (exiting_)
-        return;
-    exiting_ = true;
+    {
+        std::lock_guard lock(notificationMutex_);
+        if (exiting_)
+            return;
+        exiting_ = true;
+    }
     g_taskbarVisibility.stopping = true;
     SetTaskbarHidden(false);
-    SetBannersHidden(false);
+    if (!IsDevelopmentBuild()) {
+        std::lock_guard lock(notificationMutex_);
+        const ChromeRecord before = CurrentRecord();
+        ChromeRecord remaining = before;
+        // A user write already in progress must settle first. A failed write
+        // keeps the old obligation available for the guard or next start.
+        RestoreNotificationChrome(remaining, SystemNotificationRecoveryOps(), !quietWritePending_);
+        quietOurs_ = remaining.quiet;
+        quietBefore_ = std::move(remaining.quietRestore);
+        autoPlayBannerOurs_ = remaining.autoPlayBanner;
+        const ChromeRecord after = CurrentRecord();
+        if (before != after && !SaveRecord(after))
+            Log(L"chrome: could not update notification recovery record on exit");
+    }
     StopRefit(true);
 }
 
 void SystemChrome::SetTaskbarHidden(bool hidden)
 {
+    std::lock_guard lock(notificationMutex_);
     if (hidden && exiting_)
         return;
     if (!hidden)
@@ -586,26 +490,38 @@ void SystemChrome::SetTaskbarClear(bool clear)
         Log(L"chrome: taskbar hidden by %s", clear ? L"an empty region" : L"hiding its window"), ShowTaskbars(), HideTaskbars();
 }
 
-void SystemChrome::SetBannersHidden(bool hidden)
+std::optional<bool> SystemChrome::SetUserQuietProfile(bool on)
 {
-    if (hidden && exiting_)
-        return;
-    BannerChromeState state{bannersHidden_, quietReady_, quietOurs_, quietBefore_, autoPlayBannerOurs_, autoPlayBannerReady_};
-    ChromeRecord taskbarRecord{.taskbarHidden = g_taskbarVisibility.hidden.load(), .autoHide = autoHideOurs_.load()};
-    BannerChromeOps ops{
-        .quietProfile = QuietProfile,
-        .setQuietProfile = SetQuietProfile,
-        .autoPlayBannerShown = AutoPlayBannerShown,
-        .setAutoPlayBanner = SetAutoPlayBanner,
-        .saveRecord = [this](const ChromeRecord& record) { return SaveRecord(record); },
+    if (IsDevelopmentBuild())
+        return std::nullopt;
+    bool recoveryPending = false;
+    {
+        std::lock_guard lock(notificationMutex_);
+        if (exiting_ || quietWritePending_)
+            return std::nullopt;
+        quietWritePending_ = true;
+        recoveryPending = quietOurs_;
+    }
+
+    const auto retireRecovery = [this] {
+        std::lock_guard lock(notificationMutex_);
+        ChromeRecord record = CurrentRecord();
+        record.quiet = false;
+        record.quietRestore.clear();
+        if (!SaveRecord(record)) {
+            Log(L"chrome: could not persist release of legacy Do Not Disturb recovery record");
+            return false;
+        }
+        quietOurs_ = false;
+        quietBefore_.clear();
+        return true;
     };
-    ApplyBannersHidden(hidden, state, taskbarRecord, ops);
-    bannersHidden_ = state.bannersHidden;
-    quietReady_ = state.quietReady;
-    quietOurs_ = state.quietOurs;
-    quietBefore_ = std::move(state.quietBefore);
-    autoPlayBannerOurs_ = state.autoPlayBannerOurs;
-    autoPlayBannerReady_ = state.autoPlayBannerReady;
+    const QuietChoiceResult result = SelectQuietProfile(on, SystemNotificationRecoveryOps(), recoveryPending ? std::function<bool()>(retireRecovery) : nullptr);
+    if (!result.confirmed)
+        Log(L"control: could not confirm Windows Do Not Disturb %s", on ? L"on" : L"off");
+    std::lock_guard lock(notificationMutex_);
+    quietWritePending_ = false;
+    return result.active;
 }
 
 void SystemChrome::OnShellRestart()
@@ -620,6 +536,7 @@ void SystemChrome::OnShellRestart()
 
 void SystemChrome::EnforceAutoHide(const ULONGLONG tickNow)
 {
+    std::lock_guard lock(notificationMutex_);
     // Hidden but not auto-hide, the taskbar keeps its strip of the work area and maximized
     // windows stop its height short of the bottom. Auto-hide can be lost after it was set:
     // set before Explorer's taskbar was ready at sign-in, Explorer restarted, another program.
@@ -666,26 +583,6 @@ void SystemChrome::Enforce()
         HideTaskbars();
         ResyncStuckWorkArea();
         Watch(); // Explorer may have been restarted
-    }
-    if (quietReady_) {
-        const std::wstring now = QuietProfile();
-        if (!now.empty() && now != kQuietProfile) {
-            // The user turned it off (or chose another mode): theirs from now on.
-            Log(L"chrome: Do Not Disturb changed by the user (%s); no longer hidden by Atrium", now.c_str());
-            quietReady_ = false;
-            quietOurs_ = false;
-            quietBefore_.clear();
-            if (!SaveRecord(CurrentRecord()))
-                Log(L"chrome: could not update recovery record");
-        }
-    }
-    if (autoPlayBannerOurs_ && AutoPlayBannerShown()) {
-        // The user turned AutoPlay banners back on: theirs from now on.
-        Log(L"chrome: AutoPlay banners changed by the user; no longer hidden by Atrium");
-        autoPlayBannerOurs_ = false;
-        autoPlayBannerReady_ = false;
-        if (!SaveRecord(CurrentRecord()))
-            Log(L"chrome: could not update recovery record");
     }
 }
 

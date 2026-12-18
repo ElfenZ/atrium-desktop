@@ -68,6 +68,13 @@ public sealed partial class MainWindow
 
     private void SelectPage(int page)
     {
+        if (page == App.MonitorCapsuleLink)
+        {
+            SelectPage(4);
+            SelectCapsuleInspector(true);
+            RevealCapsuleCard();
+            return;
+        }
         foreach (object? item in Nav.Items)
         {
             if (item is not ListViewItem { Tag: string tag } li || tag != page.ToString()) continue;
@@ -88,6 +95,7 @@ public sealed partial class MainWindow
     private void ShowPage(int index)
     {
         if (_page == 8 && index != 8) StopDesignAnimations();
+        if (_page == 4 && index != 4) SelectCapsuleInspector(false);
         if (index != MaterialPage) ReturnLent(); // its page shows the stage lent to the material page
         _page = index;
         for (int i = 0; i < _mains.Length; i++)
@@ -138,6 +146,7 @@ public sealed partial class MainWindow
             if (WidgetGallery.Children.Count == 0) BuildWidgetGallery(); // built when first shown
             else RefreshGallery();
             ShowWidgetMap();
+            if (_capsuleSelected) RevealCapsuleCard();
         }
         if (_mains[index] == MainNotify) ShowNotifyPreview(true);
         if (_mains[index] == MainStatus)
@@ -149,6 +158,7 @@ public sealed partial class MainWindow
         if (_mains[index] == MainDisplays) RefreshDisplays();
         if (_mains[index] == MainSystem) EnsureAdminCard();
         if (_mains[index] == MainMenuBar) RefreshMenuBarPreview();
+        if (_sides[index] == SideTray) _ = LoadTrayAppsAsync();
         if (index >= 10) EnterModulePage(index);
         else LeaveModulePages();
         if (index == MaterialPage) ShowMaterialPreview();
@@ -173,8 +183,12 @@ public sealed partial class MainWindow
 
     private void OnContentSizeChanged(object sender, SizeChangedEventArgs e)
     {
-        bool folded = e.NewSize.Width < FoldBelow;
-        if (folded == _folded && _mains.Length > 0) return;
+        ArrangeInspector();
+    }
+
+    private void SetInspectorFolded(bool folded)
+    {
+        if (folded == _folded) return;
         _folded = folded;
         if (folded)
         {
@@ -188,11 +202,13 @@ public sealed partial class MainWindow
             InspectorStack.ClearValue(FrameworkElement.MarginProperty);
             InspectorScroll.Content = InspectorStack;
         }
-        ArrangeInspector();
     }
 
     private void ArrangeInspector()
     {
+        bool capsule = _page == 4 && _capsuleSelected;
+        InspectorPane.Width = capsule ? 569 : 320;
+        SetInspectorFolded(ContentGrid.ActualWidth < FoldBelow + (capsule ? 249 : 0));
         bool has = _sides.Length > _page && _sides[_page] != null;
         InspectorPane.Visibility = has && !_folded ? Visibility.Visible : Visibility.Collapsed;
         FoldedInspector.Visibility = has && _folded ? Visibility.Visible : Visibility.Collapsed;

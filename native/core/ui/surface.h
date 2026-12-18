@@ -199,6 +199,9 @@ public:
               bool raiseTopmost = true); // pop: false appears in place (a hand-over from another popup)
     void Move(RECT rect, bool keepZOrder = false);
     void RaiseTopmost();
+    // Brings an already visible, activatable surface to the foreground (a hover-opened card the
+    // user just clicked becomes an ordinary one).
+    void Activate();
     // Only `dip` (content coordinates) and the shadow margin round it are on screen and take
     // clicks, which elsewhere reach the windows below; an empty rectangle: the whole window. A
     // popup whose pieces change size inside a window that does not (the start menu).
@@ -216,6 +219,7 @@ public:
     HWND Hwnd() const { return hwnd_; }
     float Scale() const { return scale_; }
     RECT Rect() const { return rect_; } // the content, screen px
+    RECT TargetRect() const { return nextResize_.value_or(rect_); }
     // Corner radius of the glass shape (DIP), matching the bar's.
     void SetRadius(float dip);
     // No glass at all: the content alone, transparent where nothing is drawn (Stage Manager's

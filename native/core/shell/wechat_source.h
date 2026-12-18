@@ -155,6 +155,7 @@ public:
             SetEvent(wake_);
     }
     void OpenChat(const std::wstring& chat, DWORD pid = 0);
+    void AcknowledgePid(DWORD pid);
     void OnForegroundChanged()
     {
         if (wake_)
@@ -184,6 +185,7 @@ private:
     std::atomic<ULONGLONG> globalFlash_{0};
     mutable std::mutex flashMu_;
     std::map<DWORD, ULONGLONG> flashByPid_;
+    std::set<DWORD> pendingBadgeAcks_; // protected by flashMu_, per account
     mutable std::mutex readingMu_;
     std::set<DWORD> readingPids_;
     std::map<DWORD, int> unreadByPid_;

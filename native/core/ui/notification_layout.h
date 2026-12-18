@@ -76,18 +76,24 @@ inline bool ReserveQuickClear(RECT& work, RECT column, RECT button, bool bottom,
 
 inline float CardTop(size_t index, float card, float gap, float scroll) { return float(index) * (card + gap) - scroll; }
 
-inline bool AcceptsNotificationPopup(QUERY_USER_NOTIFICATION_STATE state, bool quietIsOurs, bool fullScreenInFront, bool notifyFullscreen, bool gameInFront)
+inline bool AcceptsNotificationPopup(QUERY_USER_NOTIFICATION_STATE state, bool fullScreenInFront, bool notifyFullscreen, bool gameInFront)
 {
     switch (state) {
     case QUNS_ACCEPTS_NOTIFICATIONS:
     case QUNS_APP:
     case QUNS_BUSY: return !fullScreenInFront || (notifyFullscreen && !gameInFront);
-    case QUNS_QUIET_TIME: return quietIsOurs && (!fullScreenInFront || (notifyFullscreen && !gameInFront));
+    case QUNS_QUIET_TIME:
     case QUNS_RUNNING_D3D_FULL_SCREEN:
     case QUNS_PRESENTATION_MODE:
     case QUNS_NOT_PRESENT:
     default: return false;
     }
+}
+
+inline bool MatchesRecentFlashFallback(const Notice& placeholder, const Notice& detail, ULONGLONG windowMs)
+{
+    return placeholder.flashFallback && !detail.flashFallback && placeholder.source == detail.source && detail.pid != 0 && placeholder.pid == detail.pid &&
+           detail.time >= placeholder.time && detail.time - placeholder.time <= windowMs;
 }
 
 bool HasExternalId(const Notice& notice, uint32_t externalId);

@@ -12,6 +12,13 @@ namespace atrium::tray {
 enum class Action { Left, Right, Double, DoubleContinuation };
 enum class Route { Invoke, ContextMenu, LegacyDefault, Toolbar };
 enum class Outcome { Observed, AcceptedUnconfirmed, Unavailable };
+
+inline bool ShouldActivateTrayTask(Action action, Outcome outcome) { return action == Action::Left && outcome == Outcome::Unavailable; }
+
+struct TaskWindowFallback {
+    HWND hwnd = nullptr;
+    DWORD pid = 0;
+};
 inline constexpr int32_t kProviderTimeout = static_cast<int32_t>(0x80131505u); // UIA_E_TIMEOUT
 struct Attempt {
     Route route;

@@ -36,6 +36,45 @@ Require(parsed.NearEnter == 40 && parsed.NearLeave == 4,
 Require(BarSettings.FromJson(JsonNode.Parse("""{"nearLeave":4}""")!.AsObject(), new()).NearLeave == 4,
     "A partial four-DIP leave update must not be replaced with the default forty-eight.");
 Require(BarSettings.FromJson([], new()).SameAs(new()), "Old files must receive display defaults.");
+var capsule = new BarSettings
+{
+    MonitorCapsule = true,
+    MonitorCapsuleCorner = "right",
+    MonitorCapsuleVertical = "top",
+    StatusSpacing = 34,
+    GroupSpacing = 27,
+    WidgetAlwaysOnTop = true,
+    MonitorCapsuleDisplayMode = "fixed",
+    MonitorCapsuleDisplay = "display-2",
+    MonitorCapsuleX = 12.5,
+    MonitorCapsuleY = 20,
+    MonitorCapsuleItems = 513,
+};
+Require(!new BarSettings().MonitorCapsule && BarSettings.FromJson(capsule.ToJson(), new()).SameAs(capsule) &&
+        !new BarSettings().SameAs(capsule), "Capsule settings must be opt-in and survive the managed settings round trip.");
+var monitor = BarSettings.FromJson(JsonNode.Parse("""{"menuBar":false,"menuBarItems":["clock","sysmon","sysmon"]}""")!.AsObject(), new());
+Require(!new BarSettings().MenuBarItems.Contains("sysmon") && !monitor.MenuBar &&
+        monitor.MenuBarItems.SequenceEqual(["sysmon", "weather", "bluetooth", "battery", "network", "clock"]) &&
+        BarSettings.FromJson(monitor.ToJson(), new()).SameAs(monitor),
+    "The hardware monitor must stay opt-in and keep the existing sysmon display preference even while the menu bar is off.");
+var splitCheck = new BarSettings { MonitorCapsuleRows = "double", MonitorCapsuleItems = 31 };
+Require(splitCheck.MonitorSecondRowStart() == "gpuFan", "Five readings put three in the first row");
+splitCheck.MonitorCapsuleItems &= ~(1 << 4);
+Require(splitCheck.MonitorSecondRowStart() == "cpuFan", "Disabling a reading recalculates the automatic split");
+splitCheck.MonitorCapsuleRows = "single";
+Require(splitCheck.MonitorSecondRowStart() == null, "Single row has no split");
+Require(new BarSettings().NowPlayingOpenOnHover && new BarSettings().IconSpacing == 16 && new BarSettings().MonitorCapsuleRowBreak == "",
+    "Now playing opens on hover by default, taskbar icon spacing defaults to 8 DIP and the capsule's second row starts automatically.");
+var capsuleBreak = capsule.Clone();
+capsuleBreak.MonitorCapsuleRows = "double";
+capsuleBreak.MonitorCapsuleRowBreak = "gpuFan";
+Require(BarSettings.FromJson(capsuleBreak.ToJson(), new()).SameAs(capsuleBreak), "An explicit second-row start must survive a round trip.");
+var capsuleBreakBad = BarSettings.FromJson(JsonNode.Parse("""{"monitorCapsuleRows":"double","monitorCapsuleRowBreak":"bogus"}""")!.AsObject(), new());
+Require(capsuleBreakBad.MonitorCapsuleRowBreak == "", "An unknown reading ID as the second-row start must fall back to the automatic split.");
+var hoverOff = BarSettings.FromJson(JsonNode.Parse("""{"nowPlayingOpenOnHover":false}""")!.AsObject(), new());
+Require(!hoverOff.NowPlayingOpenOnHover && !new BarSettings().SameAs(hoverOff) &&
+        !BarSettings.FromJson(hoverOff.ToJson(), new()).NowPlayingOpenOnHover,
+        "Turning off hover-open for now playing must be saved and survive a round trip.");
 var legacySpotlight = BarSettings.FromJson(new JsonObject { ["spotlight"] = false }, new());
 Require(!legacySpotlight.Spotlight && legacySpotlight.ShowSpotlight && !legacySpotlight.SpotlightOnTaskbar,
     "Upgrades must keep disabled Spotlight shortcuts off.");
@@ -444,6 +483,61 @@ Require(new PinnedApp("Explorer", "", "", "Microsoft.Windows.Explorer").AllowsMu
         Require(!extrasDefault.SameAs(changed), "Every extras setting must participate in the Save/Revert dirty state.");
     }
 }
+{
+    const string TrayGuid = "{6da68f06-00f1-4e6e-8158-7f1ffd4f9db9}";
+    var traySettings = new BarSettings
+    {
+        MenuBarApps = [new("Top", @"C:\top.exe", "", "")],
+        TrayPins = [new("First", "", "", "", TrayGuid: TrayGuid), new("Second", @"C:\second.exe", "", "")],
+    };
+    var manual = new PinnedApp("Manual", @"C:\apps\weixin.exe", "", "");
+    var registered = manual with { Path = @"C:\Apps\Weixin.exe", TrayGuid = TrayGuid };
+    var other = registered with { TrayGuid = "{fda68f06-00f1-4e6e-8158-7f1ffd4f9db9}" };
+    Require(PinnedApp.DeduplicateTrayPins([manual, registered, manual, other]).SequenceEqual([registered, other]),
+        "A path alias must not duplicate its GUID pin, but distinct registrations stay separate.");
+    var reopened = BarSettings.FromJson(traySettings.ToJson(), new());
+    Require(reopened.SameAs(traySettings), "Tray pin GUID and order must survive reopening, independently of the menu bar's apps.");
+    Require(reopened.MergePinnedTrayTasks, "Older settings must merge pinned tray tasks by default.");
+    var unmerged = BarSettings.FromJson(JsonNode.Parse("{\"mergePinnedTrayTasks\":false}")!.AsObject(), traySettings);
+    Require(!unmerged.MergePinnedTrayTasks && !unmerged.SameAs(traySettings) && BarSettings.FromJson(unmerged.ToJson(), new()).SameAs(unmerged),
+        "Disabling tray task merging must mark the settings dirty and survive reopening.");
+    reopened.TrayPins.Reverse();
+    Require(!reopened.SameAs(traySettings) && reopened.MenuBarApps.SequenceEqual(traySettings.MenuBarApps),
+        "Tray reorder must be dirty without changing the menu bar.");
+    var clone = traySettings.Clone();
+    clone.TrayPins.Clear();
+    Require(traySettings.TrayPins.Count == 2 && !clone.SameAs(traySettings), "Removing a tray pin in the draft must not edit the source settings.");
+
+    var malformed = JsonNode.Parse("""
+        {"trayPins":[{"path":"a.exe","trayGuid":null},{"path":"b.exe","trayGuid":12},
+                     {"path":"c.exe","trayGuid":""},{"path":"d.exe","trayGuid":"invalid"},
+                     {"path":"plus.exe","trayGuid":"{6da68f06-+0f1-4e6e-8158-7f1ffd4f9db9}"},
+                     {"path":"prefix.exe","trayGuid":"{6da68f06-0xf1-4e6e-8158-7f1ffd4f9db9}"},
+                     {"path":"upper.exe","trayGuid":"{6DA68F06-00F1-4E6E-8158-7F1FFD4F9DB9}"},
+                     {"path":"legacy.exe"}]}
+        """)!.AsObject();
+    var survivingPins = BarSettings.FromJson(malformed, new()).TrayPins;
+    Require(survivingPins.Count == 1 && survivingPins[0].Path == "legacy.exe" && survivingPins[0].TrayGuid == "",
+        "Only an absent trayGuid permits a path-only pin; any explicit non-canonical input drops the pin.");
+}
+{
+    Require(BarSettings.ResolveDockWidth(false, 180, 320, 320, 800) == 320 &&
+        BarSettings.ResolveDockWidth(false, 450, 320, 320, 800) == 450 &&
+        BarSettings.ResolveDockWidth(false, 180, 320, 320, 240) == 240,
+        "A fixed-width preview expands to permanent slots, capped only by the available screen.");
+    var defaults = new BarSettings();
+    Require(defaults.StatusStyle == "wifi" &&
+        defaults.DockRightOrder.SequenceEqual(["stacks", "tray", "nowplaying", "status", "ime", "clock", "notifications", "desktop"]),
+        "The default dock places music and network before IME, then clock and notifications.");
+    var reordered = BarSettings.FromJson(JsonNode.Parse("""
+        {"dockRightOrder":["ime","tray","ime","unknown"],"statusStyle":"ring"}
+        """)!.AsObject(), defaults);
+    Require(reordered.DockRightOrder.Take(3).SequenceEqual(["ime", "tray", "stacks"]) && reordered.DockRightOrder.Count == 8 &&
+        reordered.StatusStyle == "ring" && reordered.MenuBarItems.SequenceEqual(defaults.MenuBarItems),
+        "Dock ordering removes duplicate/unknown entries, restores missing slots and leaves the menu bar alone.");
+    Require(!reordered.SameAs(defaults) && BarSettings.FromJson(reordered.ToJson(), new()).SameAs(reordered),
+        "Dock order must participate in dirty tracking and persist.");
+}
 Console.WriteLine($"Settings round trips, validation, dirty tracking and display discovery passed ({displays.Count} connected display(s)).");
 
 string? Arg(string flag) => Array.IndexOf(args, flag) is int idx && idx >= 0 && idx + 1 < args.Length ? args[idx + 1] : null;
@@ -500,6 +594,24 @@ var cases = new List<(string Label, JsonObject? BaseObj, BarSettings BaseSetting
     ("empty:default", null, new(), new(), null), ("empty:alt", altBase, altBaseSettings, new(), null),
     ("v1:migration", null, new(), JsonNode.Parse("""{"version":1,"notifyListener":false}""")!.AsObject(), null),
     ("v2:no-migration", null, new(), JsonNode.Parse("""{"version":2,"notifyListener":false}""")!.AsObject(), null),
+    ("monitor:invalid-threshold-pair", JsonNode.Parse("""{"monitorCapsuleLoadWarning":30,"monitorCapsuleLoadCritical":40}""")!.AsObject(),
+        BarSettings.FromJson(JsonNode.Parse("""{"monitorCapsuleLoadWarning":30,"monitorCapsuleLoadCritical":40}""")!.AsObject(), new()),
+        JsonNode.Parse("""{"monitorCapsuleLoadWarning":40}""")!.AsObject(), null),
+    ("monitor:override-length", null, new(), JsonNode.Parse("""
+        {"monitorCapsuleLabels":["cpuTemp=  ab\tcd\u0085efghijklmnopqrstuvwxyz  ","cpuFan=  ","gpuFan=12345678901234567890123😀!"],
+         "monitorCapsuleUnits":["cpuTemp=  abcdefghijklmnopqrstuvwxyz  "]}
+        """)!.AsObject(), null),
+    ("monitor:old-order", null, new(),
+        JsonNode.Parse("""{"monitorCapsuleItems":32767,"monitorCapsuleOrder":["cpuLoad","cpuTemp","cpuLoad"]}""")!.AsObject(), null),
+    ("monitor:appearance-and-network", null, new(), JsonNode.Parse("""
+        {"monitorCapsuleItems":131071,"monitorCapsuleOrder":["netUp","cpuLoad","netDown"],"monitorCapsuleRows":"double",
+         "monitorCapsuleLabels":["netUp=TX","cpuLoad="],"monitorCapsuleUnits":["netUp=rate"],"monitorCapsuleNetworkUnit":"mb",
+         "monitorCapsuleLayout":"stacked","monitorCapsuleInk":"custom","monitorCapsuleInkColor":1193046,
+         "monitorCapsuleLoadWarning":80,"monitorCapsuleLoadCritical":70,"monitorCapsuleUploadWarning":1.5,"monitorCapsuleUploadCritical":2.5}
+        """)!.AsObject(), null),
+    ("legacy:capsule-material", null, new(), JsonNode.Parse("""
+        {"materialMonitorCapsule":{"blur":1},"monitorCapsuleMaterial":"color","materialWidgets":{"blur":0.25},"widgetMaterial":"dusk"}
+        """)!.AsObject(), null),
     ("malformed:json", null, new(), null, "{broken"),
 };
 foreach (var (k, node) in schemaKeys)
@@ -538,6 +650,17 @@ foreach (var (k, node) in schemaKeys)
             Add("multi", new JsonArray(new JsonObject { ["name"] = "A", ["path"] = @"C:\a.exe", ["multipleWindows"] = true },
                 new JsonObject { ["name"] = "B", ["path"] = @"C:\b.exe", ["multipleWindows"] = false },
                 new JsonObject { ["name"] = "C", ["path"] = @"C:\c.exe" }));
+            if (k == "trayPins")
+            {
+                Add("guid", JsonNode.Parse("""
+                    [{"path":"good.exe","trayGuid":"{6da68f06-00f1-4e6e-8158-7f1ffd4f9db9}"},
+                     {"path":"plus.exe","trayGuid":"{6da68f06-+0f1-4e6e-8158-7f1ffd4f9db9}"},
+                     {"path":"prefix.exe","trayGuid":"{6da68f06-0xf1-4e6e-8158-7f1ffd4f9db9}"},
+                     {"path":"upper.exe","trayGuid":"{6DA68F06-00F1-4E6E-8158-7F1FFD4F9DB9}"},
+                     {"path":"null.exe","trayGuid":null},{"path":"number.exe","trayGuid":123},
+                     {"path":"empty.exe","trayGuid":""},{"path":"legacy.exe"}]
+                    """));
+            }
             Add("bad", "bad"); break;
         case "material":
             Add("null", null); Add("bad", "bad"); Add("arr", new JsonArray());
@@ -682,11 +805,34 @@ for (int i = 0; i < cases.Count; i++)
     if (!JsonEqual(cs, cpp))
         throw new InvalidOperationException($"Differential mismatch [{label}]\nC#:  {cs.ToJsonString()}\nC++: {cpp.ToJsonString()}");
     AssertSchemaCompliance(label, cs, schemaKeys);
+    if (label == "legacy:capsule-material")
+    {
+        Require(!cs.ContainsKey("materialMonitorCapsule") && !cs.ContainsKey("monitorCapsuleMaterial") &&
+                cs["materialWidgets"]?["blur"]?.GetValue<double>() == 0.25 && cs["widgetMaterial"]?.GetValue<string>() == "dusk",
+            "Ignore legacy capsule materials without losing the shared widget material.");
+    }
     if (label == "pins:65") Require(cs["pins"]!.AsArray().Count == 64, "Pins must cap at 64.");
     if (label == "v1:migration") Require(cs["notifyListener"]!.GetValue<bool>(), "v1 migration must keep notifyListener=true.");
     if (label == "v2:no-migration") Require(!cs["notifyListener"]!.GetValue<bool>(), "v2 must apply notifyListener=false.");
 }
 
+string settingsUiDir = Path.Combine(repoRoot!, "settings", "Atrium.Settings");
+string monitorPanel = File.ReadAllText(Path.Combine(settingsUiDir, "MainWindow.MonitorCapsule.cs"));
+string settingsNavigation = File.ReadAllText(Path.Combine(settingsUiDir, "MainWindow.Navigation.cs"));
+Require(!monitorPanel.Contains("AddNavItem(") && settingsNavigation.Contains("page == App.MonitorCapsuleLink"),
+    "The monitor deep link must select the capsule inspector without adding a navigation item.");
+Require(App.PageFromArgs(["--page", "monitor"]) == App.PageFromArgs(["--page", "widgets"]) &&
+    App.PageFromArgs(["--page", "monitor"], out bool capsuleLink) == 4 && capsuleLink,
+    "The monitor link must select the monitor capsule inspector on the Widgets page.");
+var mainXaml = System.Xml.Linq.XDocument.Load(Path.Combine(repoRoot!, "settings", "Atrium.Settings", "MainWindow.xaml"));
+var materialTabs = mainXaml.Descendants().Where(item => item.Name.LocalName == "RadioButton" &&
+    (string?)item.Attribute("GroupName") == "materialtarget").Select(item => (string?)item.Attribute("Tag"));
+Require(materialTabs.SequenceEqual(["Global", "Taskbar", "Start", "Launchpad", "Spotlight", "Widgets"]) &&
+        materialTabs.SequenceEqual(Enum.GetNames<MaterialSurface>()), "The material page must expose exactly the six supported targets in order.");
+Require(!mainXaml.Descendants().Where(item => item.Name.LocalName == "ListViewItem").Any(item =>
+    (string?)item.Attribute("Tag") == "20" || item.DescendantsAndSelf().Any(element => element.Attributes().Any(attribute =>
+        attribute.Value.Contains("Monitor capsule", StringComparison.OrdinalIgnoreCase)))),
+    "The monitor capsule must not have its own navigation item.");
 string xamlCs = File.ReadAllText(Path.Combine(repoRoot!, "settings", "Atrium.Settings", "MainWindow.xaml.cs"));
 var sliderMatches = SliderRegex().Matches(xamlCs);
 var schemaSliders = schemaKeys.Where(kv => kv.Value!["sliderProp"] != null)
@@ -1636,6 +1782,13 @@ finally
         if (Directory.Exists(sessionTemp)) Directory.Delete(sessionTemp, true);
     }
 
+    Require(CoreClient.DefaultPipeName("Core", 17, development: false) == "Atrium.Core.17" &&
+        CoreClient.DefaultPipeName("Lifecycle", 17, development: false) == "Atrium.Lifecycle.17",
+        "Production CoreClient must keep the legacy endpoint names.");
+    Require(CoreClient.DefaultPipeName("Core", 17, development: true) == "Atrium.Core.Development.17" &&
+        CoreClient.DefaultPipeName("Lifecycle", 17, development: true) == "Atrium.Lifecycle.Development.17",
+        "Development CoreClient must not connect to production endpoints even at the same executable path.");
+
     // 9. CoreClient.CoreStartInfo: propagate --development and normalized --data-dir only in dev mode
     {
         string exe = @"C:\Apps\Atrium\Atrium.exe";
@@ -1644,8 +1797,16 @@ finally
             "Production mode CoreStartInfo must use shell execute and ignore --data-dir.");
 
         var devDefault = CoreClient.CoreStartInfo(exe, ["Atrium.Settings.exe", "--development"], development: true);
-        Require(devDefault.FileName == exe && devDefault.UseShellExecute && devDefault.ArgumentList.Count == 0,
-            "Dev mode CoreStartInfo without --data-dir must fall back to default UseShellExecute=true launch.");
+        Require(devDefault.FileName == exe && devDefault.UseShellExecute && devDefault.ArgumentList.Count == 0 && devDefault.Arguments == "--development",
+            "Dev mode CoreStartInfo without --data-dir must preserve UseShellExecute and forward --development.");
+
+        string localAppData = @"C:\Users\Fixture\AppData\Local";
+        Require(CoreClient.ResolveDataDirectory(localAppData, ["Atrium.Settings.exe"], development: true) == Path.Combine(localAppData, "AtriumDevelopment"),
+            "Development Settings must use the same isolated default store as the native core.");
+        Require(CoreClient.ResolveDataDirectory(localAppData, ["Atrium.Settings.exe"], development: false) == Path.Combine(localAppData, "Atrium"),
+            "Installed Settings must retain the original store.");
+        Require(CoreClient.ResolveDataDirectory(localAppData, ["Atrium.Settings.exe", "--data-dir", @"D:\tmp\iso"], development: true) == @"D:\tmp\iso",
+            "An explicit isolated store overrides the Development default.");
 
         var devExitCase = CoreClient.CoreStartInfo(exe, ["Atrium.Settings.exe", "--development", "--data-dir", @"D:\tmp\--exit-case"], development: true);
         Require(devExitCase.FileName == exe && !devExitCase.UseShellExecute &&

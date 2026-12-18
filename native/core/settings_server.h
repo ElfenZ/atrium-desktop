@@ -22,11 +22,25 @@
 namespace atrium {
 
 std::wstring SettingsPipeName();
+class TrayModel;
+
+// The system telemetry the settings app reads for the monitor capsule page's live values. Filled
+// on the UI thread by the host window (WM_ATRIUM_MONITOR_LIVE) so the sampler only runs while the
+// page is visible.
+struct MonitorLiveSnapshot {
+    bool answered = false;
+    std::optional<double> cpuTemperatureCelsius, gpuTemperatureCelsius, nvidiaTemperatureCelsius, cpuFanRpm, gpuFanRpm, middleFanRpm;
+    std::optional<unsigned> nvidiaFanPercent;
+    std::optional<double> packageWatts, gpuWatts, nvidiaWatts;
+    std::optional<double> diskReadBytesPerSecond, diskWriteBytesPerSecond, gpuDedicatedBytes, gpuSharedBytes;
+    std::optional<int> cpuPercent, ramPercent, gpuPercent;
+    std::optional<double> cpuGHz, netDownBytesPerSecond, netUpBytesPerSecond;
+};
 
 class SettingsServer {
 public:
     SettingsServer(HWND host, const Settings& saved, std::wstring pipeName = {}, std::wstring settingsPath = {},
-                   std::function<void(bool)> onAutoUpdateCommitted = {});
+                   std::function<void(bool)> onAutoUpdateCommitted = {}, const TrayModel* tray = nullptr);
     ~SettingsServer();
     SettingsServer(const SettingsServer&) = delete;
     SettingsServer& operator=(const SettingsServer&) = delete;
@@ -44,6 +58,10 @@ private:
     void Run();
     void Serve(HANDLE pipe);
     std::string Handle(const std::string& request);
+    std::string TrayApps();
+    // The system telemetry the monitor capsule page shows as live values; `active` keeps the sampler
+    // running while the page is visible and lets it rest afterwards (handled on the UI thread).
+    std::string MonitorMetrics(bool active);
     std::optional<std::string> HandlePick(const std::wstring& op, const winrt::Windows::Data::Json::JsonObject& o);
     void SetCurrent(const Settings& s);
     bool Save(const Settings& s, std::wstring* warning = nullptr, std::wstring* error = nullptr) const;
@@ -58,6 +76,7 @@ private:
     std::mutex txn_, lock_;
     Settings saved_, current_;
     std::function<void(bool)> onAutoUpdateCommitted_;
+    const TrayModel* tray_; // read-only snapshot; outlives this server
     uint64_t revision_ = 1;
     HANDLE quit_;
     std::atomic_bool ready_ = false;

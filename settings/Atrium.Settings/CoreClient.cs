@@ -32,9 +32,14 @@ internal sealed record CommitResult(
 }
 
 // An app Launchpad chose (CoreClient.PickAppsAsync): as a pin, its program, and what Stage Manager's list keeps for it.
-internal sealed record PickedApp(string Name, string Path, string Args, string Aumid, string Exe, string StageEntry)
+internal sealed record PickedApp(string Name, string Path, string Args, string Aumid, string Exe, string StageEntry, string TrayGuid = "")
 {
     public PinnedApp Pin => new(Name, Path, Args, Aumid);
+}
+
+internal sealed record TrayApp(PinnedApp Pin, string Label, IReadOnlyList<PinnedApp> MatchingPins)
+{
+    internal bool Matches(PinnedApp pin) => PinnedApp.SameTrayPin(pin, Pin) || MatchingPins.Any(match => PinnedApp.SameTrayPin(pin, match));
 }
 
 // Client of the Atrium.Core settings pipe (docs/SETTINGS-PROTOCOL.md). When the
@@ -125,13 +130,17 @@ internal sealed partial class CoreClient : IDisposable
         Func<BarSettings, string?>? writeFileOverride = null,
         string? lifecyclePipeName = null)
     {
-        int sessionId = Process.GetCurrentProcess().SessionId;
-        _pipeName = pipeName ?? "Atrium.Core." + sessionId;
-        _lifecyclePipeName = lifecyclePipeName ?? "Atrium.Lifecycle." + sessionId;
+        using var process = Process.GetCurrentProcess();
+        bool development = Development;
+        _pipeName = pipeName ?? DefaultPipeName("Core", process.SessionId, development);
+        _lifecyclePipeName = lifecyclePipeName ?? DefaultPipeName("Lifecycle", process.SessionId, development);
         _settingsPath = settingsPath ?? SettingsPath;
         _expectedServerExe = expectedServerExe;
         _writeFileOverride = writeFileOverride;
     }
+
+    internal static string DefaultPipeName(string service, int sessionId, bool development) =>
+        $"Atrium.{service}{(development ? ".Development" : "")}.{sessionId.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
 
     internal static bool TryParseDataDirArgument(string[] args, out string? dir, out bool specified)
     {
@@ -158,15 +167,23 @@ internal sealed partial class CoreClient : IDisposable
         return true;
     }
 
+    internal static string ResolveDataDirectory(string localAppData, string[] args, bool development)
+    {
+        if (development)
+        {
+            if (!TryParseDataDirArgument(args, out string? custom, out bool specified))
+                throw new ArgumentException("Invalid --data-dir argument; expected a fully qualified absolute path.", nameof(args));
+            if (specified && custom != null) return custom;
+        }
+        return Path.Combine(localAppData, development ? "AtriumDevelopment" : "Atrium");
+    }
+
     public static string DataDirectory
     {
         get
         {
-            string dir = Development
-                ? TryParseDataDirArgument(Environment.GetCommandLineArgs(), out string? custom, out bool specified)
-                    ? specified && custom != null ? custom : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Atrium")
-                    : throw new ArgumentException("Invalid --data-dir argument; expected a fully qualified absolute path.", "--data-dir")
-                : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Atrium");
+            string dir = ResolveDataDirectory(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                Environment.GetCommandLineArgs(), Development);
             Directory.CreateDirectory(dir);
             return dir;
         }
@@ -180,19 +197,12 @@ internal sealed partial class CoreClient : IDisposable
     private readonly byte[] _readBuffer = new byte[4096];
     private NamedPipeClientStream? _pipe;
     private bool _connectionLost;
-    internal static bool Development
-    {
-        get
-        {
 #if ATRIUM_DEVELOPMENT
-            return true;
+    internal static bool Development => true;
 #else
-            string? exe = CoreExe();
-            return Environment.GetCommandLineArgs().Contains("--development") ||
-                (exe != null && File.Exists(Path.Combine(Path.GetDirectoryName(exe)!, "development.txt")));
+    internal static bool Development { get; } = Environment.GetCommandLineArgs().Contains("--development") ||
+        (CoreExe() is string exe && File.Exists(Path.Combine(Path.GetDirectoryName(exe)!, "development.txt")));
 #endif
-        }
-    }
     public string? LastSaveWarning { get; private set; }
     public string? ConnectionError { get; private set; }
 
@@ -218,12 +228,24 @@ internal sealed partial class CoreClient : IDisposable
         bool dev = development ?? Development;
         var list = new List<string>();
         if (replace) list.Add("--replace");
-        if (dev && TryParseDataDirArgument(args ?? Environment.GetCommandLineArgs(), out string? custom, out bool specified) &&
-            specified && custom != null)
+        if (dev)
         {
-            list.Add("--development");
-            list.Add("--data-dir");
-            list.Add(custom);
+            if (!TryParseDataDirArgument(args ?? Environment.GetCommandLineArgs(), out string? custom, out bool specified))
+                throw new ArgumentException("Invalid --data-dir argument; expected a fully qualified absolute path.", nameof(args));
+            if (specified && custom != null)
+            {
+                list.Add("--development");
+                list.Add("--data-dir");
+                list.Add(custom);
+            }
+            else if (!runAsAdmin && !replace)
+            {
+                return new ProcessStartInfo(exe) { UseShellExecute = true, Arguments = "--development" };
+            }
+            else
+            {
+                list.Add("--development");
+            }
         }
         if (runAsAdmin)
             return new ProcessStartInfo(exe) { UseShellExecute = true, Verb = "runas", Arguments = string.Join(" ", list.Select(QuoteArg)) };
@@ -377,6 +399,22 @@ internal sealed partial class CoreClient : IDisposable
     }
 
     public Task<string?> PreviewAsync(BarSettings s) => Send("preview", s);
+
+    // The monitor capsule page's live values (native/core/settings_server.cpp "monitor-metrics").
+    // `active` keeps the core's sampler running while the page shows and lets it rest afterwards.
+    public async Task<Dictionary<string, double>?> TelemetryAsync(bool active)
+    {
+        var r = await RequestAsync(new JsonObject { ["op"] = "monitor-metrics", ["active"] = active });
+        if (r?["op"]?.GetValue<string>() != "ok" || r["metrics"] is not JsonObject metrics) return null;
+        var values = new Dictionary<string, double>(StringComparer.Ordinal);
+        foreach (var (key, node) in metrics)
+        {
+            if (node is JsonValue value && value.TryGetValue(out double number))
+                values[key] = number;
+        }
+
+        return values;
+    }
 
     private static CommitResult ConnectionLostCommitError() => new(CommitStatus.Error,
         Error: Loc.T("The connection to the core was lost; the save result is not confirmed. Reconnect and check the saved settings."));
@@ -561,7 +599,33 @@ internal sealed partial class CoreClient : IDisposable
         return r["op"]?.GetValue<string>() == "ok" ? null : r["message"]?.GetValue<string>() ?? "error";
     }
 
-    // Launchpad chooses apps for one of the settings' lists (pick-apps: "menubar", "stage", or "dock"); the choice
+    public async Task<string?> SetMonitorCapsuleAsync(bool visible)
+    {
+        var r = await RequestAsync(new JsonObject { ["op"] = "set-monitor-capsule", ["visible"] = visible });
+        if (r == null) return Loc.T("Atrium is not running");
+        return r["op"]?.GetValue<string>() == "ok" ? null : r["message"]?.GetValue<string>() ?? "error";
+    }
+
+    internal async Task<bool?> MonitorCapsuleTopmostAsync(bool? enabled = null)
+    {
+        var request = new JsonObject { ["op"] = "monitor-capsule-topmost" };
+        if (enabled.HasValue) request["enabled"] = enabled.Value;
+        var reply = await RequestAsync(request);
+        return reply?["op"]?.GetValue<string>() == "ok" ? reply["enabled"]?.GetValue<bool>() : null;
+    }
+
+    internal async Task<List<TrayApp>?> GetTrayAppsAsync()
+    {
+        var r = await RequestAsync(new JsonObject { ["op"] = "tray-apps" });
+        if (r?["op"]?.GetValue<string>() != "ok" || r["apps"] is not JsonArray apps) return null;
+        static string Text(JsonObject a, string key) => a[key] is JsonValue v && v.TryGetValue(out string? value) ? value ?? "" : "";
+        static PinnedApp Pin(JsonObject a) => new(Text(a, "name"), Text(a, "path"), Text(a, "args"), Text(a, "aumid"), TrayGuid: Text(a, "trayGuid"));
+        return [.. apps.OfType<JsonObject>().Select(a => new TrayApp(Pin(a), Text(a, "label"),
+            a["matchingPins"] is JsonArray matches ? [.. matches.OfType<JsonObject>().Select(Pin)] :
+            a["matchingPin"] is JsonObject p ? [Pin(p)] : []))];
+    }
+
+    // Launchpad chooses apps for one of the settings' lists (pick-apps: "menubar", "stage", "dock", or "tray"); the choice
     // takes the user's time, so it is asked for until there is one. Null: cancelled, or the core is gone.
     internal async Task<List<PickedApp>?> PickAppsAsync(string purpose)
     {
@@ -582,7 +646,7 @@ internal sealed partial class CoreClient : IDisposable
                 {
                     if (node is not JsonObject a) continue;
                     string Str(string k) => a[k] is JsonValue v && v.TryGetValue(out string? x) && x != null ? x : "";
-                    picked.Add(new PickedApp(Str("name"), Str("path"), Str("args"), Str("aumid"), Str("exe"), Str("stageEntry")));
+                    picked.Add(new PickedApp(Str("name"), Str("path"), Str("args"), Str("aumid"), Str("exe"), Str("stageEntry"), Str("trayGuid")));
                 }
                 return picked;
             }

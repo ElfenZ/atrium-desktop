@@ -461,13 +461,7 @@ bool HostedMatchesTier(const HostedEntry& h, const ExplorerEntry& e, int tier, b
     const bool sameExe = !h.exe.empty() && e.exe == h.exe;
     const bool compatExe = e.exe.empty() || h.exe.empty() || e.exe == h.exe;
     switch (tier) {
-    case 0: {
-        uint32_t ePid = 0;
-        uint64_t eHwnd = 0, eUid = 0, hHwnd = 0, hUid = 0;
-        const bool hwndUidMatch = compatExe && ParseExplorerUidKey(e.recordId, ePid, eHwnd, eUid) && ParseHostHwndKey(h.key, hHwnd, hUid) && eHwnd != 0 &&
-                                  hHwnd != 0 && eHwnd == hHwnd && eUid == hUid && (ePid == 0 || h.pid == 0 || ePid == h.pid);
-        return (compatExe && h.key.starts_with(L"guid:") && e.recordId == h.key) || (sameExe && !e.recordId.empty() && e.recordId == h.key) || hwndUidMatch;
-    }
+    case 0: return (compatExe && SameHostedRegistration(h.key, h.pid, e.recordId)) || (sameExe && !e.recordId.empty() && e.recordId == h.key);
     case 1: return sameExe && h.hasUid && uniqueUid && UidOf(e.recordId) == h.uid;
     case 2: return sameExe && !Key(Title(h.tip)).empty() && Key(Title(h.tip)) == Key(Title(e.tip));
     case 3: {
@@ -558,6 +552,17 @@ bool HostedSuppressesDuplicateExe(const std::vector<HostedEntry>& hosted, const 
     return std::ranges::any_of(hosted, [&](const HostedEntry& h) { return !h.exe.empty() && h.exe == exp.exe && h.pid == expPid; });
 }
 } // namespace
+
+bool SameHostedRegistration(std::wstring_view hostKey, uint32_t hostPid, std::wstring_view explorerId)
+{
+    if (hostKey.starts_with(L"guid:"))
+        return explorerId == hostKey;
+    uint32_t explorerPid = 0;
+    uint64_t explorerHwnd = 0, explorerUid = 0, hostHwnd = 0, hostUid = 0;
+    return ParseExplorerUidKey(explorerId, explorerPid, explorerHwnd, explorerUid) && ParseHostHwndKey(hostKey, hostHwnd, hostUid) && hostHwnd != 0 &&
+           explorerHwnd == hostHwnd && explorerUid == hostUid && (explorerPid == 0 || hostPid == 0 || explorerPid == hostPid);
+}
+
 std::wstring RepairMojibakeTip(const std::wstring& tip)
 {
     if (tip.empty() || std::ranges::all_of(tip, [](wchar_t ch) { return ch < 0x80; }))

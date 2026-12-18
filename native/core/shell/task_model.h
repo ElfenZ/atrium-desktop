@@ -71,7 +71,7 @@ public:
     void SetShowRunning(bool show);
     // A window flashed for attention (HSHELL_FLASH), also a hidden one (WeChat in the tray flashes
     // its window for a message); called on the UI thread, while that window is not in front.
-    void SetOnFlash(std::function<void(HWND)> onFlash);
+    void SetOnFlash(std::function<void(HWND, bool)> onFlash);
     void SetOnForeground(std::function<void(HWND)> onForeground);
 
     // Icon for an item at `sizePx` (square), cached per key and size. Never
@@ -178,6 +178,7 @@ struct TaskWinInfo {
 struct TaskPin {
     PinnedApp app;
     std::wstring key, target, exe, aumid;
+    std::wstring arguments; // effective launch arguments, including those read from a shortcut
     bool multipleWindows = false;
     bool specific = false;
     bool webApp = false;

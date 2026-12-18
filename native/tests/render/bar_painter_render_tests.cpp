@@ -8,6 +8,7 @@
 #include "render/ui_font.h"
 #include "settings.h"
 #include "status.h"
+#include "ui/monitor_capsule.h"
 
 #include <gtest/gtest.h>
 
@@ -294,6 +295,86 @@ protected:
     std::unique_ptr<BarPainter> painter_;
 };
 
+TEST_F(BarPainterRenderTest, MonitorCapsuleUsesOneInkAcrossMixedBackdrop)
+{
+    InitSurface(160, 32);
+    auto* d2d = surface_.d2d.get();
+    Surface window(GetModuleHandleW(nullptr), L"Atrium capsule rendering test", false, 0);
+    Canvas c(window, d2d, 1.f);
+    c.ink = {2, 1, 80, 32, {0, 1}};
+    c.inkDark = 0;
+    c.halo = false;
+    SetMonitorCapsuleInk(c, false);
+    d2d->SetTarget(surface_.target.get());
+    d2d->BeginDraw();
+    d2d->Clear(D2D1::ColorF(0, 0, 0, 0));
+    c.Text(L"Fan", D2D1::RectF(0, 0, 80, 32), 16, c.theme.text);
+    c.Text(L"Fan", D2D1::RectF(80, 0, 160, 32), 16, c.theme.text);
+    ASSERT_TRUE(SUCCEEDED(d2d->EndDraw()));
+    d2d->SetTarget(nullptr);
+    const auto image = ReadbackBgra(gpu_, surface_.texture.get());
+    EXPECT_GT(CountNonZeroAlpha(image, {0, 0, 80, 32}), 20);
+    EXPECT_GT(CountNonZeroAlpha(image, {80, 0, 160, 32}), 20);
+    int differingRgb = 0;
+    for (int y = 0; y < 32; ++y)
+        for (int x = 0; x < 80; ++x) {
+            const auto a = image.At(x, y), b = image.At(x + 80, y);
+            if (a.r != b.r || a.g != b.g || a.b != b.b)
+                ++differingRgb;
+        }
+    EXPECT_EQ(differingRgb, 0);
+}
+
+TEST_F(BarPainterRenderTest, MonitorCapsuleAlignsTextAcrossRows)
+{
+    InitSurface(240, 64);
+    auto* d2d = surface_.d2d.get();
+    Surface window(GetModuleHandleW(nullptr), L"Atrium capsule grid test", false, 0);
+    Canvas c(window, d2d, 1.f);
+    c.halo = false;
+    SetMonitorCapsuleInk(c, false);
+    constexpr float font = 16;
+    const auto measure = [&](const std::wstring& text) { return std::ceil(c.TextWidth(text, font, DWRITE_FONT_WEIGHT_MEDIUM)); };
+    const float valueWidth = MonitorReservedValueWidth(11, {}, L"auto", measure);
+    const MonitorCellWidths widths[]{{std::ceil(c.TextWidth(L"CPU", font)), valueWidth},
+                                     {std::ceil(c.TextWidth(L"RAM", font)), valueWidth},
+                                     {std::ceil(c.TextWidth(L"CPU°", font)), valueWidth}};
+    const auto grid = LayoutMonitorColumns(widths, MonitorRows{2, 2, 2, 1}, false, 5);
+    const auto& col = grid.columns[0];
+    const auto& next = grid.columns[1];
+    d2d->SetTarget(surface_.target.get());
+    d2d->BeginDraw();
+    d2d->Clear(D2D1::ColorF(0, 0, 0, 0));
+    DrawMonitorCell(c, col, 0, 32, font, false, L"CPU", L"90%", c.theme.text, c.theme.text);
+    DrawMonitorCell(c, next, 0, 32, font, false, L"RAM", L"80%", c.theme.text, c.theme.text);
+    // Same leading digit, different length: compare glyph origins without side-bearing differences.
+    DrawMonitorCell(c, col, 32, 32, font, false, L"CPU°", L"9%", c.theme.text, c.theme.text);
+    ASSERT_TRUE(SUCCEEDED(d2d->EndDraw()));
+    d2d->SetTarget(nullptr);
+    const auto image = ReadbackBgra(gpu_, surface_.texture.get());
+    const auto edges = [&](int top, float left, float right) {
+        int first = image.width, last = -1;
+        for (int y = top; y < top + 32; ++y)
+            for (int x = int(left); x < int(std::ceil(right)); ++x)
+                if (image.At(x, y).a) {
+                    first = std::min(first, x);
+                    last = std::max(last, x);
+                }
+        return std::pair{first, last};
+    };
+    const auto label = edges(0, col.left, col.labelRight);
+    const auto value = edges(0, col.valueLeft, col.right);
+    const auto nextLabel = edges(0, next.left, next.labelRight);
+    ASSERT_GE(label.second, label.first);
+    ASSERT_GE(value.second, value.first);
+    ASSERT_GE(nextLabel.second, nextLabel.first);
+    EXPECT_EQ(label.first, edges(32, col.left, col.labelRight).first);
+    EXPECT_EQ(value.first, edges(32, col.valueLeft, col.right).first);
+    EXPECT_GT(value.second, edges(32, col.valueLeft, col.right).second);
+    EXPECT_EQ(col.valueLeft - col.labelRight, 6);
+    EXPECT_GE(nextLabel.first - value.second - 1, 16);
+}
+
 TEST_F(BarPainterRenderTest, StatusInkWeightsControlsAndKeepsThePreviousChoiceNearTheThreshold)
 {
     BarScene scene;
@@ -488,6 +569,41 @@ TEST_F(BarPainterRenderTest, SlideThroughLargeEdgeMargin)
     EXPECT_GT(CountNonZeroAlpha(image, PixelRect{0, 74 + 14, kDefaultWidth, 74 + 45}), 0);
     AdvanceFrames(scene, 2000.0 + BarPainter::kSlideOutMs, 1, 16.0);
     EXPECT_FLOAT_EQ(painter_->Frame().shape.top, 74.f + 45.f);
+}
+
+TEST_F(BarPainterRenderTest, StatusGlyphsStayInTheirSlotsAtFourDpis)
+{
+    for (float scale : {1.0f, 1.25f, 1.5f, 2.0f}) {
+        SCOPED_TRACE(scale);
+        BarScene scene;
+        scene.scale = scale;
+        scene.windowW = 240.f * scale;
+        scene.windowH = 80.f * scale;
+        scene.bar = D2D1::RectF(12.f * scale, 10.f * scale, 228.f * scale, 70.f * scale);
+        scene.status = MakeSampleStatus();
+        scene.status.volume = 90;
+        scene.statusIcons = true;
+        scene.statusPitch = 50.f * scale;
+        SceneItem item;
+        item.key = L"#status";
+        item.plate = D2D1::RectF(47.f * scale, 17.f * scale, 193.f * scale, 63.f * scale);
+        item.icon = D2D1::RectF(item.plate.left, 25.f * scale, item.plate.right, 55.f * scale);
+        scene.extras.push_back(item);
+        InitSurface(int(scene.windowW), int(scene.windowH));
+        AdvanceFrames(scene, 1000.0, 45, 16.0);
+        const auto img = DrawSceneToImage(scene, Ink{0.0f, 0.0f}, L"", L"", L"status-glyphs", BarAnimation{}, true);
+        EXPECT_TRUE(img.AllPremultipliedValid());
+        const float halfGlyph = 13.f * scale; // 46-DIP plate x 0.54, plus pixel rounding
+        int glyphPixels = 0;
+        for (float centre : {70.f, 120.f, 170.f}) {
+            const auto zone =
+                ToPixelRect(D2D1::RectF(centre * scale - halfGlyph, 40.f * scale - halfGlyph, centre * scale + halfGlyph, 40.f * scale + halfGlyph));
+            const int pixels = CountNonZeroAlpha(img, zone);
+            EXPECT_GT(pixels, int(20.f * scale * scale));
+            glyphPixels += pixels;
+        }
+        EXPECT_EQ(glyphPixels, CountNonZeroAlpha(img, FullRect(img)));
+    }
 }
 
 TEST_F(BarPainterRenderTest, IconsAndScale2xHighDpi)

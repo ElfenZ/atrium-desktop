@@ -458,7 +458,7 @@ public sealed partial class MainWindow
         protected override bool IsOpen => M.CurrentSettings.ShowStatus;
         // As tall as three rows at least: the scene keeps its scale as modules come and go within them.
         protected override Size PopupSize => new(CW, TopH + CGap + ModulesHeight(Math.Max(3, RowCount)) + SliderH + CGap + SliderH);
-        protected override Vector2 Anchor => new((float)(Bar!.StatusX >= 0 ? Bar.StatusX + (Bar.P + Bar.StatusExtra) / 2 : BarRight), (float)PopupBottom);
+        protected override Vector2 Anchor => new((float)(Bar!.StatusX >= 0 ? Bar.StatusX + Bar.StatusW / 2 : BarRight), (float)PopupBottom);
 
         // The modules in motion: a module added grows out of its place, one taken away shrinks into it, the
         // others glide to their new places and the panel grows or shrinks with its rows (motion::kPop).

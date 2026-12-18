@@ -16,6 +16,8 @@
 // The render thread also draws the glass layer of Atrium's popups.
 #pragma once
 
+#include "ui/menu_input.h"
+
 #include "near_hover.h"
 #include "render/bar_painter.h"
 #include "render/capture_policy.h"
@@ -23,8 +25,10 @@
 #include "render/glass_panel.h"
 #include "settings.h"
 #include "shell/task_model.h"
+#include "shell/tray_target.h"
 #include "shell/displays.h"
 #include "shell/taskbar_audio.h"
+#include "shell/taskbar_icon_fit.h"
 #include "taskbar_volume_gesture.h"
 #include "design_tokens.h"
 #include "ui/menu_bar_appbar.h"
@@ -73,8 +77,8 @@ inline TaskReorderPlan PlanTaskbarReorder(bool wasPinned, int pinnedLeft, int to
 inline bool AreBarItemListsVisuallyEqual(const std::vector<TaskItem>& a, const std::vector<TaskItem>& b)
 {
     return std::ranges::equal(a, b, [](const TaskItem& lhs, const TaskItem& rhs) {
-        return lhs.key == rhs.key && lhs.windows.empty() == rhs.windows.empty() && lhs.active == rhs.active && lhs.attention == rhs.attention &&
-               lhs.badge == rhs.badge && lhs.iconVersion == rhs.iconVersion;
+        return lhs.key == rhs.key && lhs.pinned == rhs.pinned && lhs.pid == rhs.pid && lhs.windows.empty() == rhs.windows.empty() && lhs.active == rhs.active &&
+               lhs.attention == rhs.attention && lhs.badge == rhs.badge && lhs.iconVersion == rhs.iconVersion;
     });
 }
 
@@ -86,6 +90,7 @@ inline constexpr wchar_t kClockKey[] = L"#clock", kStartKey[] = L"#start", kNoti
 inline bool IsEntry(const std::wstring& key) { return !key.empty() && key[0] == L'#'; }
 
 struct Gpu;
+struct TrayIcon;
 class GlassRenderer;
 class Surface;
 
@@ -104,7 +109,10 @@ public:
 
     // UI thread only.
     void Apply(const Settings& s);
-    void SetItems(std::vector<TaskItem> items);
+    void SetItems(std::vector<TaskItem> items, bool badgesChanged = false);
+    void TrayChanged();
+    std::vector<tray::TargetKey> VisibleTrayTargets() const;
+    RECT TrayEntryRect() const; // empty when the tray chevron is not in the layout
     void Relayout();
     // Topology, resolution or work-area changed. A work area alone (Windows' taskbar shown or
     // hidden) keeps the renderer: rebuilding it leaves the glass without a backdrop for a while.
@@ -120,6 +128,7 @@ public:
     const std::wstring& DisplayOverride() const { return displayOverride_; }
     HMONITOR TaskMonitor() const { return filterTasks_ ? hmonitor_ : nullptr; }
     HMONITOR Monitor() const { return hmonitor_; }
+    void RestoreAppBarWorkArea(HMONITOR monitor, const RECT& bounds, RECT& work) const { appBar_.RestoreWorkArea(monitor, bounds, work); }
     // A window is about to fill the screen (a maximized one flying back out of Stage Manager's strip): the
     // bar goes now, with it, rather than show again for a moment once it lands. For `ms`, then as usual.
     void ExpectCover(UINT ms);
@@ -147,6 +156,7 @@ public:
     bool RevealOverGame();
     // Screen rectangle of an entry ("#start", "#notify", an app key); empty if not shown.
     RECT EntryRect(const std::wstring& key) const;
+    std::wstring TaskEntryKey(HWND window) const;
     // Screen rectangle of the glass shape.
     RECT BarRect() const;
     RECT WindowRect() const { return window_; }
@@ -193,12 +203,18 @@ public:
     std::function<void(POINT)> onStartMenu;         // right click on the Atrium logo
     std::function<void(RECT anchor)> onNotifyClick; // the notification bell
     std::function<void(RECT anchor)> onTrayClick;   // the tray entry (Atrium's tray panel)
+    std::function<std::vector<std::shared_ptr<const TrayIcon>>(const std::vector<PinnedApp>&)> resolveTrayPins;
+    std::function<void(const TrayIcon&, RECT cell, bool right, HWND fallbackWindow)> onTrayPinClick;
+    std::function<int(const TrayIcon&)> trayBadge;
     std::function<void()> onDesktopClick;           // the Show Desktop slot at the bar's right end
     std::function<void(RECT anchor)> onStatusClick; // the status icon (Wi-Fi, battery: the control centre)
     std::function<void()> onImeClick;               // the input method entry: Chinese/English, or the next language
     std::function<void(int notches)> onStatusWheel; // the wheel over the status icon (volume)
     // Launchpad (#launchpad), Spotlight (#spotlight), the now-playing entry (#music), and the folder stack (#stacks).
     std::function<void(const std::wstring& key, RECT anchor)> onExtraClick;
+    // The pointer enters or leaves one of the bar's own entries (the now-playing entry opens its
+    // card on a hover when nowPlayingOpenOnHover is on, DESIGN.md §13).
+    std::function<void(const std::wstring& key, bool hovered)> onEntryHover;
     // The now-playing entry, right of the status entry, while `shown` (a player has a session); its
     // bars move with `feed`; `tip` its tooltip (the track). Every call wakes the render thread.
     void SetMusic(std::shared_ptr<const MusicFeed> feed, bool shown, std::wstring tip);
@@ -237,7 +253,7 @@ private:
     static constexpr UINT_PTR kAudioFeedbackTimer = 9;
     static constexpr UINT WM_BAR_LAYOUT = WM_APP + 0x71; // defer DPI relayout until SetWindowPos returns
     static constexpr UINT_PTR kTooltipTimer = 1, kFileHoverTimer = 2, kGuardTimer = 3, kSlideTimer = 4, kPointerTimer = 5, kDisplayTimer = 6, kCoverTimer = 7,
-                              kNearTimer = 8, kRenderWatchTimer = 10, kAppBarRemoveTimer = 11, kTouchHoldTimer = 12;
+                              kNearTimer = 8, kRenderWatchTimer = 10, kAppBarRemoveTimer = 11, kTouchHoldTimer = 12, kTrayTaskTimer = 13;
     static constexpr UINT kGuardMs = 1000, kPointerMs = 50, kNearMs = 16, kNearIdleMs = 80, kCoverMs = 50, kRenderWatchMs = 1000, kTouchHoldMs = 550;
     static constexpr ULONGLONG kRenderHangMs = 3000; // a pass this late: the render thread is stuck (#364, #367's 5 s present)
     static constexpr UINT kTooltipDelayMs = UINT(design::kControlTooltipDelay), kPreviewSwapMs = 60, kFileHoverDelayMs = 600;
@@ -263,12 +279,7 @@ private:
         std::wstring key; // app key, L"#clock", or empty for the bar itself
         RECT rect{};
     };
-    struct CachedIcon {
-        uint64_t version = 0;
-        int px = 0;
-        uint64_t id = 0;
-        std::shared_ptr<const IconImage> image;
-    };
+    using CachedIcon = TaskbarIconEntry; // shell/taskbar_icon_fit.h: the fitted taskbar icon and its texture id
 
     enum class SessionEnd { Exit, Switch, Retry };
 
@@ -304,7 +315,9 @@ private:
     struct LayoutMetrics;
     HMONITOR ResolveRelayoutMonitor(MONITORINFO& mi);
     bool ResolveLayoutTarget(RelayoutTarget& out);
-    void FitAppStrip(LayoutMetrics& m, float scale, int screenW, int maxW, int rightPlates, int statusSlots);
+    void ComputeRightWidths(LayoutMetrics& m, BarEdge edge, float scale, int plate, int gap) const;
+    void FitAppStrip(LayoutMetrics& m, float scale, int screenW, int maxW, int total, int pinLimit) const;
+    void FitTrayTasks(LayoutMetrics& m, float scale, int screenW, int maxW);
     LayoutMetrics ComputeLayoutMetrics(const RelayoutTarget& target);
     BarScene InitLayoutScene(const RelayoutTarget& target, const LayoutMetrics& m) const;
     void ResolveTaskIcon(const TaskItem& t, int iconPx, std::map<std::wstring, CachedIcon>& keep, SceneItem& it);
@@ -328,8 +341,10 @@ private:
     bool ShowPreviewFor(const std::wstring& key); // the app's windows above its icon; false when it has none
     std::wstring TooltipText(const std::wstring& key) const;
     void ClickEntry(const std::wstring& key);
+    const TrayIcon* TrayPinAt(const std::wstring& key) const;
     // The right-hand group (Relayout): each entry from the bar's end leftwards, and the metrics they share.
     struct RightEntry {
+        const wchar_t* id;
         const wchar_t* key;
         int width;
         std::optional<Icon> symbol;
@@ -402,10 +417,16 @@ private:
     uint64_t nextIconId_ = 1;
     BarScene scene_;
     std::vector<Hit> hits_;
+    std::vector<std::shared_ptr<const TrayIcon>> trayPins_;
+    std::map<std::wstring, std::shared_ptr<const TrayIcon>> visibleTrayPins_;
+    std::map<std::wstring, HWND> visibleTrayTaskWindows_;
+    std::map<std::wstring, std::wstring> visibleTrayTaskEntries_;
+    std::map<std::wstring, ULONGLONG> mergedTrayTasks_;
     bool previewShown_ = false; // the hovered app's windows are previewed instead of its tooltip
     bool visible_ = true;
     bool tracking_ = false;
     std::wstring pressed_;
+    BarRightGesture rightGesture_;
     std::wstring touchPressed_;
     bool pressedLeft_ = false;
     POINT pressPt_{};

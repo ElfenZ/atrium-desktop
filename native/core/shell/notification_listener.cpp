@@ -2,8 +2,8 @@
 
 #include "log.h"
 #include "shell/messengers.h"
+#include "shell/notification_inbox.h"
 #include "shell/task_model.h"
-#include "../posted.h"
 #include "../win32_path.h"
 
 #include <knownfolders.h>
@@ -29,6 +29,11 @@ namespace atrium {
 
 namespace wun = winrt::Windows::UI::Notifications;
 namespace wunm = winrt::Windows::UI::Notifications::Management;
+
+struct NotificationListenerState : NotificationInbox {
+    NotificationListenerState(HWND notify, UINT msg, bool keep) : NotificationInbox(notify, msg), always(keep) {}
+    std::atomic<bool> always;
+};
 
 namespace {
 
@@ -151,12 +156,36 @@ struct PollOutcome {
     wunm::UserNotificationListenerAccessStatus accessStatus = wunm::UserNotificationListenerAccessStatus::Allowed;
 };
 
-PollOutcome PollOnce(const wunm::UserNotificationListener& listener, HWND notify, UINT msg, std::map<uint32_t, SeenToast>& seen, bool first, bool notifyAlways,
+auto ReadToasts(const wunm::UserNotificationListener& listener, const NotificationListenerState& state)
+{
+    constexpr DWORD kReadTimeoutMs = 5000;
+    auto completion = std::make_shared<WpnReadCompletion>();
+    if (!completion->Valid())
+        winrt::throw_last_error();
+    auto op = listener.GetNotificationsAsync(wun::NotificationKinds::Toast);
+    op.Completed([weak = std::weak_ptr(completion)](const auto&, auto) {
+        if (auto pending = weak.lock())
+            pending->Signal();
+    });
+    const DWORD wait = completion->Wait(state.StopEvent(), kReadTimeoutMs);
+    if (wait == WAIT_OBJECT_0 + 1)
+        return op.GetResults();
+    // Abandon the client-side operation; Cancel itself and completion after it
+    // are not bounded. A late callback cannot access the worker or deliver a result.
+    if (wait == WAIT_TIMEOUT)
+        Log(L"listener: Windows notification read timed out; discarding its result");
+    winrt::throw_hresult(HRESULT_FROM_WIN32(wait == WAIT_OBJECT_0 ? ERROR_CANCELLED : ERROR_TIMEOUT));
+}
+
+PollOutcome PollOnce(const wunm::UserNotificationListener& listener, NotificationListenerState& state, std::map<uint32_t, SeenToast>& seen, bool first,
                      std::vector<ForegroundApp>& recentForeground, int& posted)
 {
+    const bool notifyAlways = state.always.load(std::memory_order_relaxed);
     if (notifyAlways) // only kept cards need to know who was in front
         RecordForegroundApp(recentForeground, GetTickCount64());
-    auto list = listener.GetNotificationsAsync(wun::NotificationKinds::Toast).get();
+    auto list = ReadToasts(listener, state);
+    if (state.Stopped())
+        return {};
     if (list.Size() == 0) {
         const auto nowAccess = listener.GetAccessStatus();
         if (nowAccess != wunm::UserNotificationListenerAccessStatus::Allowed)
@@ -165,6 +194,8 @@ PollOutcome PollOnce(const wunm::UserNotificationListener& listener, HWND notify
     std::map<uint32_t, SeenToast> now;
     const auto clock = winrt::clock::now();
     for (const auto& un : list) {
+        if (state.Stopped())
+            return {};
         // Reading a toast's text parses its XML; only a toast that is new or recent
         // is hashed here because senders update live toasts in place soon after creation.
         auto old = seen.find(un.Id());
@@ -184,7 +215,7 @@ PollOutcome PollOnce(const wunm::UserNotificationListener& listener, HWND notify
         entry.app = n.app;
         entry.appId = n.appId;
         std::wstring app = n.app; // the UI thread owns the notice once posted
-        if (!PostOwned(notify, msg, 0, std::make_unique<Notice>(std::move(n))))
+        if (!state.Post(std::move(n)))
             continue;
         entry.posted = true;
         ++posted;
@@ -192,7 +223,7 @@ PollOutcome PollOnce(const wunm::UserNotificationListener& listener, HWND notify
             Log(L"listener: %s toast from %s (%d so far)", old == seen.end() ? L"new" : L"updated", app.c_str(), posted);
     }
     for (Notice& gone : DiffGoneToasts(seen, now, first, notifyAlways, [&](const SeenToast& t) { return SenderInFront(t, recentForeground); }))
-        PostOwned(notify, msg, 0, std::make_unique<Notice>(std::move(gone)));
+        state.Post(std::move(gone));
     const bool hasActive = std::ranges::any_of(now, [](const auto& kv) { return kv.second.posted; });
     seen = std::move(now);
     return {hasActive};
@@ -333,19 +364,13 @@ private:
 
 class ListenerRunner {
 public:
-    ListenerRunner(wunm::UserNotificationListener listener, HWND notify, UINT msg, UINT accessMsg, HANDLE wake, std::atomic<bool>& accessAllowed,
-                   const std::atomic<bool>& stop, const std::atomic<bool>& always)
+    ListenerRunner(wunm::UserNotificationListener listener, NotificationListenerState& state)
         : listener_(std::move(listener)),
-          notify_(notify),
-          msg_(msg),
-          accessMsg_(accessMsg),
-          wake_(wake),
-          accessAllowed_(accessAllowed),
-          stop_(stop),
-          always_(always),
+          state_(state),
           access_(listener_.GetAccessStatus())
     {
-        PublishAccess(access_ == wunm::UserNotificationListenerAccessStatus::Allowed);
+        if (state_.Stopped())
+            return;
         const bool initialWatch = access_ == wunm::UserNotificationListenerAccessStatus::Allowed && watcher_.Open();
         if (access_ != wunm::UserNotificationListenerAccessStatus::Allowed)
             Log(L"listener: access %s, not mirroring Windows notifications", AccessName(access_));
@@ -361,7 +386,7 @@ public:
 
     void Run()
     {
-        while (!stop_)
+        while (!state_.Stopped())
             Step();
     }
 
@@ -385,7 +410,7 @@ private:
             return;
         }
         CheckShmHeader(nowTick);
-        const bool dueFallback = first_ || (nowTick - lastPollAt_ >= fallbackMs);
+        const bool dueFallback = first_ || failures_ > 0 || (nowTick - lastPollAt_ >= fallbackMs);
         const bool dueDir = pendingPollAt_ != 0 && nowTick >= pendingPollAt_;
         if (dueFallback || dueDir) {
             ExecutePoll(dueDir && !dueFallback);
@@ -424,7 +449,6 @@ private:
             }
             if (access_ == wunm::UserNotificationListenerAccessStatus::Allowed) {
                 Log(L"listener: access Allowed");
-                PublishAccess(true);
                 first_ = true;
                 lastPollAt_ = 0;
                 if (watcher_.Open())
@@ -432,14 +456,13 @@ private:
                 return;
             }
         }
-        WaitForSingleObject(wake_, kWpnDeniedRetryMs);
+        WaitForSingleObject(state_.StopEvent(), kWpnDeniedRetryMs);
     }
 
     void HandleAccessLost(wunm::UserNotificationListenerAccessStatus nowAccess)
     {
         Log(L"listener: access %s", AccessName(nowAccess));
         access_ = nowAccess;
-        PublishAccess(false);
         lastAccessCheckAt_ = GetTickCount64();
         watcher_.Close();
         seen_.clear();
@@ -456,9 +479,13 @@ private:
         pendingPollAt_ = 0;
         try {
             const auto preShm = ReadWpnShmStamp(shmPath_);
+            if (state_.Stopped())
+                return;
             const auto preSig = ReadWpnToastSignature(dbPath_);
+            if (state_.Stopped())
+                return;
             if (!first_ && preSig && lastToastSig_ && *preSig == *lastToastSig_) {
-                if (always_.load(std::memory_order_relaxed))
+                if (state_.always.load(std::memory_order_relaxed))
                     RecordForegroundApp(recentForeground_, GetTickCount64());
                 const ULONGLONG nowTick = GetTickCount64();
                 if (!triggeredByDir && nowTick - lastAccessCheckAt_ >= kWpnIdleFallbackMs) {
@@ -480,7 +507,9 @@ private:
                 return;
             }
             const int before = posted_;
-            const PollOutcome outcome = PollOnce(listener_, notify_, msg_, seen_, first_, always_.load(std::memory_order_relaxed), recentForeground_, posted_);
+            if (state_.Stopped())
+                return;
+            const PollOutcome outcome = PollOnce(listener_, state_, seen_, first_, recentForeground_, posted_);
             if (outcome.accessLost) {
                 HandleAccessLost(outcome.accessStatus);
                 return;
@@ -501,10 +530,13 @@ private:
             lastAccessCheckAt_ = afterPoll;
             suppressDirUntil_ = afterPoll + kWpnSelfEchoMs;
         } catch (const winrt::hresult_error& e) {
+            if (state_.Stopped())
+                return;
             if (ShouldLogWpnFailure(++failures_))
                 Log(L"listener: read failed 0x%08X (%d in a row)", unsigned(e.code()), failures_);
             lastPollAt_ = GetTickCount64();
-            RecheckAccessAfterFailure();
+            if (e.code() != HRESULT_FROM_WIN32(ERROR_TIMEOUT))
+                RecheckAccessAfterFailure();
         }
     }
 
@@ -516,7 +548,6 @@ private:
                 return;
             Log(L"listener: access %s", AccessName(nowAccess));
             access_ = nowAccess;
-            PublishAccess(access_ == wunm::UserNotificationListenerAccessStatus::Allowed);
             lastAccessCheckAt_ = lastPollAt_;
             if (access_ != wunm::UserNotificationListenerAccessStatus::Allowed)
                 HandleAccessLost(nowAccess);
@@ -527,10 +558,10 @@ private:
     void WaitStep(DWORD waitMs)
     {
         if (!watcher_.Active() || !watcher_.Event()) {
-            WaitForSingleObject(wake_, waitMs);
+            WaitForSingleObject(state_.StopEvent(), waitMs);
             return;
         }
-        HANDLE handles[2] = {wake_, watcher_.Event()};
+        HANDLE handles[2] = {state_.StopEvent(), watcher_.Event()};
         if (WaitForMultipleObjects(2, handles, FALSE, waitMs) != WAIT_OBJECT_0 + 1)
             return;
         const WatchEvent ev = watcher_.ConsumeChanged();
@@ -542,21 +573,8 @@ private:
         pendingPollAt_ = WpnChangeDeadline(now, suppressDirUntil_, pendingPollAt_);
     }
 
-    void PublishAccess(bool allowed)
-    {
-        accessAllowed_.store(allowed, std::memory_order_release);
-        if (accessMsg_ && notify_)
-            PostMessageW(notify_, accessMsg_, allowed ? 1 : 0, 0);
-    }
-
     wunm::UserNotificationListener listener_;
-    HWND notify_;
-    UINT msg_;
-    UINT accessMsg_;
-    HANDLE wake_;
-    std::atomic<bool>& accessAllowed_;
-    const std::atomic<bool>& stop_;
-    const std::atomic<bool>& always_;
+    NotificationListenerState& state_;
     wunm::UserNotificationListenerAccessStatus access_;
     WpnDirWatcher watcher_;
     std::wstring dbPath_;
@@ -667,32 +685,35 @@ std::vector<Notice> DiffGoneToasts(const std::map<uint32_t, SeenToast>& seen, co
     return out;
 }
 
-NotificationListener::NotificationListener(HWND notify, UINT msg, UINT accessMsg)
-    : notify_(notify),
-      msg_(msg),
-      accessMsg_(accessMsg),
-      wake_(CreateEventW(nullptr, TRUE, FALSE, nullptr))
-{
-    thread_ = std::thread([this] { Run(); });
-}
+namespace {
 
-NotificationListener::~NotificationListener()
+void RunNotificationWorker(NotificationListenerState& state)
 {
-    stop_ = true;
-    SetEvent(wake_);
-    thread_.join();
-    CloseHandle(wake_);
-}
-
-void NotificationListener::Run()
-{
-    winrt::init_apartment(winrt::apartment_type::multi_threaded);
+    bool apartment = false;
     try {
-        ListenerRunner(wunm::UserNotificationListener::Current(), notify_, msg_, accessMsg_, wake_, accessAllowed_, stop_, always_).Run();
+        winrt::init_apartment(winrt::apartment_type::multi_threaded);
+        apartment = true;
+        if (!state.Stopped())
+            ListenerRunner(wunm::UserNotificationListener::Current(), state).Run();
     } catch (const winrt::hresult_error& e) {
-        Log(L"listener: unavailable 0x%08X", unsigned(e.code()));
+        if (!state.Stopped())
+            Log(L"listener: unavailable 0x%08X", unsigned(e.code()));
     }
-    winrt::uninit_apartment();
+    if (apartment)
+        winrt::uninit_apartment();
 }
+
+} // namespace
+
+NotificationListener::NotificationListener(HWND notify, UINT msg, bool always) : state_(std::make_shared<NotificationListenerState>(notify, msg, always))
+{
+    if (!StartNotificationWorker(state_, RunNotificationWorker))
+        Log(L"listener: could not allocate worker events");
+}
+
+NotificationListener::~NotificationListener() { state_->Stop(); }
+
+void NotificationListener::SetAlways(bool on) { state_->always.store(on, std::memory_order_relaxed); }
+std::vector<Notice> NotificationListener::TakeNotices() { return state_->Take(); }
 
 } // namespace atrium

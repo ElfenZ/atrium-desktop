@@ -4,6 +4,7 @@
 
 #include "log.h"
 #include "render/ui_font.h"
+#include "shell/keyboard_hook.h"
 
 #include <windowsx.h>
 
@@ -98,7 +99,8 @@ RECT GlassMenu::ComputeRect(POINT at, MenuPlace place, D2D1_SIZE_F size, float s
     return RECT{x, y, x + w, y + h};
 }
 
-void GlassMenu::Open(std::vector<MenuEntry> entries, POINT at, MenuPlace place, std::function<void(int)> onPick, std::function<void()> onClosed)
+void GlassMenu::Open(std::vector<MenuEntry> entries, POINT at, MenuPlace place, std::function<void(int)> onPick, std::function<void()> onClosed,
+                     const wchar_t* target)
 {
     ++sessionGen_;
     if (surface_.Visible()) {
@@ -121,6 +123,8 @@ void GlassMenu::Open(std::vector<MenuEntry> entries, POINT at, MenuPlace place, 
     anchor_ = at;
     place_ = place;
     hover_ = pressed_ = -1;
+    pressedButton_ = MenuButton::None;
+    target_ = target;
     states_.Clear();
     icons_ = std::ranges::any_of(entries_, [](const MenuEntry& e) { return !e.icon.Empty(); });
     checks_ = std::ranges::any_of(entries_, [](const MenuEntry& e) { return e.checked; });
@@ -186,8 +190,8 @@ void GlassMenu::Pick(int index)
     auto closed = std::move(onClosed_);
     onPick_ = nullptr;
     onClosed_ = nullptr;
+    Log(L"menu: picked %d target=%s", id, target_);
     surface_.Hide();
-    Log(L"menu: picked %d", id);
     if (pick)
         pick(id);
     if (closed)
@@ -306,15 +310,22 @@ bool GlassMenu::Message(UINT m, WPARAM w, LPARAM l, LRESULT& result)
         surface_.Invalidate();
         return true;
     case WM_LBUTTONDOWN:
+    case WM_LBUTTONDBLCLK:
     case WM_RBUTTONDOWN:
+    case WM_RBUTTONDBLCLK:
+        if (GetMessageExtraInfo() == kAtriumSyntheticKey)
+            return true;
         pressed_ = RowAt(pt);
+        pressedButton_ = m == WM_LBUTTONDOWN || m == WM_LBUTTONDBLCLK ? MenuButton::Left : MenuButton::Right;
         surface_.Invalidate();
         return true;
     case WM_LBUTTONUP:
     case WM_RBUTTONUP: {
-        int h = RowAt(pt);
-        bool same = h >= 0 && h == pressed_;
+        const int h = RowAt(pt);
+        const bool same = MenuMousePick(pressed_, h, pressedButton_, m == WM_LBUTTONUP ? MenuButton::Left : MenuButton::Right,
+                                        GetMessageExtraInfo() == kAtriumSyntheticKey, h >= 0 && entries_[size_t(h)].primaryOnly);
         pressed_ = -1;
+        pressedButton_ = MenuButton::None;
         surface_.Invalidate();
         if (same)
             Pick(h);

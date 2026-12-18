@@ -1,4 +1,5 @@
 #include "ui/tray_panel.h"
+#include "ui/tray_tooltip.h"
 #include "design_tokens.h"
 
 #include "clock.h"
@@ -22,7 +23,7 @@ namespace atrium {
 
 namespace {
 
-constexpr float kCell = 40, kIcon = 20, kAir = (kCell - kIcon) / 2;
+constexpr float kCell = 40, kDockCell = 36, kIcon = 20;
 constexpr float kSplit = design::kSpaceM, kFooterH = design::kControlButtonHeightSmall;
 constexpr double kStageMs = 240, kStaggerMs = 14, kRippleMs = 520;
 constexpr UINT_PTR kRefreshTimer = 0x5452415A, kTipTimer = 0x5A15, kHoverTimer = 0x5A17, kClickTimer = 0x5A11;
@@ -72,8 +73,7 @@ TrayPanel::TrayPanel(HINSTANCE instance, TrayModel& model) : surface_(instance, 
     tip_->SetGlassless(true);
     tip_->SetRadius(design::kControlTooltipHeight / 2);
     tip_->paint = [this](Canvas& c) { kit::Tooltip(c, Theme::For(tipLight_), D2D1::RectF(0, 0, tipSize_.width, tipSize_.height), tipText_); };
-    wchar_t privacy[8] = {};
-    private_ = GetEnvironmentVariableW(L"ATRIUM_PRIVACY", privacy, 8) && privacy[0] == L'1';
+    private_ = TrayPrivacyEnabled();
 }
 
 TrayPanel::~TrayPanel()
@@ -94,22 +94,27 @@ int TrayPanel::Cols() const
 {
     if (columns_)
         return columns_;
-    const int n = int(icons_.size()), rows = std::max(1, (n + 5) / 6);
+    const int n = int(icons_.size());
+    if (dockSlots_.owner)
+        return std::clamp(n, 4, 7);
+    const int rows = std::max(1, (n + 5) / 6);
     return std::clamp((n + rows - 1) / rows, 4, 6);
 }
+
+float TrayPanel::CellSize() const { return dockSlots_.owner ? kDockCell : kCell; }
 
 D2D1_SIZE_F TrayPanel::Size() const
 {
     int cols = Cols(), rows = std::max(1, int((icons_.size() + size_t(cols) - 1) / size_t(cols)));
-    const float m = Margin();
-    return D2D1::SizeF(2 * (m - kAir) + float(cols) * kCell, (m - kAir) + float(rows) * kCell - kAir + 2 * kSplit + kFooterH + m);
+    const float m = Margin(), cell = CellSize(), air = (cell - kIcon) / 2;
+    return D2D1::SizeF(2 * (m - air) + float(cols) * cell, (m - air) + float(rows) * cell - air + 2 * kSplit + kFooterH + m);
 }
 
 D2D1_RECT_F TrayPanel::CellRect(size_t i) const
 {
     const size_t cols = size_t(Cols()), row = i / cols;
-    const float pad = Margin() - kAir;
-    return D2D1::RectF(pad + float(i % cols) * kCell, pad + float(row) * kCell, pad + float(i % cols + 1) * kCell, pad + float(row + 1) * kCell);
+    const float cell = CellSize(), pad = Margin() - (cell - kIcon) / 2;
+    return D2D1::RectF(pad + float(i % cols) * cell, pad + float(row) * cell, pad + float(i % cols + 1) * cell, pad + float(row + 1) * cell);
 }
 
 void TrayPanel::Place()
@@ -121,12 +126,14 @@ void TrayPanel::Place()
         surface_.Show(r, true, PopupOrigin(bar_, r, anchor_));
 }
 
-void TrayPanel::Open(RECT anchor, RECT bar, HWND previous)
+void TrayPanel::Open(RECT anchor, RECT bar, HWND previous, uint64_t dockBarId, std::vector<tray::TargetKey> kept)
 {
     yieldedTopmost_ = false, hoverSettle_ = false, reflowOnRefresh_ = true;
     EndPopupSession();
     previous_ = previous, anchor_ = anchor, bar_ = bar;
-    icons_ = model_.Icons(), columns_ = 0, columns_ = Cols();
+    dockSlots_ = {dockBarId, std::move(kept)};
+    dockRefreshPending_ = false;
+    icons_ = PanelIcons(), columns_ = 0, columns_ = Cols();
     hover_.clear(), pressed_.clear(), states_.Clear(), openedMs_ = ClockMs();
     model_.Refresh();
     model_.SetHostPlaces(anchor);
@@ -160,15 +167,44 @@ void TrayPanel::Close()
     lastClosed_ = GetTickCount64();
 }
 
+void TrayPanel::SyncDockOverflow(uint64_t dockBarId, RECT anchor, RECT bar, std::vector<tray::TargetKey> kept)
+{
+    if (!IsDockOverflowFor(dockBarId))
+        return;
+    if (IsRectEmpty(&anchor)) {
+        Close();
+        return;
+    }
+    const bool targetsChanged = dockSlots_.Update(dockBarId, std::move(kept));
+    if (!targetsChanged && EqualRect(&anchor, &anchor_) && EqualRect(&bar, &bar_))
+        return;
+    anchor_ = anchor;
+    bar_ = bar;
+    Refresh();
+}
+
+std::vector<TrayIcon> TrayPanel::PanelIcons() const
+{
+    auto icons = model_.Icons();
+    if (dockSlots_.owner)
+        std::erase_if(icons, [&](const TrayIcon& icon) { return dockSlots_.Hides(icon.Target()); });
+    return icons;
+}
+
 void TrayPanel::Refresh()
 {
-    if (!surface_.Visible() || !pressed_.empty())
+    if (!surface_.Visible())
         return;
+    if (!pressed_.empty()) {
+        dockRefreshPending_ = dockSlots_.owner != 0;
+        return;
+    }
+    dockRefreshPending_ = false;
     const bool hadIconHover = hover_.starts_with(L"icon:"), hadTip = !tipFor_.empty();
     const auto hoverIdx = IconIndex(hover_), tipIdx = IconIndex(tipFor_);
     const auto hoverTarget = hoverIdx && *hoverIdx < icons_.size() ? std::optional(icons_[*hoverIdx].Target()) : std::nullopt;
     const auto tipTarget = tipIdx && *tipIdx < icons_.size() ? std::optional(icons_[*tipIdx].Target()) : std::nullopt;
-    auto fresh = model_.Icons();
+    auto fresh = PanelIcons();
     std::vector<tray::TargetKey> oldKeys, freshKeys;
     for (const auto& icon : icons_)
         oldKeys.push_back(icon.Target());
@@ -428,13 +464,13 @@ void TrayPanel::Paint(Canvas& c)
 {
     const Theme& t = c.theme;
     const D2D1_SIZE_F size = Size();
-    const float w = size.width, h = size.height, m = Margin(), gridTop = m - kAir, footTop = h - m - kFooterH, divider = footTop - kSplit;
+    const float w = size.width, h = size.height, m = Margin(), gridTop = m - (CellSize() - kIcon) / 2, footTop = h - m - kFooterH, divider = footTop - kSplit;
     hits_.clear();
     if (c.panel)
         c.Fill(D2D1::RectF(0, 0, w, h), radius_, t.panel);
     tipLight_ = t.light;
     if (icons_.empty()) {
-        const D2D1_RECT_F box = D2D1::RectF(m, gridTop, w - m, gridTop + kCell);
+        const D2D1_RECT_F box = D2D1::RectF(m, gridTop, w - m, gridTop + CellSize());
         if (!model_.Loaded())
             kit::ActivityLabel(c, t, box, Tr(L"Reading…"), openedMs_);
         else
@@ -474,7 +510,7 @@ void TrayPanel::Activate(const std::wstring& id, bool right)
     ActivateIcon(pressedIcon_.value_or(icons_[*idx]), CellScreenRect(*idx), right);
 }
 
-void TrayPanel::ActivateIcon(const TrayIcon& selected, RECT cell, bool right)
+void TrayPanel::ActivateIcon(const TrayIcon& selected, RECT cell, bool right, HWND fallbackWindow)
 {
     if (!surface_.Visible())
         previous_ = GetForegroundWindow(); // from the menu bar: focus comes back to the app in front
@@ -488,14 +524,17 @@ void TrayPanel::ActivateIcon(const TrayIcon& selected, RECT cell, bool right)
         StartMenuSession(selected), model_.Click(selected, true, cell);
         return;
     }
+    if (onIconActivate)
+        onIconActivate(selected);
     EndPopupSession();
-    const bool second = lastClick_ && tray::SameGestureTarget(lastClick_->Target(), selected.Target()) &&
-                        GetTickCount64() - lastWhen_ <= GetDoubleClickTime() && std::abs(at.x - lastAt_.x) <= GetSystemMetrics(SM_CXDOUBLECLK) / 2 &&
-                        std::abs(at.y - lastAt_.y) <= GetSystemMetrics(SM_CYDOUBLECLK) / 2;
+    const bool second =
+        lastClick_ && (!(lastClick_->strictPinnedClick || selected.strictPinnedClick) || lastClick_->hostedRegistration == selected.hostedRegistration) &&
+        tray::SameGestureTarget(lastClick_->Target(), selected.Target()) && GetTickCount64() - lastWhen_ <= GetDoubleClickTime() &&
+        std::abs(at.x - lastAt_.x) <= GetSystemMetrics(SM_CXDOUBLECLK) / 2 && std::abs(at.y - lastAt_.y) <= GetSystemMetrics(SM_CYDOUBLECLK) / 2;
     if (second) {
         model_.DoubleClick(selected, true, cell), lastClick_.reset(), Close();
     } else {
-        model_.Click(selected, false, cell);
+        model_.Click(selected, false, cell, fallbackWindow);
         lastClick_ = selected, lastAt_ = at, lastWhen_ = GetTickCount64();
         SetTimer(surface_.Hwnd(), kClickTimer, GetDoubleClickTime(), nullptr);
     }
@@ -545,6 +584,8 @@ void TrayPanel::OnMouseUpMessage(UINT m, POINT pt)
     if (same)
         Activate(h, m == WM_RBUTTONUP);
     pressedIcon_.reset();
+    if (dockRefreshPending_)
+        Refresh();
 }
 
 bool TrayPanel::Message(UINT m, WPARAM w, LPARAM l, LRESULT& result)
@@ -579,7 +620,10 @@ bool TrayPanel::Message(UINT m, WPARAM w, LPARAM l, LRESULT& result)
         tracking_ = false, HideTip();
         if (!pressed_.empty())
             pressed_.clear(), surface_.Invalidate();
-        return LeaveHover(), true;
+        LeaveHover();
+        if (dockRefreshPending_)
+            Refresh();
+        return true;
     case WM_LBUTTONDOWN:
     case WM_RBUTTONDOWN: return OnMouseDownMessage(pt), true;
     case WM_LBUTTONUP:

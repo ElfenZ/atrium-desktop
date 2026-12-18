@@ -5,7 +5,9 @@
 #include "shell/pipe_io.h"
 #include "shell/process_integrity.h"
 #include "shell/logon_task.h"
+#include "shell/tray_model.h"
 #include "ui/desktop_widgets.h"
+#include "ui/tray_tooltip.h"
 #include "utf8_util.h"
 
 #include <winrt/Windows.Data.Json.h>
@@ -81,15 +83,10 @@ struct ScopedEvent {
 
 } // namespace
 
-std::wstring SettingsPipeName()
-{
-    DWORD session = 0;
-    ProcessIdToSessionId(GetCurrentProcessId(), &session);
-    return L"\\\\.\\pipe\\Atrium.Core." + std::to_wstring(session);
-}
+std::wstring SettingsPipeName() { return CoreSessionPipeName(L"Core", IsDevelopmentBuild()); }
 
 SettingsServer::SettingsServer(HWND host, const Settings& saved, std::wstring pipeName, std::wstring settingsPath,
-                               std::function<void(bool)> onAutoUpdateCommitted)
+                               std::function<void(bool)> onAutoUpdateCommitted, const TrayModel* tray)
     : host_(host),
       pipeName_(pipeName.empty() ? SettingsPipeName() : std::move(pipeName)),
       settingsPath_(std::move(settingsPath)),
@@ -97,6 +94,7 @@ SettingsServer::SettingsServer(HWND host, const Settings& saved, std::wstring pi
       saved_(saved),
       current_(saved),
       onAutoUpdateCommitted_(std::move(onAutoUpdateCommitted)),
+      tray_(tray),
       quit_(CreateEventW(nullptr, TRUE, FALSE, nullptr))
 {
     thread_ = std::thread([this] { Run(); });
@@ -285,7 +283,10 @@ std::optional<std::string> SettingsServer::HandlePick(const std::wstring& op, co
         if (!host_)
             return Reply(L"error", L"no host window");
         const std::wstring target(o.GetNamedString(L"for", L""));
-        const PickPurpose purpose = target == L"stage" ? PickPurpose::Stage : target == L"dock" ? PickPurpose::Dock : PickPurpose::MenuBar;
+        const PickPurpose purpose = target == L"stage" ? PickPurpose::Stage :
+                                    target == L"dock"  ? PickPurpose::Dock :
+                                    target == L"tray"  ? PickPurpose::Tray :
+                                                         PickPurpose::MenuBar;
         uint64_t id = 0;
         {
             std::lock_guard g(pickLock_);
@@ -315,6 +316,91 @@ std::optional<std::string> SettingsServer::HandlePick(const std::wstring& op, co
     return std::nullopt;
 }
 
+std::string SettingsServer::TrayApps()
+{
+    json::JsonArray apps;
+    if (tray_) {
+        const auto icons = tray_->Icons();
+        const auto ownPid = GetCurrentProcessId();
+        const bool privacy = TrayPrivacyEnabled();
+        const auto pins = Current().trayPins;
+        auto pinJson = [](const PinnedApp& pin) {
+            json::JsonObject item;
+            item.SetNamedValue(L"name", json::JsonValue::CreateStringValue(pin.name));
+            item.SetNamedValue(L"path", json::JsonValue::CreateStringValue(pin.path));
+            item.SetNamedValue(L"args", json::JsonValue::CreateStringValue(pin.args));
+            item.SetNamedValue(L"aumid", json::JsonValue::CreateStringValue(pin.aumid));
+            if (!pin.trayGuid.empty())
+                item.SetNamedValue(L"trayGuid", json::JsonValue::CreateStringValue(pin.trayGuid));
+            return item;
+        };
+        std::map<const TrayIcon*, std::vector<const PinnedApp*>> pinned;
+        for (const auto& pin : pins)
+            if (const auto* icon = tray_detail::SelectTrayPin(icons, tray_detail::ResolveTrayPinIdentity(detail::ResolveTaskPin(pin)), ownPid))
+                pinned[icon].push_back(&pin);
+        for (const auto& icon : icons) {
+            const auto pin = tray_detail::TrayPinForIcon(icons, icon, ownPid);
+            if (!pin)
+                continue;
+            auto item = pinJson(*pin);
+            if (!privacy && !icon.tip.empty())
+                item.SetNamedValue(L"label", json::JsonValue::CreateStringValue(TrayModel::Title(icon.tip)));
+            if (const auto match = pinned.find(&icon); match != pinned.end()) {
+                json::JsonArray matching;
+                for (const auto* alias : match->second)
+                    matching.Append(pinJson(*alias));
+                item.SetNamedValue(L"matchingPin", matching.GetAt(0));
+                item.SetNamedValue(L"matchingPins", matching);
+            }
+            apps.Append(item);
+        }
+    }
+    json::JsonObject r;
+    r.SetNamedValue(L"op", json::JsonValue::CreateStringValue(L"ok"));
+    r.SetNamedValue(L"apps", apps);
+    return WideToUtf8(std::wstring(r.Stringify()));
+}
+
+std::string SettingsServer::MonitorMetrics(bool active)
+{
+    // The telemetry sampler lives on the UI thread: ask the host window there for its last sample.
+    MonitorLiveSnapshot live{};
+    DWORD_PTR result = 0;
+    if (host_ && SendMessageTimeoutW(host_, WM_ATRIUM_MONITOR_LIVE, WPARAM(active ? 1 : 0), LPARAM(&live), SMTO_ABORTIFHUNG, 1500, &result) && live.answered) {
+        json::JsonObject metrics;
+        auto put = [&](const wchar_t* id, std::optional<double> value) {
+            if (value)
+                metrics.SetNamedValue(id, json::JsonValue::CreateNumberValue(*value));
+        };
+        auto number = [](std::optional<int> value) -> std::optional<double> { return value ? std::optional<double>(double(*value)) : std::nullopt; };
+        put(L"cpuTemp", live.cpuTemperatureCelsius);
+        put(L"gpuTemp", live.gpuTemperatureCelsius ? live.gpuTemperatureCelsius : live.nvidiaTemperatureCelsius);
+        put(L"cpuFan", live.cpuFanRpm);
+        put(L"gpuFan", live.gpuFanRpm ? live.gpuFanRpm : number(live.nvidiaFanPercent));
+        put(L"middleFan", live.middleFanRpm);
+        put(L"cpuPower", live.packageWatts);
+        put(L"gpuPower", live.gpuWatts ? live.gpuWatts : live.nvidiaWatts);
+        put(L"diskRead", live.diskReadBytesPerSecond);
+        put(L"diskWrite", live.diskWriteBytesPerSecond);
+        put(L"gpuDedicated", live.gpuDedicatedBytes);
+        put(L"gpuShared", live.gpuSharedBytes);
+        put(L"cpuLoad", number(live.cpuPercent));
+        put(L"cpuFrequency", live.cpuGHz);
+        put(L"ramLoad", number(live.ramPercent));
+        put(L"gpuLoad", number(live.gpuPercent));
+        put(L"netDown", live.netDownBytesPerSecond);
+        put(L"netUp", live.netUpBytesPerSecond);
+        json::JsonObject r;
+        r.SetNamedValue(L"op", json::JsonValue::CreateStringValue(L"ok"));
+        r.SetNamedValue(L"metrics", metrics);
+        return WideToUtf8(std::wstring(r.Stringify()));
+    }
+    json::JsonObject r;
+    r.SetNamedValue(L"op", json::JsonValue::CreateStringValue(L"ok"));
+    r.SetNamedValue(L"metrics", json::JsonObject{});
+    return WideToUtf8(std::wstring(r.Stringify()));
+}
+
 std::string SettingsServer::Handle(const std::string& request)
 {
     json::JsonObject o{nullptr};
@@ -322,6 +408,24 @@ std::string SettingsServer::Handle(const std::string& request)
         return Reply(L"error", L"malformed request");
     std::wstring op(o.GetNamedString(L"op", L""));
 
+    if (op == L"set-monitor-capsule") {
+        if (!host_ || !o.HasKey(L"visible") || o.GetNamedValue(L"visible").ValueType() != json::JsonValueType::Boolean)
+            return Reply(L"error", L"invalid capsule visibility request");
+        DWORD_PTR changed = 0;
+        SendMessageTimeoutW(host_, WM_ATRIUM_SET_CAPSULE, WPARAM(o.GetNamedBoolean(L"visible")), 0, SMTO_ABORTIFHUNG, 3000, &changed);
+        return changed ? Reply(L"ok") : Reply(L"error", L"could not change capsule visibility");
+    }
+    if (op == L"monitor-capsule-topmost") {
+        if (!host_ || (o.HasKey(L"enabled") && o.GetNamedValue(L"enabled").ValueType() != json::JsonValueType::Boolean))
+            return Reply(L"error", L"invalid capsule topmost request");
+        constexpr LPARAM read = 1, write = 2;
+        DWORD_PTR state = 0;
+        SendMessageTimeoutW(host_, WM_ATRIUM_SET_CAPSULE, WPARAM(o.GetNamedBoolean(L"enabled", false)), o.HasKey(L"enabled") ? write : read,
+                            SMTO_ABORTIFHUNG, 3000, &state);
+        if (!state)
+            return Reply(L"error", L"could not access capsule placement");
+        return state == 2 ? R"({"op":"ok","enabled":true})" : R"({"op":"ok","enabled":false})";
+    }
     if (op == L"add-widget") {
         // Not a settings change (no txn_: the UI thread may be waiting for it in Modify).
         if (!host_)
@@ -334,6 +438,14 @@ std::string SettingsServer::Handle(const std::string& request)
         DWORD_PTR added = 0;
         SendMessageTimeoutW(host_, WM_ATRIUM_ADD_WIDGET, WPARAM(widgetKind), LPARAM(widgetSize), SMTO_ABORTIFHUNG, 3000, &added);
         return added ? Reply(L"ok") : Reply(L"error", L"no room for another widget");
+    }
+    if (op == L"tray-apps")
+        return TrayApps();
+    if (op == L"monitor-metrics") {
+        bool active = true;
+        if (o.HasKey(L"active") && o.GetNamedValue(L"active").ValueType() == json::JsonValueType::Boolean)
+            active = o.GetNamedBoolean(L"active");
+        return MonitorMetrics(active);
     }
     if (std::optional<std::string> reply = HandlePick(op, o))
         return *reply;
@@ -379,6 +491,18 @@ std::string SettingsServer::Handle(const std::string& request)
         Settings next;
         if (!Settings::FromJson(std::wstring(o.GetNamedObject(L"settings").Stringify()), current, next))
             return Reply(L"error", L"invalid settings");
+        if (tray_ && next.trayPins.size() > 1) {
+            const auto icons = tray_->Icons();
+            const auto resolve = [&](const PinnedApp& pin) {
+                return tray_detail::SelectTrayPin(icons, tray_detail::ResolveTrayPinIdentity(detail::ResolveTaskPin(pin)), GetCurrentProcessId());
+            };
+            DeduplicateTrayPins(next.trayPins, [&](const PinnedApp& a, const PinnedApp& b) {
+                if (SameTrayPin(a, b))
+                    return true;
+                const auto* target = resolve(a);
+                return target && target == resolve(b);
+            });
+        }
         if (op == L"commit") {
             if (!MatchesExpected(o, instanceId_, revision))
                 return ConflictReply(instanceId_, revision, saved, current);

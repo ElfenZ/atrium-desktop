@@ -49,6 +49,10 @@ public sealed partial class MainWindow : Window, IDisposable
             s => s.IconSize, (s, v) => s.IconSize = v, false),
         new("dock", Loc.T("Icon spacing"), 2, 40, 1, "px",
             s => s.IconSpacing, (s, v) => s.IconSpacing = v, false),
+        new("dock", Loc.T("Status spacing"), 0, 40, 1, "px",
+            s => s.StatusSpacing, (s, v) => s.StatusSpacing = v, false),
+        new("dock", Loc.T("Group spacing"), 0, 40, 1, "px",
+            s => s.GroupSpacing, (s, v) => s.GroupSpacing = v, false),
         new("width", Loc.T("Fixed width"), 300, 4000, 10, "px",
             s => s.Width, (s, v) => s.Width = v, false),
         new("dock", Loc.T("Edge spacing"), 0, 200, 1, "px",
@@ -153,7 +157,7 @@ public sealed partial class MainWindow : Window, IDisposable
         VisibilityChanged += OnWindowVisibilityChanged;
         _updateMessage = (handle, message, wparam, lparam, id, data) =>
         {
-            if (message == App.OpenPageMessage) { if (wparam.ToUInt64() < (ulong)_mains.Length) SelectPage((int)wparam.ToUInt64()); return IntPtr.Zero; }
+            if (message == App.OpenPageMessage) { if (wparam.ToUInt64() <= App.MonitorCapsuleLink) SelectPage((int)wparam.ToUInt64()); return IntPtr.Zero; }
             if (message == App.CloseForUninstallMessage) { _client.Dispose(); Close(); return IntPtr.Zero; }
             if (message == 0x02E0) UpdateWindowMinimumSize((uint)(wparam.ToUInt64() & 0xFFFF), lparam);
             if (message is 0x007E or 0x02E0 || (message == 0x001A && wparam.ToUInt64() == 0x002F))
@@ -187,6 +191,7 @@ public sealed partial class MainWindow : Window, IDisposable
             _fixedSwatchWorker?.Stop();
             _photoThawTimer?.Stop();
             ++_photoSelection;
+            StopMonitorLive();
             StopTiles();
             StopModules();
         };
@@ -226,7 +231,9 @@ public sealed partial class MainWindow : Window, IDisposable
         MainAbout.VersionLabel.Text = Loc.F("Version {0}", v?.ToString(3) ?? "1.0.0");
         ShowStatus(false);
         // `--page widgets` (the widgets' menu): open on that page.
-        int page = startPage >= 0 ? startPage : App.PageFromArgs(Environment.GetCommandLineArgs()) ?? 0;
+        bool capsule = false;
+        int page = startPage >= 0 ? startPage : App.PageFromArgs(Environment.GetCommandLineArgs(), out capsule) ?? 0;
+        if (capsule) page = App.MonitorCapsuleLink;
         SelectPage(page);
         _ = ConnectAndLoadAsync();
     }
@@ -433,7 +440,9 @@ public sealed partial class MainWindow : Window, IDisposable
         TaskbarAppVolumeSwitch.IsOn = CurrentSettings.TaskbarAppVolume;
         TaskbarAppVolumeOptions.Visibility = CurrentSettings.TaskbarAppVolume ? Visibility.Visible : Visibility.Collapsed;
         GenieSwitch.IsOn = CurrentSettings.GenieMinimize;
+        if (_page == 4 && _capsuleSelected) LoadMonitorPage();
         LoadMenuBarPage();
+        LoadTrayPage();
         GenieSpeedRow.Visibility = CurrentSettings.GenieMinimize ? Visibility.Visible : Visibility.Collapsed;
         (CurrentSettings.GenieSpeed switch
         { "fastest" => GenieSpeedFastest, "fast" => GenieSpeedFast, "slow" => GenieSpeedSlow, _ => GenieSpeedNormal }).IsChecked = true;
@@ -459,7 +468,8 @@ public sealed partial class MainWindow : Window, IDisposable
         RebuildExcluded();
         MainSystem.Load(CurrentSettings);
         MainAbout.Load(CurrentSettings);
-        (CurrentSettings.StatusStyle == "icons" ? StatusIcons : StatusRing).IsChecked = true;
+        (CurrentSettings.StatusStyle switch { "icons" => StatusIcons, "ring" => StatusRing, _ => StatusWifi }).IsChecked = true;
+        LoadDockRightOrder();
         (CurrentSettings.ControlButtonSize <= 56 ? ButtonSmall : CurrentSettings.ControlButtonSize >= 72 ? ButtonLarge : ButtonMedium).IsChecked = true;
         (CurrentSettings.AutoHide switch { "never" => HideNever, "always" => HideAlways, _ => HideFullscreen }).IsChecked = true;
         BarDodgeSwitch.IsOn = CurrentSettings.BarDodge;
@@ -476,6 +486,7 @@ public sealed partial class MainWindow : Window, IDisposable
         MainDock.ContextMenuSwitch.IsOn = CurrentSettings.WindowsContextMenu;
         _loading = false;
         RefreshLoadedPreviews(true);
+        if (_windowLoaded && _sides[_page] == SideTray) _ = LoadTrayAppsAsync();
     }
 
     private static Color TintColor(uint rgb) => Color.FromArgb(255, (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb);
@@ -837,6 +848,7 @@ public sealed partial class MainWindow : Window, IDisposable
         foreach (var (def, _) in _rows)
             if (def.Group == group) def.Set(CurrentSettings, def.Get(d));
         if (group == "width") CurrentSettings.AutoWidth = d.AutoWidth;
+        if (group == "dock") CurrentSettings.DockRightOrder = [.. d.DockRightOrder];
         if (group == "size")
         {
             CurrentSettings.HoverRise = d.HoverRise;

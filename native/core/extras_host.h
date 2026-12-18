@@ -56,6 +56,13 @@ public:
     // with them; its click opens or closes the card below it.
     void SetMenuMusic(std::function<void(const std::shared_ptr<MusicFeed>& feed, bool shown, const std::wstring& tip)> changed, std::function<void()> wake);
     void ToggleNowPlaying(RECT entry, RECT bar);
+    // Hover handling for the now-playing entry (nowPlayingOpenOnHover, DESIGN.md §13): the bar's
+    // #music and the menu bar's #nowplaying. `entry`/`bar` are screen px; `origin` is the bar
+    // that owns the entry (nullptr for the menu bar's), remembered so a click on that entry after
+    // the hover card turns regular closes it like any other.
+    void HoverNowPlaying(RECT entry, RECT bar, bool hovered, Bar* origin = nullptr);
+    // True while the card is open because of a hover (closes when the pointer leaves it).
+    bool NowPlayingHoverCard() const { return cardHoverOpened_ && card_.Visible(); }
     void SetAppMenu(decltype(Launchpad::onAppMenu) menu, GlassMenu* popup = nullptr)
     {
         launchpad_.onAppMenu = std::move(menu);
@@ -73,6 +80,14 @@ private:
     static HWND CreateHost(HINSTANCE instance, ExtrasHost* self);
     void Click(Bar& bar, const std::wstring& key, RECT entry);
     void OnMedia(const MediaSnapshot& snapshot);
+    void CloseNowPlayingHoverCard();
+    void CheckNowPlayingLeave();
+    RECT hoverEntry_{}, hoverBar_{};
+    Bar* hoverOrigin_ = nullptr; // where the hovered entry lives: the bar, or nullptr for the menu bar's
+    bool hoverOpen_ = true, cardHoverOpened_ = false, hoverOverEntry_ = false, closedByHover_ = false;
+    ULONGLONG hoverLeaveAt_ = 0;
+    static constexpr UINT_PTR kHoverEnterTimer = 0x4E51, kHoverLeaveTimer = 0x4E52;
+    static constexpr UINT kHoverEnterMs = 150, kHoverLeaveMs = 300, kHoverCheckMs = 80;
     std::wstring MusicTip() const; // the entry's tooltip: the track
     void UpdateSampling();   // the player's level is read only while a bar shows it
     void WakeMusic();        // wakes bar render threads and the card on audio or rhythm changes

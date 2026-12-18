@@ -841,26 +841,34 @@ void TrayHost::Popup(bool open)
     }
 }
 
-HostSendStatus TrayHost::Send(const std::wstring& key, tray::HostAction action, POINT at, RECT cell)
+HostSendStatus TrayHost::Send(const std::wstring& key, tray::HostAction action, POINT at, RECT cell, std::optional<HostedRegistration> expected)
 {
     const bool click = action != tray::HostAction::HoverIn && action != tray::HostAction::PopupOpen && action != tray::HostAction::PopupClose;
     HWND hwnd = nullptr;
     UINT uid = 0, callback = 0, version = 0;
     bool checkPlacement = false;
     DWORD pid = 0;
+    std::unique_lock registrationLock(mutex_);
     {
-        std::lock_guard g(mutex_);
         auto it = icons_.find(key);
         if (it == icons_.end())
-            return HostSendStatus::NotSent;
+            return expected ? HostSendStatus::TargetChanged : HostSendStatus::NotSent;
         hwnd = it->second.hwnd, uid = it->second.uid, callback = it->second.callback, version = it->second.version, pid = it->second.pid;
+        if (expected) {
+            DWORD windowPid = 0;
+            GetWindowThreadProcessId(hwnd, &windowPid);
+            if (!CanSendToHostedRegistration(expected, {pid, hwnd, uid}, windowPid))
+                return HostSendStatus::TargetChanged;
+        }
         checkPlacement = (action == tray::HostAction::Left || action == tray::HostAction::Double || action == tray::HostAction::Open) &&
                          wcscmp(PathFindFileNameW(it->second.exe.c_str()), L"chatgpt.exe") == 0;
         if (click)
             clickedKey_ = key, clicked_ = tray::CellOrBox(cell, at);
     }
+    if (!expected)
+        registrationLock.unlock();
     if (!callback || !hwnd || !IsWindow(hwnd))
-        return HostSendStatus::NotSent;
+        return expected ? HostSendStatus::TargetChanged : HostSendStatus::NotSent;
     // Atrium has the foreground (its panel): the app may take it for its window or menu.
     if (click)
         AllowSetForegroundWindow(pid);
@@ -877,6 +885,8 @@ HostSendStatus TrayHost::Send(const std::wstring& key, tray::HostAction action, 
             break; // an elevated app's window refuses Atrium's messages (UIPI)
         ++sentCount;
     }
+    if (registrationLock.owns_lock())
+        registrationLock.unlock();
     const HostSendStatus status = sentCount == 0 ? HostSendStatus::NotSent : sentCount == seq.size() ? HostSendStatus::Sent : HostSendStatus::Partial;
     if (before.window && status == HostSendStatus::Sent) {
         std::lock_guard g(mutex_);

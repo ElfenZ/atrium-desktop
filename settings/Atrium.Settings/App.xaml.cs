@@ -28,7 +28,8 @@ public partial class App : Application
     private static extern IntPtr CreateMutexW(ref SecurityAttributes sa, bool initialOwner, string name);
     [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr handle);
     [DllImport("kernel32.dll")] private static extern IntPtr LocalFree(IntPtr hMem);
-    internal const string WindowProp = "Atrium.Settings.Window";
+    private static string ModeSuffix => CoreClient.Development ? ".Development" : "";
+    internal static string WindowProp => "Atrium.Settings.Window" + ModeSuffix;
     internal const uint OpenPageMessage = 0x8000 + 31;
     internal const uint CloseForUninstallMessage = 0x8000 + 32;
 
@@ -84,7 +85,7 @@ public partial class App : Application
         SyncWinUiLanguage();
         // Single instance: a second launch (tray menu, double click) brings the
         // existing window to the front instead of opening another one.
-        string mutexName = @"Local\Atrium.Settings" + (ThemeOverride == null ? "" : "." + ThemeOverride);
+        string mutexName = @"Local\Atrium.Settings" + ModeSuffix + (ThemeOverride == null ? "" : "." + ThemeOverride);
         if (!TryAcquireInstanceMutex(mutexName, out _instance))
         {
             nint other = FindSettingsWindow();
@@ -102,8 +103,8 @@ public partial class App : Application
                 }
                 ShowWindow(other, 9 /* SW_RESTORE */);
                 SetForegroundWindow(other);
-                if (PageFromArgs(Environment.GetCommandLineArgs()) is int page)
-                    PostMessage(other, OpenPageMessage, (UIntPtr)page, IntPtr.Zero);
+                if (PageFromArgs(Environment.GetCommandLineArgs(), out bool capsule) is int page)
+                    PostMessage(other, OpenPageMessage, (UIntPtr)(capsule ? MonitorCapsuleLink : page), IntPtr.Zero);
             }
             Exit();
             return;
@@ -145,36 +146,6 @@ public partial class App : Application
         var state = (_pendingCurrent, _pendingSaved);
         _pendingCurrent = _pendingSaved = null;
         return state;
-    }
-
-    internal static int? PageFromArgs(string[] args)
-    {
-        int i = Array.IndexOf(args, "--page");
-        if (i < 0 || i + 1 >= args.Length) return null;
-        return args[i + 1] switch
-        {
-            "material" => 0,
-            "shape" => 1,
-            "dock" => 2,
-            "notify" => 3,
-            "widgets" => 4,
-            "stage" => 5,
-            "displays" => 6,
-            "system" => 7,
-            "design" => 8,
-            "about" => 9,
-            "start" => 10,
-            "tray" => 11,
-            "status" => 12,
-            "clock" => 13,
-            "nowplaying" => 15,
-            "stacks" => 16,
-            "launchpad" => 17,
-            "menubar" => 18,
-            "spotlight" => 19,
-            "ime" => 14,
-            _ => null,
-        };
     }
 
     private static nint FindSettingsWindow()

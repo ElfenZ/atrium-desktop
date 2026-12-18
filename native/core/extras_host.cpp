@@ -70,6 +70,31 @@ LRESULT CALLBACK ExtrasHost::Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         self->ToggleLaunchpad();
         return 0;
     }
+    if (self && m == WM_TIMER && w == kHoverEnterTimer) {
+        KillTimer(self->host_, kHoverEnterTimer);
+        if (self->hoverOpen_ && self->hoverOverEntry_ && self->musicShown_ && !self->card_.Visible()) {
+            POINT p{};
+            if (!GetCursorPos(&p) || PtInRect(&self->hoverEntry_, p)) {
+                // The card stands in for the other popups, as a click on its entry does; the entry
+                // it came from is remembered so a later click there closes the card.
+                self->lastBar_ = self->hoverOrigin_;
+                self->launchpad_.Close(false);
+                self->spotlight_.Close();
+                self->stacks_.Close();
+                self->cardHoverOpened_ = true;
+                self->card_.Open(self->hoverEntry_, self->hoverBar_, false);
+                self->closedByHover_ = false;
+                self->UpdateSampling();
+                if (self->onPanelsChanged)
+                    self->onPanelsChanged();
+            }
+        }
+        return 0;
+    }
+    if (self && m == WM_TIMER && w == kHoverLeaveTimer) {
+        self->CheckNowPlayingLeave();
+        return 0;
+    }
     if (self && m == WM_MEDIA_WAKE) {
         self->wakeQueued_->store(false, std::memory_order_release);
         self->WakeMusic();
@@ -93,7 +118,23 @@ ExtrasHost::ExtrasHost(HINSTANCE instance, AppCatalog& catalog, ForEachBar forBa
         if (media_)
             media_->Command(command, positionUs);
     };
-    card_.onClose = [this] { UpdateSampling(); };
+    card_.onClose = [this] {
+        cardHoverOpened_ = false;
+        hoverLeaveAt_ = 0;
+        KillTimer(host_, kHoverEnterTimer);
+        KillTimer(host_, kHoverLeaveTimer);
+        UpdateSampling();
+    };
+    card_.onInteract = [this] {
+        if (!cardHoverOpened_)
+            return;
+        // A click on a hover-opened card makes it an ordinary one: it keeps the focus and closes on a click outside.
+        cardHoverOpened_ = false;
+        hoverLeaveAt_ = 0;
+        KillTimer(host_, kHoverLeaveTimer);
+        card_.MakeRegular();
+        UpdateSampling();
+    };
     stacks_.onManageFolders = [this] {
         if (onOpenSettings)
             onOpenSettings(L"stacks");
@@ -119,6 +160,17 @@ ExtrasHost::~ExtrasHost()
 
 void ExtrasHost::Apply(const Settings& s, float radius)
 {
+    hoverOpen_ = s.nowPlayingOpenOnHover;
+    if (!hoverOpen_) {
+        KillTimer(host_, kHoverEnterTimer);
+        KillTimer(host_, kHoverLeaveTimer);
+        hoverOverEntry_ = false;
+        hoverLeaveAt_ = 0;
+        if (cardHoverOpened_ && card_.Visible()) {
+            cardHoverOpened_ = false;
+            card_.Close();
+        }
+    }
     const float intensity = Intensity(s.nowPlayingMotion);
     const bool loop = s.nowPlayingRhythm == L"loop";
     const bool motionChanged = intensity != feed_->intensity.exchange(intensity, std::memory_order_relaxed);
@@ -186,6 +238,10 @@ void ExtrasHost::ConfigureBar(Bar& bar)
 {
     bar.SetMusic(feed_, musicShown_, MusicTip());
     bar.onExtraClick = [this, &bar](const std::wstring& key, RECT entry) { Click(bar, key, entry); };
+    bar.onEntryHover = [this, &bar](const std::wstring& key, bool hovered) {
+        if (key == L"#music")
+            HoverNowPlaying(bar.EntryRect(key), bar.BarRect(), hovered, &bar);
+    };
     bar.onTuckChanged = [this] { UpdateSampling(); };
 }
 
@@ -251,7 +307,22 @@ void ExtrasHost::Click(Bar& bar, const std::wstring& key, RECT entry)
         GetMonitorInfoW(MonitorFromRect(&barRect, MONITOR_DEFAULTTONEAREST), &mi);
         spotlight_.Open(mi.rcWork, bar.PreviousForeground());
     } else if (key == L"#music") {
-        if (sameBar && (card_.Visible() || JustClosed(card_, sameBar))) {
+        if (cardHoverOpened_ && card_.Visible()) {
+            // A hover-opened card becomes an ordinary one: the click is not a toggle. Remember the
+            // entry's home so the next click on it closes the card.
+            cardHoverOpened_ = false;
+            hoverLeaveAt_ = 0;
+            KillTimer(host_, kHoverLeaveTimer);
+            lastBar_ = &bar;
+            card_.MakeRegular();
+            UpdateSampling();
+            if (onPanelsChanged)
+                onPanelsChanged();
+            return;
+        }
+        const bool justClosed = JustClosed(card_, sameBar) && !closedByHover_;
+        closedByHover_ = false;
+        if (sameBar && (card_.Visible() || justClosed)) {
             card_.Close();
             UpdateSampling();
             return;
@@ -305,7 +376,22 @@ void ExtrasHost::SetMenuMusic(std::function<void(const std::shared_ptr<MusicFeed
 
 void ExtrasHost::ToggleNowPlaying(RECT entry, RECT bar)
 {
-    if (card_.Visible() || JustClosed(card_, lastBar_ == nullptr)) {
+    if (cardHoverOpened_ && card_.Visible()) {
+        // A hover-opened card becomes an ordinary one: the click is not a toggle. The menu bar's
+        // entry is the click's home, so the next click there closes the card.
+        cardHoverOpened_ = false;
+        hoverLeaveAt_ = 0;
+        KillTimer(host_, kHoverLeaveTimer);
+        lastBar_ = nullptr;
+        card_.MakeRegular();
+        UpdateSampling();
+        if (onPanelsChanged)
+            onPanelsChanged();
+        return;
+    }
+    const bool justClosed = JustClosed(card_, lastBar_ == nullptr) && !closedByHover_;
+    closedByHover_ = false;
+    if (card_.Visible() || justClosed) {
         card_.Close();
     } else {
         lastBar_ = nullptr; // the menu bar's
@@ -314,6 +400,74 @@ void ExtrasHost::ToggleNowPlaying(RECT entry, RECT bar)
     UpdateSampling();
     if (onPanelsChanged)
         onPanelsChanged();
+}
+
+// Hover opening (nowPlayingOpenOnHover, DESIGN.md §13): a ~150 ms rest on the now-playing entry
+// shows the card without taking the focus; a hover-opened card closes when the pointer has been
+// away from the entry and the card together for ~300 ms. A click makes it ordinary.
+void ExtrasHost::HoverNowPlaying(RECT entry, RECT bar, bool hovered, Bar* origin)
+{
+    if (hovered) {
+        hoverEntry_ = entry;
+        hoverBar_ = bar;
+        hoverOrigin_ = origin;
+        hoverOverEntry_ = true;
+        hoverLeaveAt_ = 0;
+        KillTimer(host_, kHoverLeaveTimer);
+        if (hoverOpen_ && !card_.Visible())
+            SetTimer(host_, kHoverEnterTimer, kHoverEnterMs, nullptr);
+        return;
+    }
+    hoverOverEntry_ = false;
+    KillTimer(host_, kHoverEnterTimer);
+    if (cardHoverOpened_ && card_.Visible()) {
+        hoverLeaveAt_ = 0;
+        SetTimer(host_, kHoverLeaveTimer, kHoverCheckMs, nullptr);
+    } else if (!card_.Visible()) {
+        KillTimer(host_, kHoverLeaveTimer);
+    }
+}
+
+void ExtrasHost::CloseNowPlayingHoverCard()
+{
+    KillTimer(host_, kHoverEnterTimer);
+    KillTimer(host_, kHoverLeaveTimer);
+    hoverLeaveAt_ = 0;
+    if (!cardHoverOpened_ || !card_.Visible())
+        return;
+    closedByHover_ = true;
+    cardHoverOpened_ = false;
+    card_.Close();
+    UpdateSampling();
+    if (onPanelsChanged)
+        onPanelsChanged();
+}
+
+// The hover timers: closes a hover-opened card once the pointer has stayed away from the entry
+// and the card together long enough.
+void ExtrasHost::CheckNowPlayingLeave()
+{
+    if (!cardHoverOpened_ || !card_.Visible()) {
+        KillTimer(host_, kHoverLeaveTimer);
+        hoverLeaveAt_ = 0;
+        return;
+    }
+    POINT p{};
+    const RECT card = card_.ClientRect();
+    if (GetCursorPos(&p) && (PtInRect(&hoverEntry_, p) || PtInRect(&card, p))) {
+        hoverOverEntry_ = PtInRect(&hoverEntry_, p);
+        hoverLeaveAt_ = 0; // on the entry or the card: not away
+    } else {
+        hoverOverEntry_ = false;
+        const ULONGLONG now = GetTickCount64();
+        if (!hoverLeaveAt_)
+            hoverLeaveAt_ = now + kHoverLeaveMs;
+        if (now >= hoverLeaveAt_) {
+            CloseNowPlayingHoverCard();
+            return;
+        }
+    }
+    SetTimer(host_, kHoverLeaveTimer, kHoverCheckMs, nullptr);
 }
 
 std::wstring ExtrasHost::MusicTip() const

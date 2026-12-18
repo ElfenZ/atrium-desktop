@@ -1,18 +1,21 @@
 // Desktop widgets after macOS's (Sonoma and later): pieces of the bar's glass
-// on the desktop, in a grid on the selected desktop display whose halves hug its edges. They
+// on the desktop, positioned freely on the selected display. They
 // stand just above the desktop, below normal windows; during Show Desktop they
 // sit at the bottom of the topmost band (above the raised desktop, below bars,
 // menus, and popups), always clear glass with its ink and a few of macOS's
-// colours (widget_faces). Drag one to move it (it snaps to the
-// grid), or by its bottom corner to resize it; right-click for its sizes, to
+// colours (widget_faces). Drag one to move it, or its bottom corner to resize it.
+// Right-click for its sizes, to
 // remove it or to add another. Notes and reminders take typing (the input
 // method too) after a click. The layout and the widgets' content are saved in
 // %LOCALAPPDATA%\Atrium\widgets.json.
 #pragma once
 
+#include "ui/widget_placement.h"
+
 #include "bar_edge.h"
 #include "shell/app_catalog.h"
 #include "ui/glass_menu.h"
+#include "ui/monitor_capsule_layout.h"
 #include "render/music_bars.h"
 #include "ui/widget_faces.h"
 
@@ -50,9 +53,12 @@ struct WidgetDisplay {
     bool primary = false;
     // Stage Manager's strip on this display (-1 left, +1 right, 0 none): the grid leaves it room (#255).
     int stageSide = 0;
-    std::optional<BarEdge> barEdge = BarEdge::Bottom;
     float scale = 0.f; // <= 0: resolved via PopupScale(work)
+    RECT dock{}, menuBar{}, capsule{}; // visible-state rectangles on this display
+    RECT legacyWork{}; // original Windows work area, before restoring Atrium AppBars
 };
+
+struct WidgetOffset { double x = 0, y = 0; };
 
 struct WidgetRecord {
     WidgetKind kind = WidgetKind::Clock;
@@ -60,11 +66,22 @@ struct WidgetRecord {
     int col = 0, row = 0;
     std::wstring display;
     WidgetContent content;
+    std::optional<WidgetOffset> offset{};
 };
+
+struct FreeWidgetPlacement {
+    MonitorPosition anchor;
+    std::wstring displayMode = L"primary", display;
+    bool alwaysOnTop = true;
+};
+struct Settings;
+bool MirrorCapsuleDisplay(Settings& settings, const FreeWidgetPlacement& placement);
+FreeWidgetPlacement MigrateMonitorCapsule(const Settings& legacy);
 
 struct WidgetLayoutData {
     std::vector<WidgetRecord> widgets;
     std::vector<std::wstring> seededDisplays;
+    std::optional<FreeWidgetPlacement> capsule;
 };
 
 struct WidgetPlacement {
@@ -79,16 +96,21 @@ struct WidgetDropTarget {
     bool changed = false;
 };
 
+WidgetOffset MigrateWidgetCell(const WidgetDisplay&, int col, int row, WidgetSize, bool onRight);
+RECT WidgetPositionRect(const WidgetDisplay&, WidgetOffset, WidgetSize, bool onRight);
+WidgetOffset WidgetOffsetForRect(const WidgetDisplay&, RECT, bool onRight);
+std::vector<RECT> WidgetBarObstacles(const WidgetDisplay&);
 RECT WidgetDisplayWorkArea(const WidgetDisplay& display);
 float WidgetDisplayScale(const WidgetDisplay& display);
 int WidgetDisplayCols(const WidgetDisplay& display);
 int WidgetDisplayRows(const WidgetDisplay& display);
 RECT WidgetDisplayCellRect(const WidgetDisplay& display, int col, int row, WidgetSize size, bool onRight);
+bool WidgetCellAvoidsBars(const WidgetDisplay& display, int col, int row, WidgetSize size, bool onRight);
 WidgetContent CopyWidgetContent(const WidgetContent& src);
 bool ParseWidgetLayoutJson(const std::wstring& text, const std::wstring& desktopDisplayId, WidgetLayoutData& out);
 std::wstring SerializeWidgetLayoutJson(const WidgetLayoutData& data);
 bool SeedMissingWidgetDisplays(std::vector<WidgetRecord>& widgets, std::vector<std::wstring>& seededDisplays, const std::vector<WidgetDisplay>& displays,
-                               const std::wstring& desktopDisplayId, bool allDisplays);
+                               const std::wstring& desktopDisplayId, bool allDisplays, bool onRight = false);
 WidgetDropTarget ResolveWidgetDropTarget(const std::vector<WidgetDisplay>& activeDisplays, const std::wstring& sourceDisplay, int sourceCol, int sourceRow,
                                          WidgetSize size, RECT droppedRect, POINT releasePoint, bool onRight, const std::vector<WidgetPlacement>& occupied);
 
@@ -102,9 +124,17 @@ public:
     void SetEnabled(bool on);
     void SetStatus(const SystemStatus& status);
     void SetOnRight(bool onRight);
-    // Connected displays with per-display stage side and bar edge, the resolved desktop display ID,
+    // Connected displays with per-display stage side and bar rectangles, the resolved desktop display ID,
     // and whether widgets appear on every connected display ("all") or only the desktop display ("desktop").
     void SetDisplays(std::vector<WidgetDisplay> displays, std::wstring desktopDisplayId, bool allDisplays, bool refresh = false);
+    const FreeWidgetPlacement& CapsulePlacement(const Settings& legacy);
+    void SetCapsulePlacement(FreeWidgetPlacement placement);
+    std::vector<RECT> GridRects(HMONITOR monitor) const;
+    enum class CapsuleCommand { Single = 1, Double, Topmost, Reset, Remove, Add };
+    void CapsuleMenu(POINT at, bool doubleRow, bool topmost, const std::wstring& display, std::function<void(CapsuleCommand)> action);
+    void SetCapsuleWindows(std::vector<std::pair<HMONITOR, HWND>> desktopWindows);
+
+    void SetTopmost(bool on, std::vector<HMONITOR> fullscreen);
     void SetMaterial(WidgetMaterial material);
     void SetLocation(const WidgetLocationConfig& location);
     // A language change: the weather's labels are fetched, so fetch them again and repaint.
@@ -144,12 +174,12 @@ private:
     void EnsureDisplays();
     void Load();
     bool SeedActiveDisplays();
-    bool AddLoadedWidget(WidgetKind kind, WidgetSize size, int col, int row, const std::wstring& display, const WidgetContent& content);
+    void AddLoadedWidget(const WidgetRecord& record);
     bool LoadFromJson(const std::wstring& text);
     void LoadDefaults();
     void Save() const;
     void SaveSoon(); // while typing
-    Widget& Create(WidgetKind kind, WidgetSize size, int col, int row, const std::wstring& display);
+    Widget& Create(WidgetKind kind, WidgetSize size, WidgetOffset offset, const std::wstring& display);
     bool Has(const Widget* w) const;
     void Remove(Widget& w);
     void RemoveNow(Widget& w);
@@ -159,16 +189,16 @@ private:
     bool IsDisplayActive(const std::wstring& id) const;
     float ScaleFor(const std::wstring& id) const;
     float MaxActiveScale() const;
-    bool Fits(const WidgetDisplay& display, int col, int row, WidgetSize size, const Widget* except) const;
-    bool FreeCellNear(const WidgetDisplay& display, float col, float row, WidgetSize size, const Widget* except, int& outCol, int& outRow) const;
-    void Place(Widget& w, bool glide);
-    void RefitToGrid(bool glide);
+    void AppendWidgetObstacles(const WidgetDisplay& display, const Widget* except, std::vector<RECT>& obstacles) const;
+    std::vector<RECT> Obstacles(const WidgetDisplay& display, const Widget* except) const;
+    void Place(Widget& w, bool glide = false);
+    void MoveWidget(Widget& w, const RECT& to, bool glide);
+    void RefitWidgets(bool glide = false, const Widget* prefer = nullptr, bool keepPreferredRect = false);
     void Glide();
     void PinSentinelBottom();
     void ParkTopmostFloor();
     void ScheduleRestackFollowup();
     void Restack();
-    void OnDisplayChanged();
     void LogRestackAnomaly(const WidgetStackPlan& plan, HWND fg, DWORD swpErr, bool transition, bool restoredVisibility);
     void Tick();
     bool IsOurs(HWND h) const;
@@ -187,7 +217,8 @@ private:
     bool OnMouseMove(Widget& w);
     bool OnLButtonUpOrCapture(Widget& w, UINT m, LPARAM lp);
     void FinishResize(Widget& w);
-    void FinishDrag(Widget& w);
+    void FinishDrag(Widget& w, POINT cursor);
+    const WidgetDisplay* DragDisplayAt(const Widget& w, POINT cursor) const;
     void FinishShelfDrag(Widget& w);
     void UpdateShelfTarget(Widget& w, double now);
     void ShelfDragTick();
@@ -253,9 +284,13 @@ private:
     bool enabled_ = false;
     bool onRight_ = false;
     bool allDisplays_ = false;
+    bool topmost_ = false;
+    std::vector<HMONITOR> fullscreen_;
     std::wstring desktopDisplayId_;
     std::vector<WidgetDisplay> displays_;
     std::vector<std::wstring> seededDisplays_;
+    std::optional<FreeWidgetPlacement> capsule_;
+    std::vector<std::pair<HMONITOR, HWND>> capsuleWindows_;
     std::wstring addTargetDisplay_;
     HWND addTargetWindow_ = nullptr;
     bool oleReady_ = false;

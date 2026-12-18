@@ -1,4 +1,4 @@
-// Windows notifications as Atrium cards, through UserNotificationListener
+// Windows notifications mirrored to the Atrium center, through UserNotificationListener
 // (on by default since v0.6, D24). Unpackaged processes cannot subscribe to its
 // NotificationChanged event, so a worker thread watches WPN's database
 // directory for changes and only polls on change (plus a low-frequency fallback),
@@ -24,7 +24,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
-#include <thread>
+#include <memory>
 #include <vector>
 
 namespace atrium {
@@ -108,26 +108,20 @@ struct SeenToast {
 std::vector<Notice> DiffGoneToasts(const std::map<uint32_t, SeenToast>& seen, const std::map<uint32_t, SeenToast>& now, bool first, bool notifyAlways,
                                    const std::function<bool(const SeenToast&)>& senderInFront);
 
+struct NotificationListenerState;
+
 class NotificationListener {
 public:
-    // Posts `msg` to `notify` with a heap-allocated Notice* in lParam (the receiver deletes it).
-    NotificationListener(HWND notify, UINT msg, UINT accessMsg = 0);
+    // The host wakeup carries no payload; TakeNotices drains the current session.
+    NotificationListener(HWND notify, UINT msg, bool always);
     ~NotificationListener();
     NotificationListener(const NotificationListener&) = delete;
     NotificationListener& operator=(const NotificationListener&) = delete;
-    void SetAlways(bool on) { always_.store(on, std::memory_order_relaxed); }
-    bool AccessAllowed() const { return accessAllowed_.load(std::memory_order_acquire); }
+    void SetAlways(bool on);
+    std::vector<Notice> TakeNotices();
 
 private:
-    void Run();
-    HWND notify_;
-    UINT msg_;
-    UINT accessMsg_;
-    std::atomic<bool> accessAllowed_{false};
-    std::atomic<bool> stop_{false};
-    std::atomic<bool> always_{false};
-    HANDLE wake_ = nullptr;
-    std::thread thread_;
+    std::shared_ptr<NotificationListenerState> state_;
 };
 
 } // namespace atrium

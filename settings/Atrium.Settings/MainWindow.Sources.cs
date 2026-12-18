@@ -13,7 +13,7 @@ namespace Atrium.Settings;
 public abstract partial class AppRowVm : INotifyPropertyChanged
 {
     public string Title { get; set { field = value; Raise(nameof(Title)); } } = "";
-    public Atrium.Settings.Icon FallbackIcon { get; protected init; } = Atrium.Settings.Icon.AppWindow;
+    public Icon FallbackIcon { get; protected init; } = Settings.Icon.AppWindow;
     public ImageSource? Icon
     {
         get; set
@@ -43,7 +43,7 @@ public sealed partial class SourceVm : AppRowVm
     private readonly Action<BarSettings, bool> _set;
     private readonly MainWindow _owner;
 
-    internal SourceVm(MainWindow owner, string title, string note, Atrium.Settings.Icon fallbackIcon,
+    internal SourceVm(MainWindow owner, string title, string note, Icon fallbackIcon,
         string[] programs, Func<BarSettings, bool> get, Action<BarSettings, bool> set)
     {
         _owner = owner;
@@ -179,11 +179,11 @@ public sealed partial class MainWindow
             Option2Get = s => s.WeChatReadDb,
             Option2Set = (s, v) => s.WeChatReadDb = v,
         });
-        _sources.Add(new SourceVm(this, "QQ", "QQ's Windows notifications; when it flashes for a message without one, a card says there is a new message.",
+        _sources.Add(new SourceVm(this, "QQ", "QQ Windows notifications appear silently in the Atrium notification center.",
             Icon.Message, ["QQ.exe"], s => s.NotifyQQ, (s, v) => s.NotifyQQ = v)
         { Bundled = "qq" });
         _sources.Add(new SourceVm(this, "Feishu",
-            "Reads the text of Feishu's popups; when it flashes for a message without one, a card says there is a new message.",
+            "Record Feishu messages in Notification Center",
             Icon.Message, ["Feishu.exe", "Lark.exe"], s => s.NotifyFeishu, (s, v) => s.NotifyFeishu = v)
         { Bundled = "feishu" });
         _sources.Add(new SourceVm(this, "WeCom", "When WeCom flashes for a new message, a card says so.",
@@ -192,7 +192,9 @@ public sealed partial class MainWindow
         _sources.Add(new SourceVm(this, "DingTalk", "When DingTalk flashes for a new message, a card says so.",
             Icon.Message, ["DingTalk.exe"], s => s.NotifyDingTalk, (s, v) => s.NotifyDingTalk = v)
         { Bundled = "dingtalk" });
-        _sources.Add(new SourceVm(this, "Other apps", "Apps that send Windows notifications. Allow notification access in Windows privacy settings.",
+        _sources.Add(new SourceVm(this, "Kiki", "Add Kiki Windows notifications to Notification Center and taskbar badges.",
+            Icon.Bell, ["kiki-desktop.exe"], s => s.NotifyKiki, (s, v) => s.NotifyKiki = v));
+        _sources.Add(new SourceVm(this, "Other apps", "Windows shows its own banners. With notification access allowed in Windows privacy settings, Atrium copies new notifications to its center without a second popup.",
             Icon.Bell, [], s => s.NotifyListener, (s, v) => s.NotifyListener = v));
         for (int i = 0; i < _sources.Count; i++) _sources[i].DividerVisibility = i > 0 ? Visibility.Visible : Visibility.Collapsed;
         SourcesList.ItemsSource = _sources;

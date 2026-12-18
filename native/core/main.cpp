@@ -16,6 +16,7 @@
 #include "settings_server.h"
 #include "shell/app_registration.h"
 #include "shell/system_chrome.h"
+#include "shell/system_telemetry.h"
 #include "shell/task_model.h"
 #include "shell/tray_model.h"
 #include "shell/update_checker.h"
@@ -66,6 +67,8 @@ void CreateHostWindow(HINSTANCE instance)
         wc.hIconSm = wc.hIcon;
     RegisterClassExW(&wc);
     g_app.host = CreateWindowExW(WS_EX_TOOLWINDOW, kHostClass, L"Atrium", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, instance, nullptr);
+    if (g_app.host && IsDevelopmentBuild())
+        SetPropW(g_app.host, kDevelopmentHostProp, reinterpret_cast<HANDLE>(1));
     if (g_app.host && !WTSRegisterSessionNotification(g_app.host, NOTIFY_FOR_THIS_SESSION))
         Log(L"core: session notifications unavailable (%lu)", GetLastError());
     g_app.taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
@@ -140,6 +143,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
+    SystemTelemetry::Shared().Stop();
     ShutdownApp(mutex, startupThread);
     return 0;
 }

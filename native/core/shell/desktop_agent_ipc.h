@@ -111,6 +111,7 @@ struct AgentCommandMessage {
     POINT at{};
     RECT cell{};
     std::vector<AgentBarRect> bars;
+    std::optional<HostedRegistration> expected;
 };
 
 struct AgentCommandReply {

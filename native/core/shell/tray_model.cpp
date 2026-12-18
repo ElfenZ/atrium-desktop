@@ -798,9 +798,10 @@ void TrayModel::Worker()
             continue;
         }
         if (!ws.uia) {
-            if (!job.refresh)
-                PostMessageW(notify_, msg_, tray_detail::ShowOverflow(nullptr, stopEvent_) ? 2 : 3, 0);
-            else {
+            if (!job.refresh) {
+                if (!PostTaskWindowFallback(job.fallbackWindow))
+                    PostMessageW(notify_, msg_, tray_detail::ShowOverflow(nullptr, stopEvent_) ? 2 : 3, 0);
+            } else {
                 bool firstLoad = false;
                 {
                     std::lock_guard g(mutex_);

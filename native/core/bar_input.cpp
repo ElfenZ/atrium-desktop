@@ -4,9 +4,12 @@
 #include "log.h"
 #include "render/capture.h"
 #include "render/ui_font.h"
+#include "shell/keyboard_hook.h"
 #include "shell/shell_taskbar.h"
 #include "shell/task_rules.h"
+#include "shell/tray_model.h"
 #include "ui/surface.h"
+#include "ui/tray_tooltip.h"
 
 #include <shellapi.h>
 #include <windowsx.h>
@@ -121,13 +124,17 @@ void Bar::HandleMouseMove(HWND h, WPARAM w, POINT pt)
         SetRegion(true); // magnified icons reach above the shape
     }
     const std::wstring hover = HitTest(pt);
+    rightGesture_.Track(hover);
     const bool magnify = scene_.magnify > 1.001f;
     // Of the pointer's height only its side of the glass's top edge matters to the wave.
     const bool crossed = (scene_.pointerY < scene_.bar.top) != (float(pt.y) < scene_.bar.top);
     if (hover != scene_.hoverKey || (magnify && (scene_.pointerX != float(pt.x) || crossed))) {
         if (hover != scene_.hoverKey) {
+            const std::wstring previous = scene_.hoverKey;
             appVolumeWheel_.Reset();
             scene_.hoverKey = hover;
+            if (onEntryHover && previous != hover && (previous == kMusicKey || hover == kMusicKey))
+                onEntryHover(kMusicKey, hover == kMusicKey);
             // With a preview up, the next app's windows follow the pointer without the tooltip's delay.
             const bool quick = previewShown_ || (previewOpen && previewOpen());
             HideTooltip();
@@ -186,6 +193,10 @@ bool Bar::HandleInputTimer(HWND h, WPARAM w)
     case kPointerTimer: WatchPointer(); return true;
     case kNearTimer: WatchNear(); return true;
     case kTouchHoldTimer: HandleTouchHold(h); return true;
+    case kTrayTaskTimer:
+        KillTimer(h, kTrayTaskTimer);
+        Relayout();
+        return true;
     case kAppBarRemoveTimer:
         if (appBar_.RemovePending())
             UpdateAppBar(nullptr, RECT{}, 0);
@@ -245,9 +256,20 @@ void Bar::HandleButtonUp(UINT m, WPARAM w, POINT pt)
 }
 
 // A click on one of the bar's own entries: what it opens, above its rectangle.
+const TrayIcon* Bar::TrayPinAt(const std::wstring& key) const
+{
+    const auto icon = visibleTrayPins_.find(key);
+    return icon == visibleTrayPins_.end() ? nullptr : icon->second.get();
+}
+
 void Bar::ClickEntry(const std::wstring& key)
 {
     const RECT anchor = EntryRect(key);
+    if (const auto* icon = TrayPinAt(key); icon && onTrayPinClick) {
+        const auto task = visibleTrayTaskWindows_.find(key);
+        onTrayPinClick(*icon, anchor, false, task == visibleTrayTaskWindows_.end() ? nullptr : task->second);
+        return;
+    }
     if (key == kMoreKey && onOverflow)
         onOverflow(hidden_, anchor);
     for (auto [k, f] : {std::pair{kStartKey, &onStartClick}, {kNotifyKey, &onNotifyClick}, {kTrayKey, &onTrayClick}, {kStatusKey, &onStatusClick}})
@@ -300,13 +322,19 @@ void Bar::HandleMouseWheel(HWND h, WPARAM w, LPARAM l)
 void Bar::HandleRightButtonUp(HWND h, POINT pt)
 {
     onInteract();
-    if (dragging_)
-        return;
     const std::wstring key = HitTest(pt);
+    const auto action = rightGesture_.Release(key, dragging_);
+    if (action == BarRightAction::Ignore)
+        return; // an unmatched release is not a context-menu request
     // Menus open on the inner side of the bar (beyond icons the pointer magnified), without the tooltip.
     HideTooltip();
     KillTimer(h, kTooltipTimer);
     const POINT screen = EdgeFrame{edge_, window_}.ToArea(POINT{pt.x, 0});
+    if (action == BarRightAction::PinnedTray) {
+        if (const auto* icon = TrayPinAt(key); icon && onTrayPinClick)
+            onTrayPinClick(*icon, EntryRect(key), true, nullptr);
+        return;
+    }
     if (!key.empty() && !IsEntry(key) && onItemMenu)
         onItemMenu(key, screen);
     else if (key == kStartKey && onStartMenu) // the logo: Windows' Start button menu (Win+X)
@@ -326,8 +354,11 @@ LRESULT Bar::OnInput(HWND h, UINT m, WPARAM w, LPARAM l)
     const bool compatMouse = (m == WM_LBUTTONDOWN || m == WM_LBUTTONUP || m == WM_LBUTTONDBLCLK || m == WM_MOUSEMOVE);
     if (compatMouse && (suppressTouchMouse_ || (settings_.touchGestures && touch_.Active() && IsTouchSynthesizedMouse(GetMessageExtraInfo()))))
         return 0;
-    if ((m == WM_RBUTTONDOWN || m == WM_RBUTTONUP) && settings_.touchGestures && IsTouchSynthesizedMouse(GetMessageExtraInfo()))
+    if ((m == WM_RBUTTONDOWN || m == WM_RBUTTONDBLCLK || m == WM_RBUTTONUP) &&
+        (GetMessageExtraInfo() == kAtriumSyntheticKey || (settings_.touchGestures && IsTouchSynthesizedMouse(GetMessageExtraInfo())))) {
+        rightGesture_.Cancel();
         return 0;
+    }
     auto mousePt = [&] { return LayoutPoint({GET_X_LPARAM(l), GET_Y_LPARAM(l)}); };
     if (m == AppBarNotice() && AppBarNotice()) {
         if (w == ABN_POSCHANGED) { // another app bar or the taskbar moved: claim the strip again
@@ -373,9 +404,12 @@ LRESULT Bar::OnInput(HWND h, UINT m, WPARAM w, LPARAM l)
             return 0;
         break;
     case WM_MOUSELEAVE:
+        rightGesture_.Cancel();
         appVolumeWheel_.Reset();
         tracking_ = false;
         HideTooltip();
+        if (scene_.hoverKey == kMusicKey && onEntryHover)
+            onEntryHover(kMusicKey, false);
         if (!dragging_) {
             SetRegion(false);
             scene_.hoverKey.clear(), scene_.pressedKey.clear(), scene_.pointerX = scene_.pointerY = -1;
@@ -383,12 +417,15 @@ LRESULT Bar::OnInput(HWND h, UINT m, WPARAM w, LPARAM l)
             Publish();
         }
         return 0;
+    case WM_LBUTTONDBLCLK: HandleButtonDown(h, WM_LBUTTONDOWN, w, mousePt()); return 0;
     case WM_LBUTTONDOWN:
     case WM_MBUTTONDOWN: HandleButtonDown(h, m, w, mousePt()); return 0;
     case WM_LBUTTONUP:
     case WM_MBUTTONUP: HandleButtonUp(m, w, mousePt()); return 0;
     case WM_CAPTURECHANGED: HandleCaptureChanged(h, l); return 0;
     case WM_MOUSEWHEEL: HandleMouseWheel(h, w, l); return 0;
+    case WM_RBUTTONDBLCLK:
+    case WM_RBUTTONDOWN: rightGesture_.Press(HitTest(mousePt()), dragging_); return 0;
     case WM_RBUTTONUP: HandleRightButtonUp(h, mousePt()); return 0;
     default: break;
     }
@@ -433,6 +470,7 @@ void Bar::BeginDrag(POINT pt)
     const auto& plate = scene_.items[size_t(from)].plate;
     if (input_)
         KillTimer(input_, kTouchHoldTimer);
+    rightGesture_.Cancel();
     dragging_ = true;
     dragKey_ = pressed_;
     HideTooltip();
@@ -751,6 +789,8 @@ std::wstring Bar::TooltipText(const std::wstring& key) const
     }
     if (key == kTrayKey)
         return Tr(L"Tray");
+    if (const auto* icon = TrayPinAt(key))
+        return TrayPinTooltip(TrayPrivacyEnabled(), icon->tip, icon->exe);
     if (key == kImeKey)
         return Tr(L"Input method");
     if (key == kDesktopKey)
@@ -785,6 +825,11 @@ void Bar::ShowTooltip()
         return;
     }
     const std::wstring& key = scene_.hoverKey;
+    // With hover opening on, the now-playing entry's card is the answer: no tooltip over it.
+    if (key == kMusicKey && settings_.nowPlayingOpenOnHover) {
+        tooltip_->Hide(false);
+        return;
+    }
     const bool audio = settings_.taskbarAppVolume && key == audioFeedbackKey_ && !audioFeedbackText_.empty();
     if (!audio && ShowPreviewFor(key))
         return; // an app with windows: their preview stands in for the tooltip

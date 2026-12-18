@@ -1,5 +1,6 @@
 #include "shell/desktop_shelf.h"
 #include "ui/desktop_widgets.h"
+#include "settings.h"
 #include "ui/now_playing_card.h"
 #include "ui/widget_faces.h"
 
@@ -159,11 +160,10 @@ TEST(DesktopShelfTest, ShelfDragReorderPersistsOrderAndPreservesHiddenFilterItem
 
 namespace {
 
-WidgetDisplay MakeWidgetDisplay(const wchar_t* id, LONG left, LONG top, LONG width, LONG height, bool primary = false, int stageSide = 0,
-                                std::optional<BarEdge> barEdge = BarEdge::Bottom, float scale = 1.f)
+WidgetDisplay MakeWidgetDisplay(const wchar_t* id, LONG left, LONG top, LONG width, LONG height, bool primary = false, int stageSide = 0, float scale = 1.f)
 {
     const RECT r{left, top, left + width, top + height};
-    return {id, nullptr, r, r, primary, stageSide, barEdge, scale};
+    return {id, nullptr, r, r, primary, stageSide, scale};
 }
 
 } // namespace
@@ -184,7 +184,7 @@ TEST(WidgetMultiDisplayTest, LegacyJsonWithoutDisplayMapsToDesktopDisplay)
 TEST(WidgetMultiDisplayTest, SeedingCopiesContentsOnceAndCompactsToSmallerGrid)
 {
     const WidgetDisplay mainDisp = MakeWidgetDisplay(L"disp-main", 0, 0, 2560, 1440, true);
-    const WidgetDisplay smallDisp = MakeWidgetDisplay(L"disp-small", 2560, 0, 1000, 720, false, 0, std::nullopt);
+    const WidgetDisplay smallDisp = MakeWidgetDisplay(L"disp-small", 2560, 0, 1000, 720, false, 0);
     const int smallCols = WidgetDisplayCols(smallDisp);
     const int smallRows = WidgetDisplayRows(smallDisp);
     ASSERT_LT(smallCols, WidgetDisplayCols(mainDisp));
@@ -279,12 +279,12 @@ TEST(WidgetMultiDisplayTest, RemovedAllDisplayIsNotReSeededAndUnpluggedWidgetsSu
 
 TEST(WidgetMultiDisplayTest, CrossDisplayDropTargetChoiceAndFullDisplayFallback)
 {
-    const WidgetDisplay left = MakeWidgetDisplay(L"disp-left", 0, 0, 1920, 1080, true, -1, BarEdge::Bottom, 1.f);
+    const WidgetDisplay left = MakeWidgetDisplay(L"disp-left", 0, 0, 1920, 1080, true, -1, 1.f);
     // Small secondary display that fits exactly 2x1 small cells (420x300 without bar/stage).
-    const WidgetDisplay right = MakeWidgetDisplay(L"disp-right", 1920, 0, 420, 300, false, 0, std::nullopt, 1.f);
+    const WidgetDisplay right = MakeWidgetDisplay(L"disp-right", 1920, 0, 420, 300, false, 0, 1.f);
     ASSERT_EQ(WidgetDisplayCols(right), 2);
     ASSERT_EQ(WidgetDisplayRows(right), 1);
-    EXPECT_LT(WidgetDisplayCols(left), WidgetDisplayCols(MakeWidgetDisplay(L"disp-nostage", 0, 0, 1920, 1080, true, 0, BarEdge::Bottom, 1.f)));
+    EXPECT_LT(WidgetDisplayCols(left), WidgetDisplayCols(MakeWidgetDisplay(L"disp-nostage", 0, 0, 1920, 1080, true, 0, 1.f)));
 
     const RECT dropAtRightCell0 = WidgetDisplayCellRect(right, 0, 0, WidgetSize::Small, false);
     const POINT releaseRight0{(dropAtRightCell0.left + dropAtRightCell0.right) / 2, (dropAtRightCell0.top + dropAtRightCell0.bottom) / 2};
@@ -320,4 +320,260 @@ TEST(WidgetMultiDisplayTest, CrossDisplayDropTargetChoiceAndFullDisplayFallback)
     // Mode "desktop" (only disp-left active): releasing over disp-right stays on disp-left.
     WidgetDropTarget desktopOnly = ResolveWidgetDropTarget({left}, L"disp-left", 1, 1, WidgetSize::Small, dropAtRightCell0, releaseRight0, false, {});
     EXPECT_EQ(desktopOnly.display, L"disp-left");
+}
+
+TEST(WidgetMultiDisplayTest, NarrowDockBlocksOnlyItsRectangleAndWideningDoesNotMoveSavedCell)
+{
+    auto display = MakeWidgetDisplay(L"main", 0, 0, 940, 568, true);
+    display.dock = {400, 490, 535, 540};
+    EXPECT_TRUE(WidgetCellAvoidsBars(display, 0, 2, WidgetSize::Small, false));
+    EXPECT_FALSE(WidgetCellAvoidsBars(display, 2, 2, WidgetSize::Small, false));
+    EXPECT_TRUE(WidgetCellAvoidsBars(display, 4, 2, WidgetSize::Small, false));
+    const RECT blocked = WidgetDisplayCellRect(display, 2, 2, WidgetSize::Small, false);
+    const auto drop = ResolveWidgetDropTarget({display}, display.id, 0, 2, WidgetSize::Small, blocked, {450, 480}, false, {});
+    EXPECT_TRUE(drop.changed);
+    EXPECT_TRUE(WidgetCellAvoidsBars(display, drop.col, drop.row, WidgetSize::Small, false));
+    std::vector<WidgetGridSlot> slots{{WidgetSize::Small, 0, 2}};
+    const auto refit = [&] {
+        RefitWidgetGrid(slots, WidgetDisplayCols(display), WidgetDisplayRows(display),
+                        [&](int c, int r, WidgetSize size) { return WidgetCellAvoidsBars(display, c, r, size, false); });
+    };
+    refit();
+    EXPECT_EQ(slots.front().row, 2);
+    const RECT shown = display.dock;
+    display.dock = {0, 490, 940, 540};
+    refit();
+    EXPECT_EQ(slots.front().row, 1);
+    EXPECT_EQ(slots.front().savedRow, 2);
+    display.dock = shown;
+    refit();
+    EXPECT_EQ(slots.front().row, 2);
+}
+
+TEST(WidgetMultiDisplayTest, MenuAndSideDocksAvoidOnlyTheDisplayTheyOccupy)
+{
+    auto display = MakeWidgetDisplay(L"right", 1920, 0, 940, 568);
+    display.menuBar = {1920, 0, 2860, 22}; // clearance reaches the first row
+    EXPECT_FALSE(WidgetCellAvoidsBars(display, 1, 0, WidgetSize::Small, false));
+    EXPECT_TRUE(WidgetCellAvoidsBars(display, 1, 1, WidgetSize::Small, false));
+    display.dock = {1920, 100, 1960, 450};
+    EXPECT_FALSE(WidgetCellAvoidsBars(display, 0, 1, WidgetSize::Small, false));
+    EXPECT_TRUE(WidgetCellAvoidsBars(display, 1, 1, WidgetSize::Small, false));
+    display.dock = {2820, 100, 2860, 450};
+    EXPECT_FALSE(WidgetCellAvoidsBars(display, 0, 1, WidgetSize::Small, true));
+    EXPECT_TRUE(WidgetCellAvoidsBars(display, 1, 1, WidgetSize::Small, true));
+    const auto other = MakeWidgetDisplay(L"left", 0, 0, 1920, 1080, true);
+    EXPECT_TRUE(WidgetCellAvoidsBars(other, 0, 0, WidgetSize::Small, false));
+}
+
+TEST(WidgetMultiDisplayTest, SeedsAgainstDockOnTheConfiguredSide)
+{
+    const auto main = MakeWidgetDisplay(L"main", 0, 0, 940, 568, true);
+    auto other = MakeWidgetDisplay(L"other", 940, 0, 940, 568);
+    other.dock = {1835, 20, 1880, 180};
+    std::vector<WidgetRecord> widgets{{WidgetKind::Clock, WidgetSize::Small, 0, 0, main.id}};
+    std::vector<std::wstring> seeded{main.id};
+    ASSERT_TRUE(SeedMissingWidgetDisplays(widgets, seeded, {main, other}, main.id, true, true));
+    ASSERT_EQ(widgets.size(), 2u);
+    EXPECT_EQ(widgets.back().display, other.id);
+    EXPECT_TRUE(WidgetCellAvoidsBars(other, widgets.back().col, widgets.back().row, WidgetSize::Small, true));
+    EXPECT_FALSE(WidgetCellAvoidsBars(other, 0, 0, WidgetSize::Small, true));
+}
+
+TEST(WidgetMultiDisplayTest, CapsuleFootprintReservesWholeGridWidgetOnItsDisplay)
+{
+    auto display = MakeWidgetDisplay(L"main", 0, 0, 940, 568, true);
+    const auto other = MakeWidgetDisplay(L"other", 940, 0, 940, 568);
+    const RECT capsule = WidgetDisplayCellRect(display, 1, 0, WidgetSize::Small, false);
+    display.capsule = capsule;
+    const RECT drop = WidgetDisplayCellRect(display, 0, 0, WidgetSize::Medium, false);
+    const auto target = ResolveWidgetDropTarget({display, other}, display.id, 0, 1, WidgetSize::Medium, drop, {100, 100}, false, {});
+    RECT intersection{};
+    const RECT placed = WidgetDisplayCellRect(display, target.col, target.row, WidgetSize::Medium, false);
+    EXPECT_FALSE(IntersectRect(&intersection, &placed, &capsule));
+}
+
+TEST(WidgetMultiDisplayTest, RefitKeepsValidSavingsAndReservesFullFootprints)
+{
+    auto screen = MakeWidgetDisplay(L"main", 0, 0, 940, 568, true);
+    const auto other = MakeWidgetDisplay(L"other", 940, 0, 940, 568);
+    std::vector<WidgetGridSlot> slots{{WidgetSize::Large, 0, 0}, {WidgetSize::Medium, 0, 0}, {WidgetSize::Small, 1, 1}, {WidgetSize::Small, 4, 1}};
+    const auto refit = [&](const WidgetDisplay& d) {
+        RefitWidgetGrid(slots, WidgetDisplayCols(d), WidgetDisplayRows(d),
+                        [&](int c, int r, WidgetSize size) { return WidgetCellAvoidsBars(d, c, r, size, false); });
+        for (size_t i = 0; i < slots.size(); ++i)
+            for (size_t j = i + 1; j < slots.size(); ++j) {
+                const auto& a = slots[i];
+                const auto& b = slots[j];
+                if (a.overflowHidden || b.overflowHidden)
+                    continue;
+                const RECT ra = WidgetDisplayCellRect(d, a.col, a.row, a.size, false);
+                const RECT rb = WidgetDisplayCellRect(d, b.col, b.row, b.size, false);
+                RECT intersect{};
+                EXPECT_FALSE(IntersectRect(&intersect, &ra, &rb));
+            }
+    };
+    refit(screen);
+    EXPECT_EQ(slots[0].row, 0);
+    EXPECT_EQ(slots[3].col, 4);
+    screen.dock = {0, 20, 940, 220};
+    refit(screen);
+    EXPECT_TRUE(slots[0].overflowHidden);
+    EXPECT_EQ(slots[0].savedRow, 0);
+    refit(other);
+    EXPECT_FALSE(slots[0].overflowHidden);
+    EXPECT_EQ(slots[0].row, 0);
+}
+
+TEST(WidgetPlacementTest, TallerCapsuleAvoidsAnAdjacentGridWidget)
+{
+    const RECT work{0, 0, 940, 568};
+    const RECT grid[]{{24, 46, 360, 206}};
+    const auto single = PlaceMonitorCapsule(work, {}, 250, 22, false, 0, 0, 96, true, {}, grid);
+    const auto dual = PlaceMonitorCapsule(work, {}, 250, 44, false, 0, 0, 96, true, {}, grid);
+    ASSERT_TRUE(single);
+    ASSERT_TRUE(dual);
+    EXPECT_EQ(single->left, 8);
+    EXPECT_EQ(dual->top, 214);
+    const RECT all[]{work};
+    EXPECT_FALSE(PlaceMonitorCapsule(work, {}, 250, 44, false, 0, 0, 96, true, {}, all));
+}
+
+TEST(WidgetPlacementTest, FreeCapsuleMigratesAndRoundTripsAlongsideLegacyGrid)
+{
+    Settings old;
+    old.monitorCapsuleCorner = L"right";
+    old.monitorCapsuleVertical = L"top";
+    old.monitorCapsuleX = 21;
+    old.monitorCapsuleY = 53;
+    old.monitorCapsuleDisplayMode = L"fixed";
+    old.monitorCapsuleDisplay = L"second";
+    WidgetLayoutData data;
+    ASSERT_TRUE(ParseWidgetLayoutJson(LR"({"widgets":[{"kind":"music","size":"medium","col":2,"row":1}]})", L"main", data));
+    ASSERT_FALSE(data.capsule);
+    data.capsule = MigrateMonitorCapsule(old);
+    EXPECT_TRUE(data.capsule->alwaysOnTop);
+    data.capsule->alwaysOnTop = false;
+    WidgetLayoutData loaded;
+    ASSERT_TRUE(ParseWidgetLayoutJson(SerializeWidgetLayoutJson(data), L"main", loaded));
+    ASSERT_EQ(loaded.widgets.size(), 1u);
+    EXPECT_EQ(loaded.widgets.front().col, 2);
+    ASSERT_TRUE(loaded.capsule);
+    EXPECT_EQ(loaded.capsule->display, L"second");
+    EXPECT_EQ(loaded.capsule->displayMode, L"fixed");
+    EXPECT_TRUE(loaded.capsule->anchor.right && loaded.capsule->anchor.top);
+    EXPECT_EQ(loaded.capsule->anchor.x, 21);
+    EXPECT_EQ(loaded.capsule->anchor.y, 53);
+    EXPECT_FALSE(loaded.capsule->alwaysOnTop);
+}
+
+TEST(WidgetPlacementTest, VisibleOwnerKeepsSavedCellAndReleasesItOnMoveOrShrink)
+{
+    std::vector<WidgetGridSlot> slots{{WidgetSize::Small, 1, 0, 1, 0, true}, {WidgetSize::Medium, 0, 0, 0, 0, false}};
+    RefitWidgetGrid(slots, 2, 1);
+    EXPECT_TRUE(slots[0].overflowHidden);
+    EXPECT_EQ(slots[1].col, 0);
+    slots[1].size = WidgetSize::Small;
+    RefitWidgetGrid(slots, 2, 1);
+    EXPECT_FALSE(slots[0].overflowHidden);
+    EXPECT_EQ(slots[0].col, 1);
+    slots = {{WidgetSize::Small, 0, 0, 0, 0, true}, {WidgetSize::Small, 0, 0, 0, 0, false}};
+    RefitWidgetGrid(slots, 1, 1);
+    EXPECT_TRUE(slots[0].overflowHidden);
+    EXPECT_FALSE(slots[1].overflowHidden);
+    slots[1].savedCol = 1;
+    RefitWidgetGrid(slots, 2, 1);
+    EXPECT_FALSE(slots[0].overflowHidden);
+    EXPECT_EQ(slots[0].col, 0);
+    EXPECT_EQ(slots[1].col, 1);
+}
+
+TEST(WidgetPlacementTest, StartupMirrorsAuthoritativeCapsuleDisplay)
+{
+    Settings settings;
+    settings.monitorCapsuleX = 17;
+    FreeWidgetPlacement placement;
+    placement.displayMode = L"fixed";
+    placement.display = L"secondary";
+    EXPECT_TRUE(MirrorCapsuleDisplay(settings, placement));
+    EXPECT_EQ(settings.monitorCapsuleDisplayMode, L"fixed");
+    EXPECT_EQ(settings.monitorCapsuleDisplay, L"secondary");
+    EXPECT_EQ(settings.monitorCapsuleX, 17);
+    EXPECT_FALSE(MirrorCapsuleDisplay(settings, placement));
+}
+
+TEST(WidgetFreePlacementTest, PushesBesideCapsuleAndAllowsDockHeight)
+{
+    const WidgetDisplay display{L"main", nullptr, {0, 0, 1200, 800}, {0, 0, 1200, 800}, true, 0, 1.f,
+                                {350, 730, 900, 790}, {}, {700, 605, 1050, 710}};
+    const auto obstacles = WidgetBarObstacles(display);
+    const auto beside = PlaceWidgetRect(display.work, {550, 565, 710, 725}, obstacles, 1.f, true);
+    ASSERT_TRUE(beside);
+    EXPECT_EQ(beside->right, 692);
+    const RECT nextToDock{100, 630, 260, 790};
+    const auto atDockHeight = PlaceWidgetRect(display.work, nextToDock, obstacles, 1.f, false);
+    ASSERT_TRUE(atDockHeight);
+    EXPECT_TRUE(EqualRect(&*atDockHeight, &nextToDock));
+}
+
+TEST(WidgetFreePlacementTest, SnapsGapAlignmentAndScreenMarginWithinTwelveDip)
+{
+    const RECT work{0, 0, 1200, 800};
+    const std::vector<RECT> neighbors{{400, 200, 560, 360}};
+    const auto snapped = PlaceWidgetRect(work, {236, 212, 396, 372}, neighbors, 1.f, true);
+    ASSERT_TRUE(snapped);
+    EXPECT_EQ(snapped->right, 384);
+    EXPECT_EQ(snapped->top, 200);
+    const auto outside = PlaceWidgetRect(work, {223, 213, 383, 373}, neighbors, 1.f, true);
+    ASSERT_TRUE(outside);
+    EXPECT_EQ(outside->top, 213);
+    const auto margin = PlaceWidgetRect(work, {36, 90, 196, 250}, {}, 1.f, true);
+    ASSERT_TRUE(margin);
+    EXPECT_EQ(margin->left, 24);
+}
+
+TEST(WidgetFreePlacementTest, MigrationPreservesPixelsAcrossRestoredAppBars)
+{
+    const RECT screen{0, 0, 1200, 900};
+    for (bool right : {false, true}) {
+        WidgetDisplay restored{L"main", nullptr, screen, screen, true, 0, 1.25f};
+        restored.legacyWork = right ? RECT{0, 0, 1140, 900} : RECT{0, 32, 1200, 900};
+        WidgetDisplay legacy = restored;
+        legacy.work = restored.legacyWork;
+        const auto cell = WidgetDisplayCellRect(legacy, 1, 1, WidgetSize::Small, right);
+        const auto offset = MigrateWidgetCell(restored, 1, 1, WidgetSize::Small, right);
+        const auto migrated = WidgetPositionRect(restored, offset, WidgetSize::Small, right);
+        EXPECT_TRUE(EqualRect(&cell, &migrated));
+    }
+}
+
+TEST(WidgetFreePlacementTest, MigratesTheOldCellAndReturnsAfterObstaclesClear)
+{
+    const WidgetDisplay display{L"main", nullptr, {-900, 0, 900, 1250}, {-900, 0, 900, 1250}, true, 0, 1.25f};
+    for (bool right : {false, true}) {
+        const auto pos = MigrateWidgetCell(display, 2, 1, WidgetSize::Medium, right);
+        const auto wanted = WidgetPositionRect(display, pos, WidgetSize::Medium, right);
+        const auto legacy = WidgetDisplayCellRect(display, 2, 1, WidgetSize::Medium, right);
+        EXPECT_TRUE(EqualRect(&wanted, &legacy));
+        const std::vector<RECT> obstacles{wanted};
+        const auto displaced = PlaceWidgetRect(display.work, wanted, obstacles, 1.25f, false);
+        ASSERT_TRUE(displaced);
+        EXPECT_FALSE(EqualRect(&wanted, &*displaced));
+        const auto restored = PlaceWidgetRect(display.work, wanted, {}, 1.25f, false);
+        ASSERT_TRUE(restored);
+        EXPECT_TRUE(EqualRect(&wanted, &*restored));
+    }
+}
+
+TEST(WidgetFreePlacementTest, HandlesOneHundredObstaclesInTheUnobstructedPreviewPath)
+{
+    std::vector<RECT> obstacles;
+    for (LONG i = 0; i < 100; ++i) {
+        const LONG x = 300 + (i % 10) * 180, y = (i / 10) * 180;
+        obstacles.push_back({x, y, x + 160, y + 160});
+    }
+    const RECT wanted{70, 83, 230, 243};
+    const auto result = PlaceWidgetRect({0, 0, 2400, 2200}, wanted, obstacles, 1.f, false);
+    ASSERT_TRUE(result);
+    EXPECT_TRUE(EqualRect(&wanted, &*result));
 }

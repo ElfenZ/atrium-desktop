@@ -28,6 +28,10 @@ struct Notice {
     DWORD pid = 0;                 // sender process id when known (multi-instance isolation)
     std::wstring trayHostKey;      // hosted tray icon key when originated from a tray flash
     IconImage icon;                // resolved app logo for the notification card (empty = text-only)
+    std::vector<uint64_t> badgeCredits; // per-toast credits; carried through notification merges
+    bool flashFallback = false;    // textless IM placeholder, eligible for replacement by its dedicated reader
 };
+
+inline bool IsWindowsToast(const Notice& n) { return n.source == L"windows"; }
 
 } // namespace atrium

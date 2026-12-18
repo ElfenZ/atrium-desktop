@@ -55,10 +55,15 @@ class NowPlayingCard {
 public:
     explicit NowPlayingCard(HINSTANCE instance);
 
-    // entry: the now-playing entry on the bar (screen px); bar: the bar's glass.
-    void Open(RECT entry, RECT bar);
+    // entry: the now-playing entry on the bar (screen px); bar: the bar's glass. `activate` false
+    // shows the card without taking the focus (opened by a hover); a click makes it ordinary again.
+    void Open(RECT entry, RECT bar, bool activate = true);
+    // Turns a hover-opened card into an ordinary one: it takes the focus and closes on a click outside.
+    void MakeRegular();
     void Close();
     bool Visible() const { return surface_.Visible(); }
+    // The card's content rectangle (screen px), for the hover leave test.
+    RECT ClientRect() const { return surface_.Rect(); }
     ULONGLONG LastClosed() const { return lastClosed_; }
     void Update(const MediaSnapshot& snapshot);
     void WakeBars();
@@ -72,6 +77,8 @@ public:
     }
     std::function<void(MediaCommand, int64_t positionUs)> onCommand;
     std::function<void()> onClose;
+    // A click or key on the card: a card opened by a hover becomes an ordinary one (it keeps the focus).
+    std::function<void()> onInteract;
 
 private:
     enum class Part { None, Track, Previous, Play, Next, Session, Art, Like, Lyrics };
@@ -114,6 +121,7 @@ private:
     // session's timeline catches up.
     bool dragging_ = false;
     bool closing_ = false;
+    bool regular_ = true; // took the focus: a click outside (deactivation) closes it; a hover-open card does not
     float dragFraction_ = 0;
     std::optional<int64_t> seekTo_;
     double seekAt_ = 0;

@@ -373,6 +373,7 @@ TaskPin ResolveTaskPin(const PinnedApp& app)
         }
     }
     p.multipleWindows = AllowsMultipleWindows(PinnedApp{app.name, p.exe, args, aumid, app.multipleWindows});
+    p.arguments = std::move(args);
     p.target = Lower(target);
     if (!aumid.empty()) {
         p.key = Lower(aumid);

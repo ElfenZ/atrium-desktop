@@ -881,6 +881,7 @@ void PaintWidget(Canvas& c, WidgetKind kind, WidgetSize size, WidgetMaterial mat
     case WidgetKind::Music: PaintMusicFace(c, size, world, p, fw, fh, hits); break;
     case WidgetKind::DeskFiles:
     case WidgetKind::DeskApps: PaintShelfFace(c, kind, size, content, world, p, fw, fh, hits); break;
+    case WidgetKind::MonitorCapsule: break; // the free surface paints its own readings
     }
 }
 

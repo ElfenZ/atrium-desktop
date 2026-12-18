@@ -72,6 +72,7 @@ add_executable(atrium_unit_tests
     tray_host_exit.cpp
     tray_interaction.cpp
     tray_match.cpp
+    tray_pin_identity.cpp
     touch_gestures.cpp
     widget_layout.cpp
     quick_answer.cpp
@@ -103,6 +104,18 @@ gtest_discover_tests(atrium_render_tests
     TEST_LIST atrium_render_tests_LIST
     EXTRA_ARGS --development --data-dir "${CMAKE_CURRENT_BINARY_DIR}/test_data/render"
     PROPERTIES LABELS "render" TIMEOUT 60)
+
+# No Atrium process or real notification source: exercises recovery policy and listener lifecycle.
+add_executable(notification_stability_tests notification_stability.cpp)
+target_link_libraries(notification_stability_tests PRIVATE atrium_core_lib)
+add_test(NAME notification_stability_tests COMMAND notification_stability_tests)
+set_tests_properties(notification_stability_tests PROPERTIES LABELS "unit" TIMEOUT 20)
+
+# Offline telemetry regression: no provider, window or resident process.
+add_executable(system_telemetry_tests system_telemetry.cpp)
+target_include_directories(system_telemetry_tests PRIVATE ../core)
+add_test(NAME system_telemetry_tests COMMAND system_telemetry_tests)
+set_tests_properties(system_telemetry_tests PROPERTIES LABELS "unit" TIMEOUT 20)
 
 # Read-only probe of this machine's Windows settings and tools catalog (not run by ctest).
 add_executable(system_search_probe system_search_probe.cpp)

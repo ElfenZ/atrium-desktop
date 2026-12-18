@@ -650,6 +650,14 @@ void Surface::RaiseTopmost()
         SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
 }
 
+void Surface::Activate()
+{
+    if (!visible_ || !activatable_ || !hwnd_)
+        return;
+    if (!SetForegroundWindow(hwnd_))
+        SwitchToThisWindow(hwnd_, TRUE);
+}
+
 void Surface::ReserveResize(D2D1_SIZE_F sizeDip)
 {
     const bool release = sizeDip.width == 0 && sizeDip.height == 0;

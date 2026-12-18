@@ -71,9 +71,6 @@
                     <local:ToggleTile x:Name="PeekSwitch" Title="Peek at windows" SwitchName="Peek at windows"
                                       Toggled="OnPeekToggled"
                                       Note="Rest the pointer on a window's picture in the bar's preview to see that window where it is, with the other windows faded." />
-                    <local:ToggleTile x:Name="HideBannersSwitch" Title="Hide system banners" SwitchName="Hide system banners"
-                                      Toggled="OnHideBannersToggled"
-                                      Note="Turns on Windows' Do Not Disturb; notifications still appear as Atrium cards. Restored when turned off or Atrium quits." />
                     <local:ToggleTile x:Name="WinKeySwitch" Title="Win key opens Start menu" SwitchName="Win key opens Start menu"
                                       Toggled="OnWinKeyToggled" />
                     <local:ToggleTile x:Name="WinNumbersSwitch" Title="Win + number opens apps" SwitchName="Win + number opens apps"

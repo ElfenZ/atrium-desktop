@@ -683,8 +683,8 @@ AgentCommandReply DesktopAgentHostApp::ExecuteStaCommand(const AgentCommandMessa
     case AgentCommandType::TraySend: {
         if (!trayHost_)
             return {.error = L"tray_host_disabled"};
-        AgentCommandReply reply{.ok = true, .sendStatus = trayHost_->Send(cmd.key, cmd.action, cmd.at, cmd.cell)};
-        if (reply.sendStatus != HostSendStatus::Sent)
+        AgentCommandReply reply{.ok = true, .sendStatus = trayHost_->Send(cmd.key, cmd.action, cmd.at, cmd.cell, cmd.expected)};
+        if (reply.sendStatus != HostSendStatus::Sent && reply.sendStatus != HostSendStatus::TargetChanged)
             reply.higherIntegrity =
                 std::ranges::any_of(trayHost_->Icons(), [&](const auto& icon) { return icon.key == cmd.key && WindowHasHigherIntegrity(icon.hwnd); });
         return reply;

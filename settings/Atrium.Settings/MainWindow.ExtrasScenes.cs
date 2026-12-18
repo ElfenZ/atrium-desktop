@@ -105,7 +105,7 @@ public sealed partial class MainWindow
         protected override bool IsOpen => M.CurrentSettings.ShowNowPlaying;
         protected override Size PopupSize => new(CW, CH);
         // One slot right of the status entry, where the bar puts it.
-        protected override Vector2 Anchor => new((float)(Bar!.StatusX >= 0 ? Bar.StatusX + Bar.P * 1.6 : BarRight - 2 * Bar.P), (float)PopupBottom);
+        protected override Vector2 Anchor => new((float)(Bar!.MusicX >= 0 ? Bar.MusicX + Bar.MusicW / 2 : BarRight - 2 * Bar.P), (float)PopupBottom);
 
         protected override (GlassTile[] Tiles, object State) Pieces()
         {
@@ -211,7 +211,7 @@ public sealed partial class MainWindow
             M.CurrentSettings.ShowFolderStacks || M.CurrentSettings.FolderStacks.Count > 0 || M.CurrentSettings.FolderStackFiles.Count > 0;
         protected override Size PopupSize => Fan ? new Size(360, Gap + Icon + 6 * StepY + Margin) : new Size(ColumnW, 2 * ColumnPad + 5 * RowH);
         // One slot left of the tray, where the bar puts it.
-        protected override Vector2 Anchor => new((float)(Bar!.TrayX >= 0 ? Bar.TrayX - Bar.P * 0.6 : BarRight - 3 * Bar.P), (float)PopupBottom);
+        protected override Vector2 Anchor => new((float)(Bar!.TrayX >= 0 ? Bar.TrayX + Bar.TrayW / 2 : BarRight - 3 * Bar.P), (float)PopupBottom);
         protected override void Ink(int piece, bool dark) => _ink.Set(dark);
         protected override void Entered() => _opened = double.MaxValue;
         protected override void PoppedIn() => _opened = Now;
@@ -287,7 +287,7 @@ public sealed partial class MainWindow
             var items = f.Items;
             while (_items.Count < items.Length)
             {
-                var glyph = Symbol(Atrium.Settings.Icon.Folder, IconSize.Xl, _ink.Text);
+                var glyph = Symbol(Settings.Icon.Folder, IconSize.Xl, _ink.Text);
                 var picture = new Image { Stretch = Stretch.Uniform, Visibility = Visibility.Collapsed, IsHitTestVisible = false };
                 var icon = new Grid { IsHitTestVisible = false, Children = { glyph, picture } };
                 var name = Words(Design.TypeBody, _ink.Text, false, TextAlignment.Center);

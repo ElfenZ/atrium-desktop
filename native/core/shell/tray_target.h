@@ -2,6 +2,7 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 #include <cstddef>
 
@@ -73,6 +74,30 @@ inline bool SameGestureTarget(const TargetKey& a, const TargetKey& b)
         return !a.runtime.empty() && a.runtime == b.runtime && (!a.identity.empty() || a.tip == b.tip);
     return !a.identity.empty();
 }
+// The bottom panel follows the laid-out slots of its own bar. An owner of zero
+// is a regular tray session (menu bar, Start or a non-bottom Dock).
+struct DockOverflowSlots {
+    uint64_t owner = 0;
+    std::vector<TargetKey> visible;
+
+    bool IsFor(uint64_t bar) const { return owner != 0 && owner == bar; }
+    bool Update(uint64_t bar, std::vector<TargetKey> slots)
+    {
+        if (!IsFor(bar) || visible == slots)
+            return false;
+        visible = std::move(slots);
+        return true;
+    }
+    bool Hides(const TargetKey& icon) const
+    {
+        if (owner)
+            for (const auto& slot : visible)
+                if (SameGestureTarget(slot, icon))
+                    return true;
+        return false;
+    }
+};
+
 inline std::vector<size_t> StableOrder(const std::vector<TargetKey>& previous, const std::vector<TargetKey>& fresh)
 {
     std::vector<size_t> order;

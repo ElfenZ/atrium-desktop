@@ -216,6 +216,11 @@ struct MessengerSourceMeta {
     std::wstring hostKey;
 };
 
+// Feishu details and flash fallbacks stay in the center. WeChat is the only
+// source that shows an Atrium popup when the dedicated reader supplied no notice.
+inline bool MessengerNoticeIsSilent(Messenger m) { return m == Messenger::Feishu; }
+inline bool MessengerFlashUsesPopup(Messenger m) { return m == Messenger::WeChat; }
+
 struct NoticeSourceSettings {
     bool bar = true;
     bool notifyListener = false;
@@ -224,11 +229,14 @@ struct NoticeSourceSettings {
     bool notifyFeishu = false;
     bool notifyWeCom = false;
     bool notifyDingTalk = false;
+    bool notifyKiki = false;
 };
 
 // Returns whether a messenger's own notification toggle (or Other apps for None) is on.
 inline bool MessengerEnabled(Messenger m, const NoticeSourceSettings& s)
 {
+    if (!s.bar)
+        return false;
     switch (m) {
     case Messenger::WeChat: return s.notifyWeChat;
     case Messenger::QQ: return s.notifyQQ;
@@ -239,12 +247,23 @@ inline bool MessengerEnabled(Messenger m, const NoticeSourceSettings& s)
     }
 }
 
-// Gates incoming cards by source and resolved messenger without cross-source leakage.
-inline bool NoticeSourceEnabled(std::wstring_view source, Messenger messenger, const NoticeSourceSettings& s)
+inline bool IsKikiNoticeIdentity(std::wstring_view identity)
 {
+    const std::wstring folded = MessengerLower(std::wstring(identity));
+    const auto file = std::wstring_view(folded).substr(folded.find_last_of(LR"(\/)") + 1);
+    return folded == L"com.kiki.desktop" || file == L"kiki-desktop.exe" || file == L"kiki-desktop";
+}
+
+// Gates incoming cards by source and resolved messenger without cross-source leakage.
+inline bool NoticeSourceEnabled(std::wstring_view source, Messenger messenger, const NoticeSourceSettings& s, bool kiki = false)
+{
+    if (!s.bar)
+        return false;
     if (source == L"atrium")
-        return s.bar;
+        return true;
     if (source == L"windows") {
+        if (kiki)
+            return s.notifyKiki;
         if (messenger == Messenger::QQ)
             return s.notifyQQ;
         if (messenger != Messenger::None)
@@ -309,6 +328,23 @@ public:
             if (key.first == m && (key.second == pid || key.second == 0) && count > 0)
                 total += count;
         return total;
+    }
+
+    int TrayCount(Messenger m, DWORD pid, bool onlyIcon) const
+    {
+        return (pid ? ExactCount(m, pid) : 0) + (onlyIcon ? ExactCount(m, 0) : 0);
+    }
+
+    bool ClearTray(Messenger m, DWORD pid, bool onlyIcon)
+    {
+        const bool exact = pid && counts_.erase({m, pid}) != 0;
+        const bool unassigned = onlyIcon && counts_.erase({m, 0}) != 0;
+        return exact || unassigned;
+    }
+
+    template<class Live> bool Prune(Live&& live)
+    {
+        return std::erase_if(counts_, [&](const auto& entry) { return !live(entry.first.first, entry.first.second); }) != 0;
     }
 
     int ExactCount(Messenger m, DWORD pid) const

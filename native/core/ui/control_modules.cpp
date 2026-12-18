@@ -5,6 +5,8 @@
 // centre opens and flipped on the slow worker, shown flipped at once; the actions (a screenshot, a
 // recording, the calculator, Windows' Settings) close the centre and start.
 #include "ui/control_center.h"
+
+#include "settings.h"
 #include "design_tokens.h"
 
 #include "localization.h"
@@ -273,14 +275,13 @@ void ControlCenter::ReadModules()
             ids.push_back(p.id);
     if (ids.empty())
         return;
-    const bool dndLocal = dndOn_;
-    const bool ours = quietIsOurs && quietIsOurs();
-    slowWorker_.Post(L"modules", [this, ids = std::move(ids), dndLocal, ours] {
+    slowWorker_.Post(L"modules", [this, ids = std::move(ids)] {
         std::map<std::wstring, std::optional<bool>> read;
         for (const std::wstring& id : ids) {
-            if (id == L"dnd")
-                read[id] = dndLocal ? true : (ours ? false : IsQuietProfileActive(QuietProfile()));
-            else
+            if (id == L"dnd") {
+                const std::wstring profile = IsDevelopmentBuild() ? L"" : QuietProfile();
+                read[id] = profile.empty() ? std::nullopt : std::optional(IsQuietProfileActive(profile));
+            } else
                 read[id] = ReadSwitch(id);
         }
         PostResult(WM_CC_MODULES, [&] { moduleSlot_ = std::move(read); });
@@ -307,26 +308,17 @@ void ControlCenter::RunAction(const std::wstring& id)
 
 void ControlCenter::FlipDnd()
 {
-    if (moduleBusy_.contains(L"dnd"))
+    if (IsDevelopmentBuild() || !requestDnd || moduleBusy_.contains(L"dnd"))
         return;
     const auto it = moduleOn_.find(L"dnd");
-    const bool cur = it != moduleOn_.end() && it->second.has_value() ? *it->second : dndOn_;
-    const bool want = !cur;
-    dndOn_ = want;
-    moduleOn_[L"dnd"] = want;
+    if (it == moduleOn_.end() || !it->second.has_value())
+        return;
+    const bool want = !*it->second;
     moduleBusy_.insert(L"dnd");
     surface_.Invalidate();
-    if (onDnd)
-        onDnd(want);
-    const bool ours = quietIsOurs && quietIsOurs();
-    slowWorker_.Post({}, [this, want, ours] {
-        if (!ours && !SetQuietProfile(want ? kQuietProfile : kQuietProfileOff))
-            Log(L"control: dnd could not be switched %s in Windows", want ? L"on" : L"off");
-        PostResult(WM_CC_MODULES, [&] {
-            if (!moduleSlot_)
-                moduleSlot_.emplace();
-            (*moduleSlot_)[L"dnd"] = want;
-        });
+    slowWorker_.Post({}, [this, want] {
+        const auto observed = requestDnd(want);
+        PostResult(WM_CC_MODULES, [&] { dndSlot_.emplace(observed); });
     });
 }
 
@@ -370,17 +362,35 @@ void ControlCenter::FlipModule(const std::wstring& id)
 
 void ControlCenter::TakeModules()
 {
-    auto read = TakeResult(moduleSlot_);
-    if (!read)
+    const auto read = TakeResult(moduleSlot_);
+    const auto dndResult = TakeResult(dndSlot_);
+    if (!read && !dndResult)
         return;
-    bool airplaneChanged = false;
-    for (auto& [id, on] : *read) {
-        if (id == L"dnd" && on.has_value())
+    auto updateDnd = [this](const std::optional<bool>& on) {
+        if (on) {
             dndOn_ = *on;
-        if (id == L"airplane" && moduleBusy_.contains(id))
-            airplaneChanged = true;
-        moduleOn_[id] = on;
-        moduleBusy_.erase(id);
+            if (onDnd)
+                onDnd(*on);
+        }
+        moduleOn_[L"dnd"] = on;
+    };
+    bool airplaneChanged = false;
+    if (read) {
+        for (const auto& [id, on] : *read) {
+            if (id == L"dnd") {
+                if (!moduleBusy_.contains(id))
+                    updateDnd(on);
+                continue;
+            }
+            if (id == L"airplane" && moduleBusy_.contains(id))
+                airplaneChanged = true;
+            moduleOn_[id] = on;
+            moduleBusy_.erase(id);
+        }
+    }
+    if (dndResult) {
+        updateDnd(*dndResult);
+        moduleBusy_.erase(L"dnd");
     }
     if (airplaneChanged) {
         if (onChanged)

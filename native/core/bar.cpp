@@ -1,4 +1,5 @@
 #include "bar.h"
+#include "shell/tray_model.h"
 
 #include "localization.h"
 #include "render/continuous_corners.h"
@@ -281,7 +282,7 @@ void Bar::DetachInput()
     UninstallStackingHooks();
     if (input_) {
         for (UINT_PTR id : {kTooltipTimer, kFileHoverTimer, kGuardTimer, kSlideTimer, kPointerTimer, kDisplayTimer, kCoverTimer, kNearTimer, kRenderWatchTimer,
-                            kAppBarRemoveTimer, kTouchHoldTimer})
+                            kAppBarRemoveTimer, kTouchHoldTimer, kTrayTaskTimer})
             KillTimer(input_, id);
         if (GetCapture() == input_)
             ReleaseCapture();
@@ -399,7 +400,12 @@ void Bar::Apply(const Settings& s)
         appVolumeWheel_.Reset();
         HideTooltip();
     }
+    const bool trayPinsChanged = settings_.trayPins != s.trayPins;
+    if (trayPinsChanged || settings_.mergePinnedTrayTasks != s.mergePinnedTrayTasks)
+        mergedTrayTasks_.clear();
     settings_ = s;
+    if (trayPinsChanged && resolveTrayPins)
+        trayPins_ = resolveTrayPins(settings_.trayPins);
     if (!settings_.touchGestures) {
         if (input_)
             KillTimer(input_, kTouchHoldTimer);
@@ -418,6 +424,17 @@ void Bar::Apply(const Settings& s)
     Relayout();
     UpdateCover(); // the hide mode may have changed
     UpdateNearWatch(); // hoverRise may have been turned on or off
+}
+
+void Bar::TrayChanged()
+{
+    if (settings_.trayPins.empty() || !resolveTrayPins)
+        return;
+    auto pins = resolveTrayPins(settings_.trayPins);
+    if (std::ranges::equal(trayPins_, pins, [](const auto& a, const auto& b) { return tray_detail::SameTrayIcon(*a, *b); }))
+        return;
+    trayPins_ = std::move(pins);
+    Relayout();
 }
 
 // Watching the pointer for the follow mode only with another display to follow it to.
@@ -509,7 +526,7 @@ void Bar::WatchDisplays()
     UpdateNearWatch();
 }
 
-void Bar::SetItems(std::vector<TaskItem> items)
+void Bar::SetItems(std::vector<TaskItem> items, bool badgesChanged)
 {
     // Title changes (a browser switching tabs) only affect the tooltips; skip
     // the relayout and the redraw unless something visible changed.
@@ -523,12 +540,20 @@ void Bar::SetItems(std::vector<TaskItem> items)
                 onAttentionRise(n.key);
         }
     }
-    bool same = AreBarItemListsVisuallyEqual(items, allItems_);
+    bool same = !(badgesChanged && !trayPins_.empty()) && AreBarItemListsVisuallyEqual(items, allItems_);
+    if (same && settings_.mergePinnedTrayTasks && !trayPins_.empty())
+        same = std::ranges::equal(items, allItems_, [](const TaskItem& a, const TaskItem& b) { return a.windows == b.windows; });
     allItems_ = std::move(items);
     if (filterTasks_)
         same = false; // monitor membership can change without the group's window count changing
     if (same) {
-        items_ = allItems_;
+        // Preserve both the display filter and tray suppression on a title-only update.
+        auto next = allItems_.begin();
+        for (auto& item : items_) {
+            next = std::find_if(next, allItems_.end(), [&](const TaskItem& updated) { return updated.key == item.key; });
+            if (next != allItems_.end())
+                item = *next++;
+        }
         UpdateTooltips();
     } else {
         Relayout();
@@ -823,12 +848,26 @@ void Bar::SetDoNotDisturb(bool on)
     Relayout();
 }
 
+std::wstring Bar::TaskEntryKey(HWND window) const
+{
+    const auto ownsWindow = [&](const TaskItem& t) { return std::ranges::find(t.windows, window) != t.windows.end(); };
+    if (const auto task = std::ranges::find_if(items_, ownsWindow); task != items_.end())
+        return task->key;
+    for (const auto& task : allItems_)
+        if (visibleTrayTaskEntries_.contains(task.key) && ownsWindow(task) &&
+            (!filterTasks_ || MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST) == hmonitor_))
+            return task.key;
+    return {};
+}
+
 RECT Bar::EntryRect(const std::wstring& key) const
 {
+    const auto merged = visibleTrayTaskEntries_.find(key);
+    const auto& entryKey = merged == visibleTrayTaskEntries_.end() ? key : merged->second;
     const EdgeFrame frame{edge_, window_};
     auto rect = [&](const D2D1_RECT_F& r) { return frame.ToArea(RECT{LONG(r.left), LONG(r.top), LONG(r.right), LONG(r.bottom)}); };
     for (const auto& it : scene_.extras)
-        if (it.key == key)
+        if (it.key == entryKey)
             return rect(it.plate);
     for (const auto& it : scene_.items)
         if (it.key == key)
@@ -840,6 +879,11 @@ RECT Bar::EntryRect(const std::wstring& key) const
     if (key == kStartKey || key == kLaunchpadKey || key == kSpotlightKey)
         return frame.ToArea(RECT{LONG(scene_.bar.left), LONG(scene_.bar.top), LONG(scene_.bar.left) + h, LONG(scene_.bar.bottom)});
     return frame.ToArea(RECT{LONG(scene_.bar.right) - h, LONG(scene_.bar.top), LONG(scene_.bar.right), LONG(scene_.bar.bottom)});
+}
+
+RECT Bar::TrayEntryRect() const
+{
+    return std::ranges::any_of(scene_.extras, [](const SceneItem& item) { return item.key == kTrayKey; }) ? EntryRect(kTrayKey) : RECT{};
 }
 
 RECT Bar::BarRect() const

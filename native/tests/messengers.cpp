@@ -1,6 +1,7 @@
 #include "notice_actions.h"
 #include "shell/badge_apps.h"
 #include "shell/messengers.h"
+#include "shell/notice_badges.h"
 #include "shell/notification_listener.h"
 #include "shell/task_rules.h"
 #include "shell/tray_model.h"
@@ -9,6 +10,8 @@
 #include "ui/notification_layout.h"
 
 #include <bcrypt.h>
+#include <shobjidl.h>
+#include <propkey.h>
 #include <gtest/gtest.h>
 #include <windows.h>
 #include <winsqlite/winsqlite3.h>
@@ -1248,4 +1251,187 @@ TEST(MessengersTest, ChatGptAndAntigravityBadges)
     EXPECT_FALSE(tracker.Any());
 }
 
+TEST(MessengersTest, GenericNoticeTaskMatchesWindowAppIdBeforeUniqueExeWords)
+{
+    TaskModel tasks(nullptr, [] {});
+    tasks.SetPins({{L"Kiki one", LR"(C:\Apps\one\kiki-desktop.exe)"}, {L"Kiki two", LR"(C:\Apps\two\kiki-desktop.exe)"},
+                   {L"Kiki short", LR"(C:\Apps\kiki.exe)"}});
+    std::vector<TaskItem> snapshot;
+    for (const auto& t : tasks.Snapshot(true))
+        if (t.pinned)
+            snapshot.push_back(t);
+    ASSERT_EQ(snapshot.size(), 3u);
+    const Notice notice{.source = L"windows", .app = L"Kiki", .appId = L"com.kiki.desktop"};
+    const auto full = std::ranges::find_if(snapshot, [&](const TaskItem& t) { return tasks.FileLocation(t.key).find(L"one") != std::wstring::npos; });
+    const auto single = std::ranges::find_if(snapshot, [&](const TaskItem& t) { return tasks.FileLocation(t.key).ends_with(L"kiki.exe"); });
+    ASSERT_NE(full, snapshot.end());
+    ASSERT_NE(single, snapshot.end());
+    EXPECT_EQ(MatchNoticeTaskKey({*full, *single}, tasks, notice), full->key);
+    EXPECT_TRUE(MatchNoticeTaskKey({*single}, tasks, notice).empty());
+    EXPECT_TRUE(MatchNoticeTaskKey(snapshot, tasks, notice).empty());
+
+    const HWND h = CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+    ASSERT_TRUE(h);
+    IPropertyStore* store = nullptr;
+    if (SUCCEEDED(SHGetPropertyStoreForWindow(h, IID_PPV_ARGS(&store)))) {
+        PROPVARIANT value{};
+        value.vt = VT_LPWSTR;
+        wchar_t appId[] = L"COM.KIKI.DESKTOP";
+        value.pwszVal = appId;
+        EXPECT_TRUE(SUCCEEDED(store->SetValue(PKEY_AppUserModel_ID, value)));
+        single->windows = {h};
+        EXPECT_EQ(MatchNoticeTaskKey(snapshot, tasks, notice), single->key);
+        full->windows = {h};
+        EXPECT_TRUE(MatchNoticeTaskKey(snapshot, tasks, notice).empty());
+        store->Release();
+    } else {
+        ADD_FAILURE() << "Could not open a real window property store";
+    }
+    DestroyWindow(h);
+}
+
+TEST(MessengersTest, GenericFlashPairsDoNotDoubleCountOrDiscardLaterMessages)
+{
+    using namespace notice_badges;
+    GenericFlashPairs pairs;
+    EXPECT_TRUE(pairs.StartsCount(17, FlashChannel::Window, 100));
+    EXPECT_FALSE(pairs.StartsCount(17, FlashChannel::Tray, 200));
+    EXPECT_TRUE(pairs.StartsCount(17, FlashChannel::Tray, 300));
+    EXPECT_TRUE(pairs.StartsCount(18, FlashChannel::Window, 400));
+    EXPECT_TRUE(pairs.StartsCount(17, FlashChannel::Window, 1801));
+    NoticeBadgeCounts counts;
+    EXPECT_TRUE(counts.AddFlash(L"app", BadgeApp::None, Messenger::None, true, false));
+    EXPECT_EQ(counts.Size(), 1u);
+    EXPECT_NE(counts.Credit(L"app", {}, false, false), 0u);
+    EXPECT_EQ(counts.CountFor(L"app"), 1);
+    EXPECT_EQ(counts.Size(), 1u);
+    EXPECT_TRUE(counts.Clear(L"app"));
+    EXPECT_TRUE(counts.Empty());
+}
+
+TEST(MessengersTest, TrayTipChangesRefreshMessengerWithoutStartingGenericFlash)
+{
+    const FlashingTrayIcon prior{L"wechat", L"weixin.exe", L"WeChat (2)", 17};
+    auto updated = prior;
+    updated.tip = L"WeChat (3)";
+    EXPECT_TRUE(updated.SameFlashRegistration(prior));
+    EXPECT_FALSE(updated.SameMessengerFlash(prior));
+}
+
+TEST(MessengersTest, GenericTrayBadgeRequiresUniqueTrustedRegistration)
+{
+    const Notice notice{.app = L"Kiki"};
+    const TrayIcon kiki{.tip = L"Kiki", .exe = L"C:/Apps/kiki-desktop.exe"};
+    const TrayIcon other{.tip = L"Other", .exe = L"C:/Apps/other.exe"};
+    std::vector<TrayIcon> icons{kiki, other};
+    EXPECT_EQ(MatchNoticeBadgeTray(icons, notice).icon, &icons[0]);
+    const TaskItem task{.key = L"kiki-desktop", .pinned = true, .windows = {reinterpret_cast<HWND>(1)}};
+    EXPECT_EQ(MatchNoticeTrayTask({task}, icons[0], [&](const auto&) { return kiki.exe; }), task.key);
+    EXPECT_EQ(MatchNoticeBadgeTray({TrayIcon{.tip = L"Mail Notifier", .exe = L"notifier.exe"}}, Notice{.app = L"Mail"}).icon, nullptr);
+    icons[1].tip = L"Kiki";
+    EXPECT_EQ(MatchNoticeBadgeTray(icons, notice).icon, nullptr);
+    EXPECT_TRUE(MatchNoticeBadgeTray(icons, notice).ambiguous);
+    icons.resize(1);
+    icons[0].trustedIdentity = false;
+    EXPECT_EQ(MatchNoticeBadgeTray(icons, notice).icon, nullptr);
+    auto key = notice_badges::TrayKey(kiki.exe);
+    notice_badges::NoticeBadgeCounts counts;
+    ASSERT_EQ(counts.Add(key), 1);
+    EXPECT_EQ(counts.CountFor(notice_badges::TrayKey(L"c:/apps/KIKI-DESKTOP.exe")), 1);
+    EXPECT_TRUE(counts.Prune([](const auto&) { return false; }));
+    EXPECT_EQ(counts.CountFor(key), 0);
+}
+
+TEST(MessengersTest, TrayMessengerCountsAndClickArePerIcon)
+{
+    for (auto m : {Messenger::DingTalk, Messenger::Feishu, Messenger::WeChat}) {
+        MessengerBadgeTracker tracker;
+        tracker.OnMessage(m, 42);
+        EXPECT_EQ(tracker.TrayCount(m, 42, true), 1);
+        EXPECT_EQ(tracker.TrayCount(m, 0, true), 0);
+        EXPECT_TRUE(tracker.ClearTray(m, 42, true));
+        EXPECT_EQ(tracker.TrayCount(m, 42, true), 0);
+        tracker.OnMessage(m, 0);
+        EXPECT_EQ(tracker.TrayCount(m, 42, false), 0);
+        EXPECT_EQ(tracker.TrayCount(m, 0, true), 1);
+        EXPECT_TRUE(tracker.Prune([](auto, auto) { return false; }));
+        EXPECT_EQ(tracker.TrayCount(m, 0, true), 0);
+    }
+}
+
+TEST(MessengersTest, NoticeCreditsOnlyConsumeTheMatchingUnreadNotice)
+{
+    notice_badges::NoticeBadgeCounts counts;
+    const std::wstring task = L"kiki", tray = L"tray:kiki.exe";
+    const auto oldest = counts.Credit(task, tray, false, false);
+    EXPECT_NE(counts.Credit(task, tray, false, false), 0u);
+    EXPECT_NE(counts.Credit(task, tray, false, false), 0u);
+    EXPECT_EQ(counts.Credit(task, tray, true, false), 0u);
+    EXPECT_EQ(counts.Credit(task, tray, false, true), 0u);
+    EXPECT_TRUE(counts.Forget(oldest));
+    EXPECT_FALSE(counts.Forget(oldest)); // already read or evicted later
+    EXPECT_EQ(counts.CountFor(task), 2);
+    EXPECT_EQ(counts.CountFor(tray), 2);
+    EXPECT_TRUE(counts.Prune([&](const auto& key) { return key == task; }));
+    EXPECT_EQ(counts.CountFor(tray), 0);
+}
+
+TEST(MessengersTest, GenericNoticeBadgesCountEveryOtherAppsUnreadToast)
+{
+    using namespace atrium::notice_badges;
+    // Only an unread Windows toast of an app outside the BadgeApp whitelist and the chat apps.
+    EXPECT_TRUE(CountsAsGenericBadge(L"windows", BadgeApp::None, Messenger::None, true, true));
+    EXPECT_FALSE(CountsAsGenericBadge(L"windows", BadgeApp::ChatGPT, Messenger::None, true, true));
+    EXPECT_FALSE(CountsAsGenericBadge(L"windows", BadgeApp::None, Messenger::WeChat, true, true));
+    EXPECT_FALSE(CountsAsGenericBadge(L"windows", BadgeApp::None, Messenger::None, false, true));
+    EXPECT_FALSE(CountsAsGenericBadge(L"windows", BadgeApp::None, Messenger::None, true, false));
+    EXPECT_FALSE(CountsAsGenericBadge(L"wechat", BadgeApp::None, Messenger::None, true, true));
+    EXPECT_FALSE(CountsAsGenericBadge(L"test", BadgeApp::None, Messenger::None, true, true));
+
+    NoticeBadgeCounts counts;
+    EXPECT_TRUE(counts.Empty());
+    EXPECT_EQ(counts.Add(L""), 0);
+    EXPECT_EQ(counts.Add(LR"(c:\program file\work\kiki-desktop\kiki-desktop.exe)"), 1);
+    EXPECT_EQ(counts.Add(LR"(c:\program file\work\kiki-desktop\kiki-desktop.exe)"), 2);
+    EXPECT_EQ(counts.Add(L"com.kiki.desktop", 5), 5);
+    EXPECT_EQ(counts.CountFor(L"com.kiki.desktop"), 5);
+    EXPECT_EQ(counts.CountFor(L"other"), 0);
+    EXPECT_EQ(counts.Size(), 2u);
+    // The stored count goes past 99 (the painter shows "99+" above 99, render/paint.cpp) and
+    // stops growing at kMaxCount.
+    EXPECT_GT(kMaxCount, 99);
+    EXPECT_EQ(counts.Add(L"com.kiki.desktop", 1000), kMaxCount);
+    EXPECT_EQ(counts.Add(L"com.kiki.desktop", 1000), kMaxCount);
+    // A taskbar item that is gone (the app closed, or its last window closed) loses its badge.
+    NoticeBadgeCounts pruned;
+    pruned.Add(L"app-a");
+    pruned.Add(L"app-a", 120);
+    pruned.Add(L"app-b");
+    EXPECT_EQ(pruned.CountFor(L"app-a"), 121);
+    EXPECT_TRUE(pruned.Prune([](const std::wstring& key) { return key == L"app-a"; }));
+    EXPECT_EQ(pruned.CountFor(L"app-a"), 121);
+    EXPECT_EQ(pruned.CountFor(L"app-b"), 0);
+    EXPECT_FALSE(pruned.Prune([](const std::wstring&) { return true; }));
+    // Clearing one app leaves the others; a second clear is a no-op.
+    EXPECT_TRUE(counts.Clear(L"com.kiki.desktop"));
+    EXPECT_FALSE(counts.Clear(L"com.kiki.desktop"));
+    EXPECT_EQ(counts.CountFor(L"com.kiki.desktop"), 0);
+    EXPECT_EQ(counts.CountFor(LR"(c:\program file\work\kiki-desktop\kiki-desktop.exe)"), 2);
+    counts.ClearAll();
+    EXPECT_TRUE(counts.Empty());
+}
+
 } // namespace
+
+TEST(NoticeSourcesTest, KikiWindowsNotificationsUseIndependentSwitch)
+{
+    using namespace atrium;
+    EXPECT_TRUE(IsKikiNoticeIdentity(L"com.Kiki.desktop"));
+    EXPECT_TRUE(IsKikiNoticeIdentity(LR"(C:\Programs\KIKI-DESKTOP.EXE)"));
+    EXPECT_FALSE(IsKikiNoticeIdentity(L"Kiki"));
+    EXPECT_FALSE(IsKikiNoticeIdentity(L"other.kiki.desktop"));
+    EXPECT_TRUE(NoticeSourceEnabled(L"windows", Messenger::None, {.notifyKiki = true}, true));
+    EXPECT_FALSE(NoticeSourceEnabled(L"windows", Messenger::None, {.notifyListener = true}, true));
+    EXPECT_FALSE(NoticeSourceEnabled(L"windows", Messenger::None, {.bar = false, .notifyKiki = true}, true));
+    EXPECT_FALSE(NoticeSourceEnabled(L"windows", Messenger::None, {.notifyKiki = true}, false));
+}

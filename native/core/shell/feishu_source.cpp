@@ -160,10 +160,11 @@ std::vector<std::pair<HWND, DWORD>> RefreshFeishuPopups(std::map<DWORD, std::wst
     return popups;
 }
 
-void PostFeishuPopup(HWND notify, UINT msg, const std::wstring& appId, const std::vector<std::wstring>& texts)
+void PostFeishuPopup(HWND notify, UINT msg, DWORD pid, const std::wstring& appId, const std::vector<std::wstring>& texts)
 {
     auto n = std::make_unique<Notice>();
     n->source = L"feishu";
+    n->pid = pid;
     n->app = Tr(L"Feishu");
     n->appId = appId;
     n->title = texts[0];
@@ -200,7 +201,7 @@ bool ProcessFeishuPopups(IUIAutomation* uia, IUIAutomationCondition* text, IUIAu
             continue;
         const auto appIt = procs.find(pid);
         const std::wstring appId = appIt != procs.end() ? appIt->second : std::wstring();
-        PostFeishuPopup(notify, msg, appId, t);
+        PostFeishuPopup(notify, msg, pid, appId, t);
     }
     seen = std::move(now);
     baseline = true; // popups on screen when Atrium started are not new

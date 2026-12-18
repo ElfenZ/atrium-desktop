@@ -44,8 +44,8 @@
             <TextBlock Text="System monitor" Style="{StaticResource SectionStyle}" />
             <local:ToggleTile Tag="netspeed" Title="Network speed" SwitchName="Network speed" Flat="True"
                               Note="Show live upload and download rates on the menu bar." />
-            <local:ToggleTile Tag="sysmon" Title="CPU, GPU and memory" SwitchName="CPU, GPU and memory" Flat="True"
-                              Note="Show live CPU, GPU and memory usage on the menu bar." />
+            <local:ToggleTile Tag="sysmon" Title="Hardware monitor" SwitchName="Hardware monitor" Flat="True"
+                              Note="Show CPU, GPU and memory usage. Hover for disk activity, GPU memory and CPU package power." />
         </StackPanel>
     </StackPanel>
 </UserControl>

@@ -25,6 +25,9 @@ inline constexpr const wchar_t* kMenuBarDefaultItems[] = {L"atrium",  L"settings
 // Always on it: the system's own state (no switch for them).
 inline constexpr const wchar_t* kMenuBarFixedItems[] = {L"weather", L"bluetooth", L"battery", L"network"};
 
+// Bottom bar slots, in reading order. Hidden slots keep their position in the list.
+inline constexpr const wchar_t* kDockRightDefault[] = {L"stacks", L"tray", L"nowplaying", L"status", L"ime", L"clock", L"notifications", L"desktop"};
+
 // One glass material: what a preset sets. Settings keeps the global one in its own fields.
 struct Material {
     std::wstring preset = L"liquid"; // liquid | frosted | custom (informational)
@@ -42,7 +45,7 @@ struct Material {
 // What a piece of glass belongs to. Each but Global may have a material of its own
 // (Settings::materials, under kMaterialKeys); without one it takes the global material,
 // as do the popups not named here (notifications, control centre, tray, menus).
-enum class MaterialSurface : uint8_t { Global, Taskbar, Start, Launchpad, Spotlight, Widgets };
+enum class MaterialSurface : uint8_t { Global, Taskbar, Start, Launchpad, Spotlight, Widgets, MonitorCapsule = Widgets };
 inline constexpr size_t kMaterialSurfaces = 6;
 inline constexpr const wchar_t* kMaterialKeys[kMaterialSurfaces] = {
     nullptr, L"materialTaskbar", L"materialStart", L"materialLaunchpad", L"materialSpotlight", L"materialWidgets"};
@@ -70,7 +73,9 @@ struct Settings {
     double height = 60;
     double margin = 12;              // gap above the bottom of the work area (DIP, on the 4 grid)
     double iconSize = 30;
-    double iconSpacing = 4;          // gap between neighbouring icon plates (bar and right-hand entries), DIP
+    double groupSpacing = 14;        // clearance on either side of the bottom divider, DIP
+    double statusSpacing = 12;       // visible gap in the bottom right group, DIP (DESIGN.md §12)
+    double iconSpacing = 16;         // gap between neighbouring app plates, DIP (DESIGN.md §12)
     double magnify = 1.7;            // dock magnification under the pointer: icon scale, 1 = off
     bool showStart = true;           // the start button at the left of the taskbar
     bool startTray = true;           // the tray's button in the start menu's capsule
@@ -93,6 +98,7 @@ struct Settings {
     bool showClock = true;
     bool showClockSeconds = false;    // seconds after the minutes, in the system's long time format
     bool showTray = true;
+    bool mergePinnedTrayTasks = true;
     bool showStatus = true;
     bool showNotifications = true;
     bool showDesktop = false;        // the Show Desktop slot at the bar's right end
@@ -111,6 +117,7 @@ struct Settings {
     std::wstring spotlightShortcut = L"alt+space"; // alt+space | ctrl+space | off
     bool showNowPlaying = true;      // the now-playing entry (visible while a player has a media session)
     bool nowPlayingShowPaused = true;
+    bool nowPlayingOpenOnHover = true; // the entry opens the now-playing card on a hover (DESIGN.md §13)
     std::wstring nowPlayingMotion = L"normal"; // off | subtle | normal | vivid
     std::wstring nowPlayingRhythm = L"live";   // live: the bars follow the sound | loop: a steady animation
     std::wstring nowPlayingAppMode = L"all";   // all | allow | block
@@ -132,16 +139,51 @@ struct Settings {
     bool barFullscreenHide = true;   // always shown: a full-screen app in front (a video, F11) has the screen, the bar goes (#134)
     bool desktopIconsAvoid = false;  // desktop icons where the bar may be move to the next free places (shell/desktop_icons.h)
     std::wstring barEdge = L"bottom"; // bottom | top | left | right
-    std::wstring statusStyle = L"ring"; // the status entry: ring (a ring round the Wi-Fi fan) | icons (network, volume, battery)
+    std::wstring statusStyle = L"wifi"; // Wi-Fi/network only | ring | icons (network, volume, battery)
+    std::vector<std::wstring> dockRightOrder{std::begin(kDockRightDefault), std::end(kDockRightDefault)};
     // The menu bar at the top of the main display (ui/menu_bar.h), as macOS's: light | dark (acrylic) | transparent.
     bool menuBar = false;
     bool menuBarMonochrome = true; // single-colour app icons on the top bar only
     std::wstring menuBarStyle = L"light";
     std::vector<std::wstring> menuBarItems{std::begin(kMenuBarDefaultItems), std::end(kMenuBarDefaultItems)}; // shown on its right (kMenuBarItems)
     std::vector<PinnedApp> menuBarApps; // apps kept on the menu bar, left of its entries (max 16)
+    std::vector<PinnedApp> trayPins;    // apps whose unique tray icon is kept beside the Dock tray entry (max 16)
     std::vector<std::wstring> controlRows{L"wide:stage"}; // the control centre's optional modules in rows (control_rows.h)
     int controlButtonSize = 56; // a round button's diameter there, DIP (56, 64 or 72; its row is 72 tall)
     // One Dock, summoned at another display's bottom edge, as on macOS.
+    bool monitorCapsule = false;
+    std::wstring monitorCapsuleCorner = L"left", monitorCapsuleVertical = L"bottom", monitorCapsuleDisplayMode = L"primary", monitorCapsuleDisplay;
+    double monitorCapsuleX = 0, monitorCapsuleY = 0; // inward offsets, DIP
+    inline static constexpr const wchar_t* kMonitorMetrics[]{L"cpuTemp",      L"gpuTemp",  L"cpuFan",    L"gpuFan",       L"middleFan", L"cpuPower",
+                                                             L"gpuPower",     L"diskRead", L"diskWrite", L"gpuDedicated", L"gpuShared", L"cpuLoad",
+                                                             L"cpuFrequency", L"ramLoad",  L"gpuLoad",   L"netDown",      L"netUp"};
+    std::wstring monitorCapsuleNetworkAdapter, monitorCapsuleNetworkUnit = L"auto";
+    double monitorCapsuleFontSize = 12;
+    double monitorCapsulePadding = 5;
+    std::wstring monitorCapsuleHeight = L"compact";
+    std::wstring monitorCapsuleLayout = L"inline";
+    std::wstring monitorCapsuleInk = L"taskbar";
+    double monitorCapsuleInkColor = 16777215;
+    bool monitorCapsuleThresholds = true;
+    double monitorCapsuleNormalColor = 11132022;
+    double monitorCapsuleWarningColor = 16554087;
+    double monitorCapsuleCriticalColor = 16736648;
+    double monitorCapsuleLoadWarning = 60;
+    double monitorCapsuleLoadCritical = 85;
+    double monitorCapsuleTemperatureWarning = 70;
+    double monitorCapsuleTemperatureCritical = 85;
+    double monitorCapsuleDiskWarning = 2;
+    double monitorCapsuleDiskCritical = 8;
+    double monitorCapsuleUploadWarning = 1;
+    double monitorCapsuleUploadCritical = 2;
+    double monitorCapsuleDownloadWarning = 2;
+    double monitorCapsuleDownloadCritical = 8;
+    std::vector<std::wstring> monitorCapsuleLabels;
+    std::vector<std::wstring> monitorCapsuleUnits;
+    double monitorCapsuleItems = 10367; // existing defaults plus CPU load and RAM load
+    std::wstring monitorCapsuleRows = L"single";
+    std::wstring monitorCapsuleRowBreak; // the first reading on the second row (metric id); empty: automatic split
+    std::vector<std::wstring> monitorCapsuleOrder{std::begin(kMonitorMetrics), std::end(kMonitorMetrics)};
     std::wstring dockDisplayMode = L"follow"; // follow (at the active display) | primary | fixed | all
     double dockDisplayDelay = 450;   // milliseconds at another display's bottom edge (100..2000)
     std::wstring dockDisplay;        // fixed display's device-interface ID
@@ -165,12 +207,13 @@ struct Settings {
     bool notifyFullscreen = false;   // popups also over full-screen apps (never games)
     bool imeStatus = true;           // the status icon shows the foreground window's input language (issue #56)
     bool imeBubble = true;           // with imeStatus: a change is announced by a bubble rising from the bottom while the bar is hidden
-    bool notifyListener = true;      // Windows notifications as Atrium cards (UserNotificationListener)
-    bool notifyFeishu = true;        // Feishu messages as Atrium cards (its own popup, read through UI Automation)
+    bool notifyListener = true;      // Windows notifications mirrored silently to the Atrium center
+    bool notifyFeishu = true;        // Feishu messages silently recorded in Notification Center (read through UI Automation)
     bool notifyWeChat = true;        // WeChat messages as Atrium cards (its chat list, read through UI Automation)
     bool wechatBlockOfficial = false; // ... but none for its official accounts (公众号, 订阅号, 服务号)
     bool wechatReadDb = false;        // opt-in: read WeChat 4.x's local encrypted session/contact DB in memory
-    bool notifyQQ = true;            // QQ's messages (its Windows notifications; a flash without one: a plain card)
+    bool notifyQQ = true;            // QQ's Windows notifications (center only)
+    bool notifyKiki = true;
     bool notifyWeCom = true;         // WeCom's messages (a flash of its window or tray icon: a plain card)
     bool notifyDingTalk = true;      // DingTalk's messages (likewise)
     // An app asking for attention (a new message: its window or tray icon flashing) on the bar.
@@ -210,6 +253,7 @@ struct Settings {
     std::vector<std::wstring> stageExcluded = DefaultStageExcluded();
     // The widgets' material: glass (the bar's, its ink adapting) | dusk (the glass dimmed, white ink;
     // macOS's dimmed desktop widgets) | color (their own opaque faces, as macOS's full-colour widgets).
+    bool widgetAlwaysOnTop = false;
     std::wstring widgetMaterial = L"glass";
     std::wstring widgetLocationMode = L"auto"; // auto (Windows location) | manual (selected city)
     std::wstring widgetLocationCountry;
@@ -223,7 +267,7 @@ struct Settings {
     bool genieMinimize = false;      // windows minimize into their bar icon with the genie effect
     std::wstring genieSpeed = L"normal"; // fastest | fast | normal | slow
     bool windowPeek = true;          // resting on a window's picture in the bar's preview shows that window, the others veiled
-    bool hideBanners = false;        // Do Not Disturb: no system banners, the notifications still become cards
+    bool hideBanners = false;        // Legacy wire value only; never changes Windows notification settings
     bool winKeyStart = false;        // the Windows key alone opens Atrium's start menu instead of Windows'
     bool winNumbers = false;         // Win + 1..9, 0 open the bar's apps
     bool trayHost = true;            // Atrium receives the apps' tray icons itself (shell/tray_host.h)
@@ -249,7 +293,11 @@ struct Settings {
 
 enum class SettingsFileState { Missing, Valid, Corrupt, FutureVersion };
 
-// %LOCALAPPDATA%\Atrium (or --data-dir in development builds)
+// Installed and Development use different default stores. An explicit Development --data-dir wins.
+inline std::wstring DefaultDataDirectory(const std::wstring& localAppData, bool development)
+{
+    return localAppData + (development ? L"\\AtriumDevelopment" : L"\\Atrium");
+}
 bool ParseDataDirArgument(const std::vector<std::wstring>& args, std::wstring& outDir, bool& specified);
 std::wstring DataDirectory();
 std::wstring DataDirectoryArgs();
@@ -272,6 +320,21 @@ Settings LoadSettings();
 // The process runs below medium integrity (an executable with a Low label):
 // the profile and HKCU are closed to it, and its keys cannot reach other windows.
 bool LowIntegrity();
+// Applies to the runtime copy only, including settings that would start readers just for badges.
+inline void ApplyNotificationRuntimePolicy(Settings& s, bool development)
+{
+    if (!development)
+        return;
+    s.notifyListener = false;
+    s.notifyWeChat = false;
+    s.notifyQQ = false;
+    s.notifyFeishu = false;
+    s.notifyKiki = false;
+    s.notifyWeCom = false;
+    s.notifyDingTalk = false;
+    s.barBadges = false;
+}
+
 bool IsDevelopmentBuild();
 
 } // namespace atrium

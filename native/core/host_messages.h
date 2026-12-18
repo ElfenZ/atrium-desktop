@@ -10,7 +10,7 @@ constexpr UINT WM_ATRIUM_SETTINGS = WM_APP + 1;
 constexpr UINT WM_TRAY = WM_APP + 2;
 constexpr UINT WM_OPEN_SETTINGS = WM_APP + 3; // sent by a second Atrium.exe
 constexpr UINT WM_CATALOG = WM_APP + 4;       // the app catalog has news
-constexpr UINT WM_NOTICE = WM_APP + 5;        // lParam: Notice* from the listener thread
+constexpr UINT WM_NOTICE = WM_APP + 5;        // lParam: owned Notice* from an Atrium or dedicated IM source
 constexpr UINT WM_TRAY_ICONS = WM_APP + 6;    // the tray model has read the icons
 constexpr UINT WM_VOLUME = WM_APP + 7;        // the default playback device's volume changed
 // Sent by the pipe thread: WidgetKind in wParam, WidgetSize in lParam (scalars).
@@ -29,10 +29,16 @@ constexpr UINT WM_ATRIUM_AGENT_DROP_FILES = WM_APP + 25;
 // Posted by the pipe thread (pick-apps): Launchpad chooses apps for the settings app. wParam: the pick's
 // id (SettingsServer::FinishPick), lParam: for what (PickPurpose).
 constexpr UINT WM_ATRIUM_PICK_APPS = WM_APP + 26;
-enum class PickPurpose { MenuBar, Stage, Dock };
-constexpr UINT WM_LISTENER_ACCESS = WM_APP + 27; // wParam 1: NotificationListener access is Allowed
+enum class PickPurpose { MenuBar, Stage, Dock, Tray };
+constexpr UINT WM_WINDOWS_NOTICES = WM_APP + 27; // the current Windows listener mailbox has notices
 constexpr UINT WM_GAME_WATCH = WM_APP + 28;      // watched game process exited while paused/suppressed
 constexpr UINT WM_JUMP_LIST_READY = WM_APP + 29; // lParam: async jump list payload ready for open GlassMenu
 constexpr UINT WM_OPEN_SETTINGS_QUEUED = WM_APP + 30; // host-owned queue wakeup for LifecycleServer open-settings
+constexpr UINT WM_MONITOR_CAPSULE_REFRESH = WM_APP + 32;
+constexpr UINT WM_TRAY_PIN_ACTIVATE = WM_APP + 31; // tray model queued an existing-window fallback; no message payload
+// SettingsServer::MonitorMetrics asks the UI thread for the telescope's last sample and whether the
+// monitor capsule page is showing (wParam: active, lParam: MonitorLiveSnapshot*). Sent with SendMessageTimeout.
+constexpr UINT WM_ATRIUM_MONITOR_LIVE = WM_APP + 33;
+constexpr UINT WM_ATRIUM_SET_CAPSULE = WM_APP + 34;
 
 } // namespace atrium

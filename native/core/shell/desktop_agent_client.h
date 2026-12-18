@@ -73,7 +73,8 @@ public:
     std::vector<std::wstring> Flashing() const;
     std::vector<FlashingTrayIcon> FlashingIcons() const;
 
-    HostSendStatus Send(const std::wstring& key, tray::HostAction action, POINT at, RECT cell = {}, bool* higherIntegrityOut = nullptr);
+    HostSendStatus Send(const std::wstring& key, tray::HostAction action, POINT at, RECT cell = {}, bool* higherIntegrityOut = nullptr,
+                        std::optional<HostedRegistration> expected = {});
     void Hover(const std::wstring& key, POINT at, RECT cell = {});
     void SetPlaces(RECT anchor);
     void SyncDropBars(const std::vector<AgentBarRect>& bars);

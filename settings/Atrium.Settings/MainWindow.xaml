@@ -131,6 +131,8 @@
                         <local:ToggleTile x:Name="FollowGlobalSwitch" Title="Use the global material" SwitchName="Use the global material"
                                           Toggled="OnFollowGlobalToggled" Visibility="Collapsed"
                                           Note="Turn off to give it a material of its own, starting from the global one." />
+                        <TextBlock x:Name="MaterialWidgetsNote" Style="{StaticResource FootnoteStyle}" Margin="4,0,0,0" TextWrapping="Wrap"
+                                   Text="The monitor capsule follows the widgets’ material." Visibility="Collapsed" />
                     </StackPanel>
                     <!-- The live preview: the glass bar over the photo (material, shape, dock) -->
                     <StackPanel x:Name="HeroBlock" Spacing="8">
@@ -516,11 +518,11 @@
                                                  Checked="OnWidgetCategoryChecked" />
                                     <RadioButton GroupName="widgetcategory" Content="Desktop" Tag="Desktop" Style="{StaticResource SegmentStyle}"
                                                  Checked="OnWidgetCategoryChecked" />
-                                    <RadioButton GroupName="widgetcategory" Content="System" Tag="System" Style="{StaticResource SegmentStyle}"
+                                    <RadioButton x:Name="WidgetSystemCategory" GroupName="widgetcategory" Content="System" Tag="System" Style="{StaticResource SegmentStyle}"
                                                  Checked="OnWidgetCategoryChecked" />
                                 </local:SegmentTrack>
                             </Grid>
-                            <StackPanel x:Name="WidgetGallery" Spacing="16" />
+                            <StackPanel x:Name="WidgetGallery" Spacing="16" Background="Transparent" Tapped="OnWidgetGalleryTapped" />
                             <TextBlock x:Name="WidgetHint" Style="{StaticResource FootnoteStyle}" Margin="4,8,0,0" Visibility="Collapsed" />
                         </StackPanel>
                     </StackPanel>
@@ -682,7 +684,7 @@
                             <StackPanel>
                                 <TextBlock Text="Taskbar" Style="{StaticResource SectionStyle}" />
                                 <local:ToggleTile x:Name="BarSwitch" Title="Taskbar" SwitchName="Taskbar" Toggled="OnBarToggled" Flat="True"
-                                                  Note="Turned off, Windows' own taskbar and notification banners come back; widgets and Stage Manager are not affected." />
+                                                  Note="Turned off, Windows' own taskbar comes back; widgets and Stage Manager are not affected." />
                             </StackPanel>
                             <StackPanel x:Name="DockContent">
                                 <TextBlock Text="Show on the bar" Style="{StaticResource SectionStyle}" />
@@ -774,6 +776,17 @@
                                             AutomationProperties.Name="Restore icon and position defaults" />
                                 </Grid>
                                 <StackPanel x:Name="DockRows" />
+                                <StackPanel Spacing="8" Margin="0,16,0,0">
+                                    <TextBlock Text="Taskbar right-side order" Style="{StaticResource SectionStyle}" />
+                                    <TextBlock Text="Drag to reorder. Hidden items keep their place." TextWrapping="Wrap" />
+                                    <ListView x:Name="DockRightList" MaxHeight="320" DisplayMemberPath="Title" AllowDrop="True"
+                                              CanDragItems="True" CanReorderItems="True" DragItemsCompleted="OnDockRightDragCompleted"
+                                              AutomationProperties.Name="Taskbar right-side order" />
+                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                        <Button Content="Move up" Click="OnMoveDockRightUp" />
+                                        <Button Content="Move down" Click="OnMoveDockRightDown" />
+                                    </StackPanel>
+                                </StackPanel>
                             </StackPanel>
                         </StackPanel>
 
@@ -790,6 +803,24 @@
                                 <local:ToggleTile x:Name="TrayHostSwitch" Title="Host tray icons" SwitchName="Host tray icons" Toggled="OnBarContentToggled"
                                                   Flat="True"
                                                   Note="Apps hand their tray icons to Atrium: the pictures stay live, and clicks, double clicks and right clicks work as in the Windows tray. When off, Atrium reads the icons back from the Windows tray." />
+                                <StackPanel Spacing="8" Margin="0,16,0,0">
+                                    <TextBlock Text="Pinned apps" Style="{StaticResource SectionStyle}" />
+                                    <local:ToggleTile x:Name="MergePinnedTrayTasksSwitch" Title="Hide duplicate taskbar buttons for tray pins"
+                                                      SwitchName="Hide duplicate taskbar buttons for tray pins" Toggled="OnMergePinnedTrayTasksToggled" Flat="True" />
+                                    <TextBlock Text="Check the apps to show on the taskbar. Select a checked row to move it." TextWrapping="Wrap" />
+                                    <TextBlock x:Name="TrayAppsStatus" TextWrapping="Wrap" />
+                                    <ListView x:Name="TrayPinsList" MaxHeight="320" HorizontalAlignment="Stretch" AutomationProperties.Name="Tray apps"
+                                              SelectionChanged="OnTrayPinSelectionChanged" />
+                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                        <Button x:Name="TrayPinUp" Content="Move up" Click="OnMoveTrayPinUp" />
+                                        <Button x:Name="TrayPinDown" Content="Move down" Click="OnMoveTrayPinDown" />
+                                        <Button x:Name="RefreshTrayAppsButton" Content="Refresh" Click="OnRefreshTrayApps" />
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                        <Button x:Name="AddTrayAppsButton" Content="Add app…" Click="OnAddTrayApps" />
+                                        <Button Content="Browse…" Click="OnBrowseTrayApp" />
+                                    </StackPanel>
+                                </StackPanel>
                             </StackPanel>
                         </StackPanel>
                         <!-- The input method -->
@@ -816,6 +847,8 @@
                                 <StackPanel Style="{StaticResource FlatRowStyle}">
                                     <TextBlock Text="Icon" Style="{StaticResource RowTitleStyle}" />
                                     <local:SegmentTrack>
+                                        <RadioButton x:Name="StatusWifi" GroupName="statusstyle" Content="Network" Tag="wifi" Style="{StaticResource SegmentStyle}"
+                                                     Checked="OnStatusStyleChecked" />
                                         <RadioButton x:Name="StatusRing" GroupName="statusstyle" Content="Ring" Tag="ring" Style="{StaticResource SegmentStyle}"
                                                      Checked="OnStatusStyleChecked" />
                                         <RadioButton x:Name="StatusIcons" GroupName="statusstyle" Content="Icons" Tag="icons"

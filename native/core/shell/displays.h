@@ -64,6 +64,7 @@ inline bool IsFullscreenWindowBounds(const RECT& windowRect, const RECT& extende
 // area, or a game holds the screen exclusively: as with Windows' taskbar, the pointer at the
 // screen's edges brings nothing up over it (a full-screen game losing the top drops to the desktop).
 bool IsShellChromeWindow(HWND w);
+bool ExclusiveD3dInFront(HMONITOR monitor);
 bool FullScreenInFront(HMONITOR monitor);
 // True when an auto-hidden bar or menu bar must stay hidden at the monitor's edge (an exclusive
 // or fullscreen game, or a topmost capture/screenshot overlay covering the monitor).

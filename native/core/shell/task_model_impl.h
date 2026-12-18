@@ -51,7 +51,7 @@ struct TaskModel::Impl {
     HWND ui = nullptr;
     std::function<void()> onChanged;
     std::function<bool(const std::wstring&)> openExisting;
-    std::function<void(HWND)> onFlash;
+    std::function<void(HWND, bool)> onFlash;
     std::function<void(HWND)> onForeground;
     bool comOwned = false;
     winrt::com_ptr<IVirtualDesktopManager> desktops;

@@ -627,10 +627,10 @@ bool BarPainter::UpdateDotInk(const BarScene& scene, const Readback& backdrop, c
     float tint = (0.2126f * float((material.tint >> 16) & 255) + 0.7152f * float((material.tint >> 8) & 255) + 0.0722f * float(material.tint & 255)) / 255.f;
     const EdgeFrame frame = BarFrameFor(scene);
     bool moving = false;
-    for (const auto& item : scene.items) {
+    auto update = [&](const SceneItem& item) {
         auto& m = motion_[item.key];
         if (!item.running && m.dot < 0.01f)
-            continue;
+            return;
         if (!backdrop.luma.empty()) {
             auto dot = RunningDot(scene, item, m);
             D2D1_POINT_2F p = frame.ToArea(D2D1::Point2F(dot.point.x, dot.point.y + std::round(frame_.slideY)));
@@ -645,7 +645,11 @@ bool BarPainter::UpdateDotInk(const BarScene& scene, const Readback& backdrop, c
         float before = m.dotInk.Value(nowMs);
         m.dotInk.Target(dark ? 1.f : 0.f, nowMs);
         moving |= before != m.dotInk.Value(nowMs) || m.dotInk.Moving(nowMs);
-    }
+    };
+    for (const auto& item : scene.items)
+        update(item);
+    for (const auto& item : scene.extras)
+        update(item);
     return moving;
 }
 
@@ -840,9 +844,12 @@ void BarPainter::DrawItem(ID2D1DeviceContext2* d2d, const BarScene& scene, const
     }
     if (it.key == L"#status") {
         const bool darkInk = ink.r < 0.5f;
-        if (scene.statusIcons)
-            DrawStatusIcons(d2d, scene.status, iconArea, scene.statusPitch, brush, ink);
-        else
+        if (scene.statusIcons) {
+            auto status = scene.status;
+            if (scene.statusNetworkOnly)
+                status.audio = status.battery = false;
+            DrawStatusIcons(d2d, status, iconArea, plate.bottom - plate.top, scene.statusPitch, brush, ink);
+        } else
             DrawStatus(d2d, scene.status, iconArea, brush, ink, darkInk);
         d2d->SetTransform(D2D1::Matrix3x2F::Identity());
         return;
@@ -1022,19 +1029,19 @@ void BarPainter::DrawStatusSpeakerIcon(ID2D1DeviceContext2* d2d, ID2D1Factory* f
     d2d->SetTransform(previous);
 }
 
-// The three icons (statusStyle icons) as the bar's other icons: each in a slot of its own, the bar's
-// pitch apart (BarScene::statusPitch), drawn in one colour: Wi-Fi, the speaker, the battery (battery_glyph.h).
-void BarPainter::DrawStatusIcons(ID2D1DeviceContext2* d2d, const SystemStatus& st, D2D1_RECT_F r, float pitch, ID2D1SolidColorBrush* brush, D2D1_COLOR_F ink)
+// The three status icons, drawn in one colour at BarScene::statusPitch: Wi-Fi, speaker and battery.
+void BarPainter::DrawStatusIcons(ID2D1DeviceContext2* d2d, const SystemStatus& st, D2D1_RECT_F r, float plateH, float pitch, ID2D1SolidColorBrush* brush,
+                                 D2D1_COLOR_F ink)
 {
     const bool vertical = r.bottom - r.top > r.right - r.left;
-    const float h = vertical ? r.right - r.left : r.bottom - r.top, cx = (r.left + r.right) / 2, cy = (r.top + r.bottom) / 2;
+    const float glyph = plateH * kIconPart, cx = (r.left + r.right) / 2, cy = (r.top + r.bottom) / 2;
     winrt::com_ptr<ID2D1Factory> factory;
     d2d->GetFactory(factory.put());
     if (!factory)
         return;
     statusGeo_.SyncFactory(factory.get());
     ID2D1StrokeStyle* round = RoundStroke(d2d, &roundStroke_);
-    const float stroke = std::max(1.f, h * 0.075f);
+    const float stroke = glyph * 0.075f;
     const int slots = 1 + int(st.audio) + int(st.battery);
     int slot = 0;
     auto centre = [&] {
@@ -1042,15 +1049,15 @@ void BarPainter::DrawStatusIcons(ID2D1DeviceContext2* d2d, const SystemStatus& s
         return vertical ? D2D1::Point2F(cx, cy + along) : D2D1::Point2F(cx + along, cy);
     };
     const D2D1_POINT_2F net = centre();
-    DrawConnectionSymbol(d2d, brush, &icons_, st, net.x, net.y, h * 0.46f, h * 0.62f, ink, &wifiGlyphs_);
+    DrawConnectionSymbol(d2d, brush, &icons_, st, net.x, net.y, glyph * 0.46f, glyph * 0.62f, ink, &wifiGlyphs_);
     if (st.audio) {
         const D2D1_POINT_2F p = centre();
-        DrawStatusSpeakerIcon(d2d, factory.get(), round, brush, ink, p.x - 0.3f * h, p.y, h, stroke, st);
+        DrawStatusSpeakerIcon(d2d, factory.get(), round, brush, ink, p.x - 0.3f * glyph, p.y, glyph, stroke, st);
     }
     if (st.battery) {
         const D2D1_POINT_2F p = centre();
-        const float bw = 0.96f * h; // as tall as the fan's bands reach
-        DrawBatteryGlyph(d2d, brush, D2D1::RectF(p.x - bw / 2, p.y - h / 2, p.x + bw / 2, p.y + h / 2), ink, st.batteryPercent, st.charging);
+        const float bw = 0.96f * glyph;
+        DrawBatteryGlyph(d2d, brush, D2D1::RectF(p.x - bw / 2, p.y - glyph / 2, p.x + bw / 2, p.y + glyph / 2), ink, st.batteryPercent, st.charging);
     }
 }
 

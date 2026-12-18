@@ -262,9 +262,9 @@ void TaskModel::Impl::OnShellHook(WPARAM code, HWND hwnd)
         root = root ? root : hwnd;
         HWND fg = GetForegroundWindow();
         if (root != fg && root != GetAncestor(fg, GA_ROOTOWNER)) {
-            attention.insert(root);
+            const bool rising = attention.insert(root).second;
             if (onFlash)
-                onFlash(root);
+                onFlash(root, rising);
         }
     }
     MarkDirty(); // window created/destroyed/activated/redrawn
@@ -804,7 +804,7 @@ void TaskModel::SetPins(const std::vector<PinnedApp>& pins) { impl_->SetPins(pin
 
 void TaskModel::SetShowRunning(bool show) { impl_->SetShowRunning(show); }
 
-void TaskModel::SetOnFlash(std::function<void(HWND)> onFlash) { impl_->onFlash = std::move(onFlash); }
+void TaskModel::SetOnFlash(std::function<void(HWND, bool)> onFlash) { impl_->onFlash = std::move(onFlash); }
 
 void TaskModel::SetOnForeground(std::function<void(HWND)> onForeground) { impl_->onForeground = std::move(onForeground); }
 

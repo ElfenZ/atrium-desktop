@@ -9,6 +9,7 @@ namespace atrium {
 // Ops on the 24 grid: 0 move x y, 1 line x y, 2 cubic x1 y1 x2 y2 x y, 3 close.
 enum class Icon : uint8_t {
     AccessPoint,
+    Activity,
     AppWindow,
     ArrowLeft,
     BellOff,
@@ -107,6 +108,9 @@ inline constexpr float kAccessPoint[] = {
     2, 19.157f, 7.843f, 20, 9.878f, 20, 12, 2, 20, 14.122f, 19.157f, 16.157f, 17.657f, 17.657f, 0, 9.168f, 14.828f,
     2, 7.606f, 13.266f, 7.606f, 10.734f, 9.168f, 9.172f, 0, 6.337f, 17.657f, 2, 4.837f, 16.157f, 3.994f, 14.122f, 3.994f, 12,
     2, 3.994f, 9.878f, 4.837f, 7.843f, 6.337f, 6.343f,
+};
+inline constexpr float kActivity[] = {
+    0, 3, 12, 1, 7, 12, 1, 10, 20, 1, 14, 4, 1, 17, 12, 1, 21, 12,
 };
 inline constexpr float kAppWindow[] = {
     0, 3, 7, 2, 3, 5.895f, 3.895f, 5, 5, 5, 1, 19, 5, 2, 20.105f, 5, 21, 5.895f, 21, 7, 1, 21, 17, 2, 21, 18.105f, 20.105f, 19, 19, 19, 1, 5, 19,
@@ -528,6 +532,7 @@ inline constexpr float kX[] = {
 
 inline constexpr IconShape kIconShapes[] = {
     {icon_data::kAccessPoint, false, 3.994f, 6.343f, 20, 17.657f},
+    {icon_data::kActivity, false, 3, 4, 21, 20},
     {icon_data::kAppWindow, false, 3, 5, 21, 19},
     {icon_data::kArrowLeft, false, 5, 6, 19, 18},
     {icon_data::kBellOff, false, 3, 3, 21, 21},

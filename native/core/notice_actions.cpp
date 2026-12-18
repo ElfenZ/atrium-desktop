@@ -12,6 +12,8 @@
 #include "win32_path.h"
 
 #include <shlwapi.h>
+#include <shobjidl.h>
+#include <propkey.h>
 
 #include <algorithm>
 #include <array>
@@ -392,6 +394,90 @@ IconImage ResolveTrayNoticeIcon(const TrayModel* tray, const Notice& n, int icon
 
 } // namespace
 
+NoticeTrayBadgeMatch MatchNoticeBadgeTray(const std::vector<TrayIcon>& icons, const Notice& n)
+{
+    const auto name = FoldCase(n.app);
+    if (name.empty())
+        return {};
+    NoticeTrayBadgeMatch match;
+    for (const auto& icon : icons) {
+        if (!icon.trustedIdentity || icon.exe.empty())
+            continue;
+        if (FoldCase(TrayModel::Title(icon.tip)) != name && StemOf(icon.exe) != name)
+            continue;
+        if (match.icon)
+            return {nullptr, true};
+        match.icon = &icon;
+    }
+    return match;
+}
+
+std::wstring MatchNoticeTrayTask(const std::vector<TaskItem>& snapshot, const TrayIcon& tray,
+                                 const std::function<std::wstring(const std::wstring&)>& executable)
+{
+    if (!tray.trustedIdentity || tray.exe.empty())
+        return {};
+    const auto exe = FoldCase(tray.exe);
+    const TaskItem* match = nullptr;
+    for (const auto& task : snapshot) {
+        if (task.key.find(L"_crx_") != std::wstring::npos || !NoticeMatchesExecutable(exe, executable(task.key)))
+            continue;
+        if (!match || (match->windows.empty() && !task.windows.empty()))
+            match = &task;
+    }
+    return match ? match->key : std::wstring{};
+}
+
+std::wstring MatchNoticeTaskKey(const std::vector<TaskItem>& snapshot, TaskModel& tasks, const Notice& n, const TrayIcon* tray)
+{
+    const std::wstring aumid(NoticeAumidView(n));
+    const Messenger messenger = MessengerOfNotice(n.source, n.app, n.appId);
+    if (const TaskItem* matched = FindNoticeTaskItem(snapshot, tasks, FoldCase(aumid), FoldCase(n.app), messenger))
+        return matched->key;
+    // An unpackaged sender without a usable AUMID: the taskbar item holding its process.
+    if (n.pid != 0)
+        for (const TaskItem& t : snapshot)
+            if (t.pid == n.pid)
+                return t.key;
+    if (tray) {
+        if (auto key = MatchNoticeTrayTask(snapshot, *tray, [&](const auto& taskKey) { return tasks.FileLocation(taskKey); }); !key.empty())
+            return key;
+    }
+    if (aumid.empty())
+        return {};
+    UniqueNoticeTask byWindow;
+    for (const auto& t : snapshot) {
+        for (const HWND window : t.windows) {
+            IPropertyStore* store = nullptr;
+            if (FAILED(SHGetPropertyStoreForWindow(window, IID_PPV_ARGS(&store))))
+                continue;
+            PROPVARIANT value{};
+            const auto hr = store->GetValue(PKEY_AppUserModel_ID, &value);
+            if (SUCCEEDED(hr) && value.vt == VT_LPWSTR && value.pwszVal && _wcsicmp(aumid.c_str(), value.pwszVal) == 0)
+                byWindow.Add(t.key);
+            PropVariantClear(&value);
+            store->Release();
+        }
+    }
+    if (!byWindow.key.empty())
+        return byWindow.Match();
+    UniqueNoticeTask byWords;
+    for (const auto& t : snapshot) {
+        if (t.key.find(L"_crx_") != std::wstring::npos)
+            continue;
+        const auto exe = tasks.FileLocation(t.key);
+        if (FoldCase(exe).ends_with(L".exe") && NoticeExeWordsMatch(aumid, StemOf(exe)))
+            byWords.Add(t.key);
+    }
+    return byWords.Match();
+}
+
+std::wstring MatchNoticeTaskKey(TaskModel& tasks, const Notice& n, const TrayIcon* tray)
+{
+    const auto snapshot = tasks.Snapshot(true);
+    return MatchNoticeTaskKey(snapshot, tasks, n, tray);
+}
+
 IconImage ResolveNoticeIcon(const NoticeActionEnv& env, const Notice& n)
 {
     constexpr int kIconPx = 96;
@@ -543,6 +629,7 @@ Notice BuildMessengerCardNotice(Messenger m, DWORD pid, const MessengerSourceMet
     n.trayHostKey = meta.hostKey;
     if (!meta.program.empty())
         n.action = L"app:" + meta.program;
+    n.flashFallback = true;
     return n;
 }
 

@@ -138,7 +138,7 @@ public sealed partial class MainWindow
 
         protected override bool IsOpen => false;
         protected override Size PopupSize => new(1, 0);
-        protected override Vector2 Anchor => new((float)(Bar!.ImeX >= 0 ? Bar.ImeX + Bar.P / 2 : BarRight), (float)PopupBottom);
+        protected override Vector2 Anchor => new((float)(Bar!.ImeX >= 0 ? Bar.ImeX + Bar.ImeW / 2 : BarRight), (float)PopupBottom);
         protected override (GlassTile[] Tiles, object State) Pieces() => (Array.Empty<GlassTile>(), 0);
         protected override void Ink(int piece, bool dark) { }
 

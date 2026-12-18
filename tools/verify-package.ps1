@@ -558,7 +558,7 @@ namespace AtriumVerify
             if (!$readyOk -or $exited) {
                 throw "Atrium.exe failed smoke startup (ready=$readyOk, exited=$exited" + $(if ($exited) { ", exitCode=$($proc.ExitCode)" } else { '' }) + ').'
             }
-            $effectivePipe = if ($PipeName) { $PipeName } else { "Atrium.Core.$([Diagnostics.Process]::GetCurrentProcess().SessionId)" }
+            $effectivePipe = if ($PipeName) { $PipeName } else { "Atrium.Core.Development.$([Diagnostics.Process]::GetCurrentProcess().SessionId)" }
             $pipe = New-Object System.IO.Pipes.NamedPipeClientStream('.', $effectivePipe, [System.IO.Pipes.PipeDirection]::InOut)
             try {
                 $pipe.Connect(5000)
@@ -634,8 +634,8 @@ namespace AtriumVerify
             $settingsProcs.Add($sProc1)
             Add-JobProcess $job $sProc1
             if (!$sReady1.WaitOne(20000) -or $sProc1.HasExited) { throw 'Atrium.Settings.exe failed first smoke startup.' }
-            $hwnd1Text = Invoke-UiaStep 'first-find-window' 'Atrium.Settings.Window' ([IntPtr]::Zero) `
-                @('find-window', "$($sProc1.Id)", 'Atrium.Settings.Window')
+            $hwnd1Text = Invoke-UiaStep 'first-find-window' 'Atrium.Settings.Window.Development' ([IntPtr]::Zero) `
+                @('find-window', "$($sProc1.Id)", 'Atrium.Settings.Window.Development')
             $hwnd1 = [IntPtr]([int64]$hwnd1Text)
             [void](Invoke-UiaStep 'first-wait-toggle' 'ClockSecondsSwitch' $hwnd1 @('wait-toggle', "$($hwnd1.ToInt64())", 'ClockSecondsSwitch', '0'))
             [void](Invoke-UiaStep 'first-toggle' 'ClockSecondsSwitch' $hwnd1 @('toggle', "$($hwnd1.ToInt64())", 'ClockSecondsSwitch'))
@@ -687,8 +687,8 @@ namespace AtriumVerify
             $settingsProcs.Add($sProc2)
             Add-JobProcess $job $sProc2
             if (!$sReady2.WaitOne(20000) -or $sProc2.HasExited) { throw 'Atrium.Settings.exe failed second smoke startup.' }
-            $hwnd2Text = Invoke-UiaStep 'second-find-window' 'Atrium.Settings.Window' ([IntPtr]::Zero) `
-                @('find-window', "$($sProc2.Id)", 'Atrium.Settings.Window')
+            $hwnd2Text = Invoke-UiaStep 'second-find-window' 'Atrium.Settings.Window.Development' ([IntPtr]::Zero) `
+                @('find-window', "$($sProc2.Id)", 'Atrium.Settings.Window.Development')
             $hwnd2 = [IntPtr]([int64]$hwnd2Text)
             [void](Invoke-UiaStep 'second-wait-toggle' 'ClockSecondsSwitch' $hwnd2 @('wait-toggle', "$($hwnd2.ToInt64())", 'ClockSecondsSwitch', '1'))
             if (![AtriumVerify.NativeHost]::PostClose($hwnd2)) { throw 'PostMessage(WM_CLOSE) failed on second Settings window.' }
@@ -720,8 +720,8 @@ namespace AtriumVerify
                     throw "Tray-launched Settings missing '$tok' in CommandLine: $($tray.Cmd)"
                 }
             }
-            $hwndTrayText = Invoke-UiaStep 'tray-find-window' 'Atrium.Settings.Window' ([IntPtr]::Zero) `
-                @('find-window', "$($tray.Pid)", 'Atrium.Settings.Window')
+            $hwndTrayText = Invoke-UiaStep 'tray-find-window' 'Atrium.Settings.Window.Development' ([IntPtr]::Zero) `
+                @('find-window', "$($tray.Pid)", 'Atrium.Settings.Window.Development')
             $hwndTray = [IntPtr]([int64]$hwndTrayText)
             if (![AtriumVerify.NativeHost]::PostClose($hwndTray)) { throw 'PostMessage(WM_CLOSE) failed on tray Settings window.' }
             if (!$trayProc.WaitForExit(15000) -or $trayProc.ExitCode -ne 0) {

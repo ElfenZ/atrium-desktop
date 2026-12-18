@@ -17,6 +17,7 @@
 #include "render/music_bars.h"
 #include "shell/displays.h"
 #include "shell/network_monitor.h"
+#include "shell/system_telemetry.h"
 #include "shell/weather.h"
 #include "status.h"
 #include "design_tokens.h"
@@ -44,13 +45,6 @@ struct MenuBarNetSpeed {
     double downBps = 0;
     bool linked = false;
     bool operator==(const MenuBarNetSpeed&) const = default;
-};
-
-struct MenuBarSysMon {
-    int cpu = 0;
-    int gpu = 0; // -1 when GPU counters are unavailable
-    int ram = 0;
-    bool operator==(const MenuBarSysMon&) const = default;
 };
 
 // System: light or dark as Windows' own taskbar is (SystemUsesLightTheme), following it as it changes.
@@ -115,9 +109,11 @@ public:
     // On or off, its look, its entries (kMenuBarItems ids) and the apps kept on it. UI thread.
     void Apply(bool on, MenuBarStyle style, const std::vector<std::wstring>& items, const std::vector<PinnedApp>& apps, bool monochrome);
     bool On() const { return on_; }
+    bool Seen() const { return shown_; }
     const std::wstring& DisplayOverride() const { return displayOverride_; }
     bool SetDisplayOverride(std::wstring display);
     HMONITOR Monitor() const { return monitor_; }
+    void RestoreAppBarWorkArea(HMONITOR monitor, const RECT& bounds, RECT& work) const { appBar_.RestoreWorkArea(monitor, bounds, work); }
     bool OwnsSources() const { return ownsSources_; }
     // Displays, scaling or the work area changed: placed again.
     void RefreshDisplays();
@@ -129,15 +125,15 @@ public:
     void SetWeather(const Weather& weather);
     void SetRadio(bool btPresent, bool btOn);
     void SetNetSpeed(const MenuBarNetSpeed& speed);
-    void SetSysMon(const MenuBarSysMon& usage);
     bool BtPresent() const { return btPresent_; }
     bool BtOn() const { return btOn_; }
     const MenuBarNetSpeed& CurrentNetSpeed() const { return netSpeed_; }
     NetworkSnapshot CurrentNetwork() const { return net_.Snapshot(); }
-    const MenuBarSysMon& CurrentSysMon() const { return sysMon_; }
     // Now playing (ExtrasHost): whether a player's session shows the entry, its level, and the track.
     void SetMusic(std::shared_ptr<MusicFeed> feed, bool shown, std::wstring tip);
     void WakeMusic(); // the music started again: its bars move
+    // The now-playing entry opens its card on hover (nowPlayingOpenOnHover): no tooltip over it.
+    void SetNowPlayingHoverOpen(bool open) { nowPlayingHoverOpen_ = open; }
     void ReloadLanguage();
     // The bar's glass on screen (popups open below it), and an entry's ("#control", "#clock").
     RECT BarRect() const { return rect_; }
@@ -145,6 +141,8 @@ public:
 
     // The control centre, or its Wi-Fi, Bluetooth, weather or network page alone.
     std::function<void(RECT anchor, RECT bar)> onControl, onWifi, onBluetooth, onWeather, onNetSpeed, onClock, onTray, onNowPlaying;
+    // The pointer enters or leaves the #nowplaying entry (hover opening, nowPlayingOpenOnHover).
+    std::function<void(bool hovered)> onNowPlayingHover;
     std::function<void()> onIme, onAtrium, onSettings, onFiles, onSpotlight;
     // The weather the entry shows, and when it changes (the weather page follows it).
     const Weather& CurrentWeather() const { return weather_; }
@@ -152,7 +150,6 @@ public:
     std::function<void(bool btPresent, bool btOn)> onRadioChanged;
     std::function<void(const MenuBarNetSpeed& speed)> onNetSpeedChanged;
     std::function<void()> onNetSampled;
-    std::function<void(const MenuBarSysMon& usage)> onSysMonChanged;
     std::function<void(const PinnedApp& app)> onApp; // a kept app: to its window, or started
     // A kept app's program (lower case; empty for a packaged app) and package family (lower case).
     std::function<std::pair<std::wstring, std::wstring>(const PinnedApp& app)> appIdentity;
@@ -189,7 +186,6 @@ private:
     static constexpr UINT kMsgWeather = WM_APP + 1;
     static constexpr UINT kMsgIcons = WM_APP + 2;
     static constexpr UINT kMsgRadio = WM_APP + 3;
-    static constexpr UINT kMsgSysMon = WM_APP + 4;
     // DESIGN.md §11: every entry is its content (a mark's ink, a text's advance) with kPad either side,
     // the entries abut (16 between what shows, hover plates touching), kEdge from the screen's edges. Marks
     // are centred on the datum line in the 16 icon box; all text is Body on one baseline, its cap height
@@ -244,10 +240,10 @@ private:
     void UpdateSources(); // the weather and the radios are read while their entries show
     void WeatherChanged(); // a new reading from the weather source
     void StopRadios();
-    void StopSysMon();
+    void RefreshSysMon();
     void LoadAppIcons(); // the kept apps' icons, read on the thread pool
     void PruneSlotBitmaps();
-    int ItemAt(POINT px) const;
+    int ItemAt(POINT px, bool forHover = false) const;
     bool SyncAppSlots();
     std::shared_ptr<const TrayIcon> TrayForSlot(size_t slot) const;
     void PaintApp(Canvas& c, size_t slot, float cx, float mid, D2D1_COLOR_F ink);
@@ -306,10 +302,9 @@ private:
     bool btPresent_ = false, btOn_ = false;
     // Optional telemetry: polled only while enabled on the owning menu bar.
     NetworkMonitor net_;
+    SystemTelemetry::Demand telemetryDemand_, telemetryTipDemand_;
     MenuBarNetSpeed netSpeed_;
-    std::thread sysmonThread_;
-    HANDLE sysmonQuit_ = nullptr;
-    MenuBarSysMon sysMon_;
+    SystemTelemetrySnapshot sysMon_;
     std::vector<PinnedApp> apps_;
     std::vector<std::pair<std::wstring, std::wstring>> appIds_; // appIdentity of each
     std::vector<IconImage> appIcons_; // by apps_, once read (empty meanwhile)
@@ -318,6 +313,7 @@ private:
     unsigned iconGen_ = 0; // a new list of apps: icons read anew
     std::unique_ptr<Surface> tooltip_;
     std::wstring hoverTipText_;
+    bool nowPlayingHoverOpen_ = false, hoveringNowPlaying_ = false;
     D2D1_SIZE_F hoverTipSize_{};
     int hoverTipItem_ = -1;
 };

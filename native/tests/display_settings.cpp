@@ -1,4 +1,5 @@
 #include "motion.h"
+#include "render/glass_panel.h"
 #include "settings.h"
 #include "shell/displays.h"
 #include "shell/rustdesk_session.h"
@@ -6,6 +7,7 @@
 #include "shell/system_chrome.h"
 #include "shell/task_model.h"
 #include "ui/notification_layout.h"
+#include "ui/monitor_capsule_layout.h"
 #include "ui/desktop_widgets.h"
 #include "ui/widget_stacking.h"
 
@@ -180,6 +182,353 @@ StackWindow MakeStackWin(uintptr_t id, const wchar_t* cls, RECT r, bool caption 
     return StackWindow{reinterpret_cast<HWND>(id), cls, r, true, false, false, topmost, false, false, false, false, caption};
 }
 
+TEST(DisplaySettingsTest, MonitorCapsulePlacement)
+{
+    const RECT work{0, 0, 1920, 1040};
+    const RECT leftExpected{8, 992, 208, 1032};
+    const RECT rightExpected{1702, 972, 1902, 1012};
+    const auto left = PlaceMonitorCapsule(work, {}, 200, 40, false, 0, 0, 96);
+    const auto right = PlaceMonitorCapsule(work, {}, 200, 40, true, 10, 20, 96);
+    ASSERT_TRUE(left && right);
+    EXPECT_TRUE(EqualRect(&*left, &leftExpected));
+    EXPECT_TRUE(EqualRect(&*right, &rightExpected));
+
+    const RECT secondary{-1920, -200, 0, 880};
+    const RECT dock{-1920, 800, 0, 880};
+    const RECT shiftedExpected{-1893, 728, -1593, 788};
+    const auto shifted = PlaceMonitorCapsule(secondary, dock, 300, 60, false, 10, 6, 144);
+    ASSERT_TRUE(shifted);
+    EXPECT_TRUE(EqualRect(&*shifted, &shiftedExpected));
+    const auto underMenu = PlaceMonitorCapsule(work, {0, 980, 1920, 1040}, 200, 40, false, 0, 0, 96, true, {0, 0, 1920, 28});
+    ASSERT_TRUE(underMenu);
+    EXPECT_EQ(underMenu->top, 36);
+    EXPECT_EQ(underMenu->left, 8);
+    const auto side = PlaceMonitorCapsule(work, RECT{0, 0, 50, 1040}, 200, 40, false, 0, 0, 96);
+    ASSERT_TRUE(side);
+    EXPECT_EQ(side->left, 58);
+    EXPECT_FALSE(PlaceMonitorCapsule(RECT{0, 0, 100, 50}, {}, 200, 40, false, 0, 0, 96));
+}
+
+TEST(DisplaySettingsTest, MonitorCapsuleDragSnapsAndStaysInItsDisplay)
+{
+    const RECT work{-1600, -200, 0, 800};
+    for (const UINT dpi : {120u, 144u}) {
+        const LONG safe = MonitorDip(8, dpi), snap = MonitorDip(12, dpi);
+        for (const bool right : {false, true})
+            for (const bool top : {false, true}) {
+                const LONG x = right ? work.right - 180 - safe - snap : work.left + safe + snap;
+                const LONG y = top ? work.top + safe + snap : work.bottom - 40 - safe - snap;
+                const auto position = MonitorPositionForDrag(work, {x, y, x + 180, y + 40}, dpi);
+                ASSERT_TRUE(position);
+                EXPECT_EQ(position->right, right);
+                EXPECT_EQ(position->top, top);
+                EXPECT_EQ(position->x, 0);
+                EXPECT_EQ(position->y, 0);
+            }
+        const LONG x = work.left + safe + snap + 1;
+        const auto clamped = MonitorPositionForDrag(work, {x, -500, x + 180, -460}, dpi);
+        ASSERT_TRUE(clamped);
+        EXPECT_GT(clamped->x, 12);
+        EXPECT_EQ(clamped->y, 0);
+        const auto center = MonitorPositionForDrag(work, {-890, 280, -710, 320}, dpi);
+        ASSERT_TRUE(center);
+        EXPECT_FALSE(center->right);
+        EXPECT_FALSE(center->top);
+        const auto avoidingTop = PlaceMonitorCapsule(work, {-1600, -200, 0, -130}, 180, 40, false, 0, 0, dpi, true);
+        const auto avoidingBottom = PlaceMonitorCapsule(work, {-1600, 730, 0, 800}, 180, 40, false, 0, 0, dpi, false);
+        ASSERT_TRUE(avoidingTop && avoidingBottom);
+        EXPECT_EQ(avoidingTop->top, -130 + safe);
+        EXPECT_EQ(avoidingBottom->bottom, 730 - safe);
+    }
+}
+
+TEST(DisplaySettingsTest, MonitorCapsuleRestoresOnlyOwnAppBarStrip)
+{
+    for (const UINT dpi : {96u, 120u, 144u, 192u}) {
+        const LONG gap = LONG(std::lround(8 * dpi / 96.f));
+        const RECT monitor{-1920, -300, 0, 780};
+        const RECT centeredDock{-1400, 700, -500, 772};
+        const RECT own{-1920, 690, 0, 780};
+        RECT work{-1920, -300, 0, 690};
+        RestoreOwnAppBarStrip(work, monitor, BarEdge::Bottom, own);
+        for (const bool right : {false, true}) {
+            const auto corner = PlaceMonitorCapsule(work, centeredDock, 180, 44, right, 0, 0, dpi);
+            ASSERT_TRUE(corner);
+            EXPECT_EQ(corner->bottom, monitor.bottom - gap);
+            EXPECT_EQ(right ? corner->right : corner->left, right ? monitor.right - gap : monitor.left + gap);
+        }
+        const RECT fullDock{-1920, 700, 0, 772};
+        const auto raised = PlaceMonitorCapsule(work, fullDock, 180, 44, false, 0, 0, dpi);
+        ASSERT_TRUE(raised);
+        EXPECT_EQ(raised->bottom, fullDock.top - gap);
+
+        // Explorer grants the Atrium strip above the existing native taskbar.
+        work.bottom = 650;
+        RestoreOwnAppBarStrip(work, monitor, BarEdge::Bottom, {-1920, 650, 0, 740});
+        const auto external = PlaceMonitorCapsule(work, {}, 180, 44, false, 0, 0, dpi);
+        ASSERT_TRUE(external);
+        EXPECT_EQ(external->bottom, 740 - gap);
+        RestoreOwnAppBarStrip(work, monitor, BarEdge::Bottom, {});
+        RestoreOwnAppBarStrip(work, monitor, BarEdge::Bottom, {0, 740, 1920, 780});
+        EXPECT_EQ(work.bottom, 740); // no registered strip, or the neighbouring monitor
+        RestoreOwnAppBarStrip(work, monitor, BarEdge::Bottom, {-1920, 650, 0, 740});
+        EXPECT_EQ(work.bottom, 740); // already restored; no double counting
+        work.bottom = 640;
+        RestoreOwnAppBarStrip(work, monitor, BarEdge::Bottom, own);
+        EXPECT_EQ(work.bottom, 640); // an unrelated inner reservation blocks restoration
+        work.top = -240;
+        RestoreOwnAppBarStrip(work, monitor, BarEdge::Top, {-1920, -280, 0, -240});
+        EXPECT_EQ(work.top, -280); // preserve the external strip above the menu bar
+    }
+}
+
+TEST(DisplaySettingsTest, MonitorCapsuleRows)
+{
+    const auto autoSplit = [](int count, bool doubleRow) { return SplitMonitorRows(count, doubleRow); };
+    EXPECT_EQ(autoSplit(0, true).rows, 0);
+    EXPECT_EQ(autoSplit(1, true).rows, 1);
+    EXPECT_EQ(autoSplit(5, true).columns, 3);
+    EXPECT_EQ(autoSplit(5, true).first, 3);
+    EXPECT_EQ(autoSplit(5, true).second, 2);
+    EXPECT_EQ(autoSplit(6, true).columns, 3);
+    EXPECT_EQ(autoSplit(6, true).rows, 2);
+    EXPECT_EQ(autoSplit(6, false).columns, 6);
+    EXPECT_EQ(autoSplit(6, false).first, 6);
+    // An explicit break: the first row may be long, the second one or two readings.
+    const auto explicitSplit = [](int count, std::optional<int> at) { return SplitMonitorRowsAt(count, true, at); };
+    EXPECT_EQ(explicitSplit(6, 4).first, 4);
+    EXPECT_EQ(explicitSplit(6, 4).second, 2);
+    EXPECT_EQ(explicitSplit(6, 4).columns, 4);
+    EXPECT_EQ(explicitSplit(6, 5).columns, 5);
+    EXPECT_EQ(explicitSplit(6, 5).second, 1);
+    EXPECT_EQ(explicitSplit(6, std::nullopt).rows, 1);
+    EXPECT_EQ(explicitSplit(6, 0).rows, 1); // nothing before the break: one row
+    EXPECT_EQ(explicitSplit(6, 6).rows, 1); // past the last reading: one row
+    EXPECT_EQ(explicitSplit(1, 1).rows, 1);
+    const RECT work{0, 0, 1000, 800}, dock{0, 750, 1000, 800};
+    const auto single = PlaceMonitorCapsule(work, dock, 300, 59, true, 0, 0, 144);
+    const auto twice = PlaceMonitorCapsule(work, dock, 150, 117, true, 0, 0, 144);
+    ASSERT_TRUE(single && twice);
+    EXPECT_EQ(single->bottom, twice->bottom);
+    EXPECT_EQ(single->right, twice->right);
+    EXPECT_EQ(single->top - twice->top, 58);
+}
+
+TEST(DisplaySettingsTest, MonitorCapsuleSecondRowBreak)
+{
+    const std::vector<std::wstring> order{L"cpuTemp", L"gpuTemp", L"cpuFan", L"ramLoad", L"gpuLoad", L"netDown"};
+    const auto enabledAll = [](const std::wstring&) { return true; };
+    EXPECT_EQ(MonitorSecondRowStart(order, L"ramLoad", enabledAll), 3);
+    EXPECT_EQ(MonitorSecondRowStart(order, L"", enabledAll), std::nullopt);
+    // A disabled break reading moves the start on to the next enabled reading after it.
+    const auto offBreak = [](const std::wstring& id) { return id != L"ramLoad"; };
+    EXPECT_EQ(MonitorSecondRowStart(order, L"ramLoad", offBreak), 3); // gpuLoad, the next enabled one
+    const auto offBreakAndNext = [](const std::wstring& id) { return id != L"ramLoad" && id != L"gpuLoad"; };
+    EXPECT_EQ(MonitorSecondRowStart(order, L"ramLoad", offBreakAndNext), 3); // netDown, enabled index 3
+    // Nothing enabled at or after the break: treated as single row.
+    const auto tailOff = [](const std::wstring& id) { return id != L"ramLoad" && id != L"gpuLoad" && id != L"netDown"; };
+    EXPECT_EQ(MonitorSecondRowStart(order, L"ramLoad", tailOff), std::nullopt);
+    // The break coming after every enabled reading: single row.
+    EXPECT_EQ(MonitorSecondRowStart(order, L"netDown", [](const std::wstring& id) { return id == L"cpuTemp"; }), std::nullopt);
+    EXPECT_EQ(MonitorSecondRowStart(order, L"cpuTemp", [](const std::wstring& id) { return id != L"cpuTemp"; }), 0);
+    EXPECT_EQ(MonitorSecondRowStart(order, L"notHere", enabledAll), std::nullopt);
+    // Explicit break of a three-reading row: first row 2, second row 1.
+    const auto split = SplitMonitorRowsAt(3, true, 2);
+    EXPECT_EQ(split.columns, 2);
+    EXPECT_EQ(split.rows, 2);
+    EXPECT_EQ(split.first, 2);
+    EXPECT_EQ(split.second, 1);
+    // The persisted setting: an empty break with rows=double is the automatic split in half (an
+    // older double-row configuration without a saved break keeps two rows), for every count.
+    for (int n = 2; n <= 7; ++n) {
+        const MonitorRows automatic = SplitMonitorRowsFor(L"", n, true, std::nullopt);
+        const MonitorRows expected = SplitMonitorRows(n, true);
+        EXPECT_EQ(automatic.rows, 2);
+        EXPECT_EQ(automatic.first, (n + 1) / 2);
+        EXPECT_EQ(automatic.second, n - (n + 1) / 2);
+        EXPECT_EQ(automatic.columns, expected.columns);
+    }
+    EXPECT_EQ(SplitMonitorRowsFor(L"", 1, true, std::nullopt).rows, 1);
+    EXPECT_EQ(SplitMonitorRowsFor(L"", 5, false, std::nullopt).rows, 1);
+    // A named break keeps its explicit split (a break that leaves the second row empty is one row).
+    const MonitorRows named = SplitMonitorRowsFor(L"ramLoad", 5, true, 3);
+    EXPECT_EQ(named.rows, 2);
+    EXPECT_EQ(named.first, 3);
+    EXPECT_EQ(named.second, 2);
+    EXPECT_EQ(SplitMonitorRowsFor(L"ramLoad", 5, true, std::nullopt).rows, 1);
+}
+
+TEST(DisplaySettingsTest, MonitorCapsuleSettings)
+{
+    Settings saved, parsed;
+    ASSERT_TRUE(Settings::FromJson(LR"({"monitorCapsule":true,"monitorCapsuleCorner":"right","monitorCapsuleDisplayMode":"fixed",)"
+                                   LR"("monitorCapsuleDisplay":"id-2","monitorCapsuleX":12.5,"monitorCapsuleY":6000,"monitorCapsuleItems":513.5,)"
+                                   LR"("monitorCapsuleRows":"double","monitorCapsuleRowBreak":"ramLoad",)"
+                                   LR"("monitorCapsuleOrder":["gpuLoad","bogus","cpuLoad","gpuLoad"]})",
+                                   Settings{}, saved));
+    ASSERT_TRUE(Settings::FromJson(saved.ToJson(), Settings{}, parsed));
+    EXPECT_TRUE(parsed.monitorCapsule);
+    EXPECT_EQ(parsed.monitorCapsuleCorner, L"right");
+    EXPECT_EQ(parsed.monitorCapsuleDisplayMode, L"fixed");
+    EXPECT_EQ(parsed.monitorCapsuleDisplay, L"id-2");
+    EXPECT_EQ(parsed.monitorCapsuleX, 12.5);
+    EXPECT_EQ(parsed.monitorCapsuleY, 5000);
+    EXPECT_EQ(parsed.monitorCapsuleVertical, L"bottom");
+    EXPECT_EQ(parsed.monitorCapsuleItems, 513);
+    EXPECT_EQ(parsed.monitorCapsuleRows, L"double");
+    EXPECT_EQ(parsed.monitorCapsuleRowBreak, L"ramLoad");
+    ASSERT_EQ(parsed.monitorCapsuleOrder.size(), std::size(Settings::kMonitorMetrics));
+    EXPECT_EQ(parsed.monitorCapsuleOrder[0], L"gpuLoad");
+    EXPECT_EQ(parsed.monitorCapsuleOrder[1], L"cpuLoad");
+    // Unknown values fall back to automatic; a wrong type keeps the current value.
+    ASSERT_TRUE(Settings::FromJson(LR"({"monitorCapsuleRowBreak":"bogus"})", Settings{}, parsed));
+    EXPECT_EQ(parsed.monitorCapsuleRowBreak, L"");
+    ASSERT_TRUE(Settings::FromJson(LR"({"monitorCapsuleRowBreak":"gpuLoad","monitorCapsuleRows":"double"})", Settings{}, parsed));
+    EXPECT_EQ(parsed.monitorCapsuleRowBreak, L"gpuLoad");
+    ASSERT_TRUE(Settings::FromJson(LR"({"monitorCapsuleRowBreak":7})", parsed, parsed));
+    EXPECT_EQ(parsed.monitorCapsuleRowBreak, L"gpuLoad");
+    ASSERT_TRUE(Settings::FromJson(LR"({"monitorCapsuleItems":513})", Settings{}, parsed));
+    EXPECT_EQ(parsed.monitorCapsuleRows, L"single");
+    EXPECT_EQ(parsed.monitorCapsuleRowBreak, L"");
+    EXPECT_EQ(parsed.monitorCapsuleOrder, Settings{}.monitorCapsuleOrder);
+    EXPECT_EQ(parsed.monitorCapsuleItems, 513);
+    EXPECT_FALSE(Settings{}.monitorCapsule);
+    EXPECT_EQ(Settings{}.monitorCapsuleRowBreak, L"");
+
+    ASSERT_TRUE(Settings::FromJson(LR"({"monitorCapsuleItems":200000,"monitorCapsuleLabels":["netDown=DOWN"],)"
+                                   LR"("monitorCapsuleUnits":["netUp=custom"],"monitorCapsuleLayout":"stacked",)"
+                                   LR"("monitorCapsuleLoadWarning":90,"monitorCapsuleLoadCritical":70})",
+                                   Settings{}, saved));
+    ASSERT_TRUE(Settings::FromJson(saved.ToJson(), Settings{}, parsed));
+    EXPECT_EQ(parsed.monitorCapsuleItems, 131071);
+    EXPECT_EQ(parsed.monitorCapsuleOrder[15], L"netDown");
+    EXPECT_EQ(parsed.monitorCapsuleOrder[16], L"netUp");
+    EXPECT_EQ(parsed.monitorCapsuleLabels, std::vector<std::wstring>{L"netDown=DOWN"});
+    EXPECT_EQ(parsed.monitorCapsuleUnits, std::vector<std::wstring>{L"netUp=custom"});
+    EXPECT_EQ(parsed.monitorCapsuleLayout, L"stacked");
+    EXPECT_EQ(parsed.monitorCapsuleLoadWarning, 60);
+    EXPECT_EQ(parsed.monitorCapsuleLoadCritical, 85);
+}
+
+TEST(DisplaySettingsTest, MonitorCapsuleInkOnMixedBackdrop)
+{
+    const InkField ink{3, 1, 30, 22, {1, 0, 1}};
+    EXPECT_GE(ink.DarkAt(0, 0, 30, 22, 0), .5f);
+    EXPECT_LT(ink.DarkAt(30, 0, 60, 22, 0), .5f);
+    const auto whole = ink.DarkAt(0, 0, 90, 22, 0);
+    EXPECT_TRUE(MonitorUsesDarkInk(false, false, whole));
+    EXPECT_FALSE(MonitorUsesDarkInk(false, false, 0));
+    EXPECT_FALSE(MonitorUsesDarkInk(false, true, whole));
+    EXPECT_TRUE(MonitorUsesDarkInk(true, false, 0));
+}
+
+TEST(DisplaySettingsTest, MonitorCapsuleSharedColumns)
+{
+    const MonitorCellWidths items[]{{12, 25}, {18, 28}, {15, 26}, {24, 20}, {10, 42}};
+    const auto split = SplitMonitorRows(5, true);
+    const auto grid = LayoutMonitorColumns(items, split, false, 5);
+    ASSERT_EQ(grid.columns.size(), 3u);
+    EXPECT_EQ(grid.columns[0], (MonitorColumn{5, 29, 35, 60}));
+    EXPECT_EQ(grid.columns[1], (MonitorColumn{76, 94, 100, 142}));
+    EXPECT_EQ(grid.columns[2], (MonitorColumn{158, 173, 179, 205}));
+    EXPECT_EQ(grid.width, 210);
+    const auto stacked = LayoutMonitorColumns(items, split, true, 5);
+    EXPECT_EQ(stacked.columns[0].left, stacked.columns[0].valueLeft);
+    EXPECT_EQ(stacked.columns[1].left - stacked.columns[0].right, 16);
+    EXPECT_EQ(LayoutMonitorColumns({}, {}, false, 5).width, 0);
+    EXPECT_EQ(LayoutMonitorColumns(std::span(items).first(1), SplitMonitorRows(1, true), true, 5).width, 35);
+    EXPECT_EQ(LayoutMonitorColumns(items, SplitMonitorRows(5, false), false, 5).columns.size(), 5u);
+    const auto narrow = LayoutMonitorColumns(items, split, false, 5, 100);
+    EXPECT_NEAR(narrow.width, 100, .01f);
+    EXPECT_NEAR(narrow.columns[1].left - narrow.columns[0].right, 16 * 100.f / grid.width, .01f);
+    EXPECT_NEAR(narrow.columns[0].valueLeft - narrow.columns[0].labelRight, 6 * 100.f / grid.width, .01f);
+    for (const UINT dpi : {96u, 120u, 144u, 192u}) {
+        const LONG px = std::lround(grid.width * dpi / 96.f);
+        auto rect = PlaceMonitorCapsule({0, 0, 1000, 800}, {}, px, 40, true, 0, 0, dpi);
+        ASSERT_TRUE(rect);
+        EXPECT_EQ(rect->right - rect->left, px);
+        EXPECT_FLOAT_EQ((grid.columns[0].valueLeft - grid.columns[0].labelRight) * dpi / 96.f, 6.f * dpi / 96.f);
+        EXPECT_FLOAT_EQ((grid.columns[1].left - grid.columns[0].right) * dpi / 96.f, 16.f * dpi / 96.f);
+    }
+    EXPECT_EQ(SmallerMonitorFont(12), 11);
+    EXPECT_EQ(SmallerMonitorFont(6.5), 6);
+    EXPECT_EQ(SmallerMonitorFont(6), 6);
+}
+
+TEST(DisplaySettingsTest, MonitorCapsuleReservesValueWidthIndependentlyOfReading)
+{
+    const auto measure = [](const std::wstring& text) { return float(text.size()); };
+    const auto readingWidth = MonitorReservedValueWidth(11, {}, L"auto", measure);
+    EXPECT_EQ(readingWidth, measure(L"100%"));
+    const MonitorCellWidths items[]{{measure(L"CPU"), readingWidth}, {measure(L"RAM"), readingWidth}};
+    const auto grid = LayoutMonitorColumns(items, MonitorRows{2, 1, 2, 0}, false, 5);
+    EXPECT_EQ(grid.width, 52);
+    for (auto text : {L"--", L"90%", L"80%", L"100%"}) {
+        EXPECT_EQ(grid.columns[0].valueLeft - (grid.columns[0].left + measure(L"CPU")), 6);
+        EXPECT_GE(grid.columns[1].left - (grid.columns[0].valueLeft + measure(text)), 16);
+    }
+    const auto rateWidth = MonitorReservedValueWidth(15, {}, L"auto", measure);
+    EXPECT_EQ(rateWidth, measure(L"1023 KB/s"));
+    for (auto text : {L"0 B/s", L"512 KB/s", L"12.4 MB/s"})
+        EXPECT_LE(measure(text), rateWidth);
+    EXPECT_EQ(MonitorValueWithUnit(L"99 °C", L"degrees"), L"99 degrees");
+    EXPECT_EQ(MonitorValueWithUnit(L"--", L"degrees"), L"--");
+    EXPECT_GT(MonitorReservedValueWidth(0, L"degrees", L"auto", measure), MonitorReservedValueWidth(0, {}, L"auto", measure));
+    EXPECT_GT(MonitorReservedValueWidth(15, {}, L"kb", measure), MonitorReservedValueWidth(15, {}, L"auto", measure));
+    const MonitorCellWidths custom[]{{16, MonitorReservedValueWidth(0, L"degrees", L"auto", measure)}};
+    EXPECT_EQ(LayoutMonitorColumns(custom, MonitorRows{1, 1, 1, 0}, false, 5).width, 43);
+}
+
+TEST(DisplaySettingsTest, MonitorCapsuleRowColumnsShareByRowIndex)
+{
+    // Six readings: four on the first row, two on the second. Columns are shared by each row's
+    // own index, so the third and fourth columns only hold the first row's readings.
+    const MonitorCellWidths items[]{{10, 20}, {12, 18}, {30, 16}, {14, 40}, {16, 10}, {20, 12}};
+    const auto split = SplitMonitorRowsAt(6, true, 4);
+    ASSERT_EQ(split.columns, 4);
+    const auto grid = LayoutMonitorColumns(items, split, false, 5);
+    ASSERT_EQ(grid.columns.size(), 4u);
+    // Column 0: max(10,16)=16 label, max(20,10)=20 value. Column 1: max(12,20)=20, max(18,12)=18.
+    // Column 2: 30 / 16. Column 3: 14 / 40.
+    EXPECT_FLOAT_EQ(grid.columns[0].right - grid.columns[0].left, 16 + 6 + 20);
+    EXPECT_FLOAT_EQ(grid.columns[1].right - grid.columns[1].left, 20 + 6 + 18);
+    EXPECT_FLOAT_EQ(grid.columns[2].right - grid.columns[2].left, 30 + 6 + 16);
+    EXPECT_FLOAT_EQ(grid.columns[3].right - grid.columns[3].left, 14 + 6 + 40);
+    EXPECT_FLOAT_EQ(grid.width, 2 * 5 + 3 * 16 + (42 + 44 + 52 + 60));
+    // A second row with one reading: the first row keeps all four columns, and the single reading
+    // on the second row sits in column 0.
+    const auto oneBelow = SplitMonitorRowsAt(5, true, 4);
+    ASSERT_EQ(oneBelow.columns, 4);
+    const auto grid2 = LayoutMonitorColumns(std::span(items).first(5), oneBelow, true, 5);
+    ASSERT_EQ(grid2.columns.size(), 4u);
+    EXPECT_FLOAT_EQ(grid2.columns[0].right - grid2.columns[0].left, 20); // stacked: max(10, 20)
+    // Row counts that do not match the reading count, or a first row wider than its columns,
+    // are rejected rather than mis-drawn.
+    EXPECT_EQ(LayoutMonitorColumns(items, MonitorRows{3, 2, 4, 2}, false, 5).width, 0);
+    EXPECT_EQ(LayoutMonitorColumns(items, MonitorRows{4, 1, 6, 0}, false, 5).columns.size(), 0u);
+    // A first row of exactly the column count is accepted (six readings, two rows of three).
+    const auto even = LayoutMonitorColumns(items, MonitorRows{3, 2, 3, 3}, false, 5);
+    ASSERT_EQ(even.columns.size(), 3u);
+    EXPECT_FLOAT_EQ(even.columns[0].right - even.columns[0].left, 14 + 6 + 40); // label max(10,14), value max(20,40)
+}
+
+TEST(DisplaySettingsTest, MonitorCapsuleHeightAndThresholds)
+{
+    EXPECT_EQ(MonitorRowHeight(12, false, 0), 22);
+    EXPECT_GT(MonitorRowHeight(12, true, 0), 22);
+    EXPECT_EQ(MonitorThresholdLevel(59.9, 60, 85), 0u);
+    EXPECT_EQ(MonitorThresholdLevel(60, 60, 85), 1u);
+    EXPECT_EQ(MonitorThresholdLevel(85, 60, 85), 2u);
+    for (const UINT dpi : {96u, 120u, 144u, 192u}) {
+        const auto px = [dpi](float dip) { return static_cast<LONG>(std::lround(dip * dpi / 96.f)); };
+        const auto inlineRect = PlaceMonitorCapsule({0, 0, 1600, 900}, {}, px(400), px(MonitorRowHeight(12, false, 0)), true, 0, 0, dpi);
+        const auto stackedRect = PlaceMonitorCapsule({0, 0, 1600, 900}, {}, px(400), px(MonitorRowHeight(12, true, 0) * 2), true, 0, 0, dpi);
+        ASSERT_TRUE(inlineRect && stackedRect);
+        EXPECT_EQ(inlineRect->bottom, stackedRect->bottom);
+        EXPECT_LT(stackedRect->top, inlineRect->top);
+    }
+}
+
 TEST(DisplaySettingsTest, SettingsRoundTripAndDefaults)
 {
     Settings settings, parsed;
@@ -309,6 +658,29 @@ TEST(DisplaySettingsTest, SurfaceMaterials)
     EXPECT_TRUE(parsed.materials[size_t(MaterialSurface::Start)]) << "a malformed value keeps it";
     ASSERT_TRUE(Settings::FromJson(LR"({"materialStart":null})", saved, parsed));
     EXPECT_FALSE(parsed.materials[size_t(MaterialSurface::Start)]) << "null returns it to the global material";
+}
+
+TEST(DisplaySettingsTest, CapsuleUsesResolvedWidgetMaterial)
+{
+    Settings parsed;
+    ASSERT_TRUE(Settings::FromJson(LR"({"preset":"custom","blur":0.2,"tint":"#102030","materialWidgets":null,
+                                       "materialMonitorCapsule":{"blur":1,"tint":"#FFFFFF"},"monitorCapsuleMaterial":"color"})",
+                                   Settings{}, parsed));
+    EXPECT_EQ(parsed.MaterialFor(MaterialSurface::MonitorCapsule), parsed.MaterialFor(MaterialSurface::Global));
+    EXPECT_EQ(parsed.MaterialFor(MaterialSurface::MonitorCapsule), parsed.MaterialFor(MaterialSurface::Widgets));
+    EXPECT_EQ(parsed.widgetMaterial, L"glass");
+
+    ASSERT_TRUE(Settings::FromJson(LR"({"widgetMaterial":"dusk","monitorCapsuleMaterial":"color",
+                                       "materialWidgets":{"preset":"frosted","transparency":0.6,"blur":0.8,"refraction":9,
+                                                          "edge":12,"dispersion":0.08,"highlight":0.4,"shadow":0.7,"tint":"#405060"},
+                                       "materialMonitorCapsule":{"blur":1,"tint":"#FFFFFF"}})", Settings{}, parsed));
+    const Material custom{L"frosted", 0.6, 0.8, 9, 12, 0.08, 0.4, 0.7, 0x405060};
+    EXPECT_EQ(parsed.MaterialFor(MaterialSurface::Widgets), custom);
+    EXPECT_EQ(parsed.MaterialFor(MaterialSurface::MonitorCapsule), custom);
+    EXPECT_EQ(parsed.widgetMaterial, L"dusk");
+    const auto saved = winrt::Windows::Data::Json::JsonObject::Parse(parsed.ToJson());
+    EXPECT_FALSE(saved.HasKey(L"materialMonitorCapsule"));
+    EXPECT_FALSE(saved.HasKey(L"monitorCapsuleMaterial"));
 }
 
 TEST(DisplaySettingsTest, MenuBarMonochromeRoundTrip)
@@ -831,14 +1203,13 @@ TEST(DisplaySettingsTest, NotificationQuietState)
         QUNS_ACCEPTS_NOTIFICATIONS, QUNS_APP, QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN, QUNS_PRESENTATION_MODE, QUNS_NOT_PRESENT, QUNS_QUIET_TIME,
     };
     for (QUERY_USER_NOTIFICATION_STATE s : states) {
-        for (int mask = 0; mask < 16; ++mask) {
-            const bool ours = (mask & 1) != 0;
-            const bool fs = (mask & 2) != 0;
-            const bool opt = (mask & 4) != 0;
-            const bool game = (mask & 8) != 0;
+        for (int mask = 0; mask < 8; ++mask) {
+            const bool fs = (mask & 1) != 0;
+            const bool opt = (mask & 2) != 0;
+            const bool game = (mask & 4) != 0;
             const bool allowFs = !fs || (opt && !game);
-            const bool expected = ((s == QUNS_QUIET_TIME && ours) || s == QUNS_ACCEPTS_NOTIFICATIONS || s == QUNS_APP || s == QUNS_BUSY) && allowFs;
-            EXPECT_EQ(notification::AcceptsNotificationPopup(s, ours, fs, opt, game), expected) << "notification quiet-state decision matches rule";
+            const bool expected = (s == QUNS_ACCEPTS_NOTIFICATIONS || s == QUNS_APP || s == QUNS_BUSY) && allowFs;
+            EXPECT_EQ(notification::AcceptsNotificationPopup(s, fs, opt, game), expected) << "notification quiet-state decision matches rule";
         }
     }
 }
@@ -1234,4 +1605,35 @@ int main(int argc, char** argv)
         return RunNormalizer() ? 0 : 1;
     ::testing::InitGoogleTest(&argc, argv);
     return RUN_ALL_TESTS();
+}
+
+TEST(DisplaySettingsTest, TopmostWidgetsCheckTheUnfocusedDisplayForFullscreen)
+{
+    const auto focused = reinterpret_cast<HMONITOR>(1);
+    const auto video = reinterpret_cast<HMONITOR>(2);
+    struct Display { HMONITOR monitor; };
+    const std::array displays{Display{focused}, Display{video}};
+    const auto fullscreen = [&](HMONITOR monitor) { return monitor == video; };
+    const auto noExclusive = [](HMONITOR) { return false; };
+    const auto videoExclusive = [&](HMONITOR monitor) { return monitor == video; };
+    EXPECT_EQ(atrium::WidgetFullscreenDisplays(displays, true, true, fullscreen, noExclusive), std::vector{video});
+    EXPECT_TRUE(atrium::WidgetFullscreenDisplays(displays, false, true, fullscreen, noExclusive).empty());
+    EXPECT_TRUE(atrium::WidgetFullscreenDisplays(displays, true, false, fullscreen, noExclusive).empty());
+    EXPECT_EQ(atrium::WidgetFullscreenDisplays(displays, true, false, fullscreen, videoExclusive), std::vector{video});
+}
+
+TEST(DisplaySettingsTest, GroupSpacingRoundTripsAndClamps)
+{
+    const Settings defaults;
+    EXPECT_EQ(defaults.groupSpacing, 14);
+    for (auto [value, expected] : {std::pair{-1, 0}, {0, 0}, {12, 12}, {40, 40}, {41, 40}}) {
+        Settings source, parsed, roundTrip;
+        source.groupSpacing = value;
+        source.iconSpacing = 39;
+        ASSERT_TRUE(Settings::FromJson(source.ToJson(), defaults, parsed));
+        EXPECT_EQ(parsed.groupSpacing, expected);
+        EXPECT_EQ(parsed.iconSpacing, 39);
+        ASSERT_TRUE(Settings::FromJson(parsed.ToJson(), defaults, roundTrip));
+        EXPECT_EQ(roundTrip.groupSpacing, expected);
+    }
 }

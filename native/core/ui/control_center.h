@@ -87,8 +87,8 @@ public:
 
     std::function<void()> onChanged; // volume, mute or the network changed: the bar's icon updates
     std::function<void(bool)> onStage; // Stage Manager's switch was pressed: on or off
-    std::function<void(bool)> onDnd;   // Do Not Disturb switch was pressed: on or off
-    std::function<bool()> quietIsOurs; // True when Windows DND is held by Atrium's hideBanners setting
+    std::function<void(bool)> onDnd; // confirmed Windows Do Not Disturb state, delivered on the UI thread
+    std::function<std::optional<bool>(bool)> requestDnd; // runs on the worker and returns the observed state
 
 private:
     friend struct ControlCenterAudioProbe;
@@ -354,6 +354,7 @@ private:
     std::map<std::wstring, std::optional<bool>> moduleOn_; // the system's switches as last read (none: unavailable)
     std::unordered_set<std::wstring> moduleBusy_;          // switches on their way
     std::optional<std::map<std::wstring, std::optional<bool>>> moduleSlot_;
+    std::optional<std::optional<bool>> dndSlot_;
     ULONGLONG lastClosed_ = 0;
     bool private_ = false;
     kit::States states_;

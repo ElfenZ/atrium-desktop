@@ -15,11 +15,14 @@
         </Style>
     </UserControl.Resources>
 
-    <StackPanel Style="{StaticResource InspectorPageStyle}">
+    <Grid>
+    <StackPanel x:Name="GeneralPanel" Style="{StaticResource InspectorPageStyle}">
         <StackPanel>
             <TextBlock Text="Widgets" Style="{StaticResource SectionStyle}" />
             <local:ToggleTile x:Name="WidgetsSwitch" Title="Widgets" SwitchName="Widgets" Toggled="OnWidgetsToggled"
                               Flat="True" Note="Drag to move, drag the lower corner to resize, right-click to remove." />
+            <local:ToggleTile x:Name="TopmostSwitch" Title="Always on top" SwitchName="Always on top"
+                              Flat="True" Toggled="OnTopmostToggled" />
             <StackPanel Style="{StaticResource FlatRowStyle}">
                 <TextBlock Text="Align to the edge" Style="{StaticResource RowTitleStyle}" />
                 <local:SegmentTrack>
@@ -143,4 +146,8 @@
             </StackPanel>
         </StackPanel>
     </StackPanel>
+        <StackPanel x:Name="MonitorPanel" Spacing="14" MaxWidth="520" Visibility="Collapsed" />
+        <TextBlock x:Name="MonitorDisabledHint" Text="Turn on Desktop widgets first."
+                   Style="{StaticResource FootnoteStyle}" TextWrapping="Wrap" Visibility="Collapsed" />
+    </Grid>
 </UserControl>

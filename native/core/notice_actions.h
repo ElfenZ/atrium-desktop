@@ -7,16 +7,56 @@
 
 #include <windows.h>
 
+#include <functional>
+#include <algorithm>
+#include <set>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace atrium {
 
 class Notifications;
 class TaskModel;
+struct TaskItem;
 class TrayModel;
 struct TrayIcon;
 class WeChatSource;
+
+inline std::set<std::wstring> NoticeIdentityWords(std::wstring_view value)
+{
+    const auto folded = FoldCase(std::wstring(value));
+    std::set<std::wstring> words;
+    for (size_t start = 0; start < folded.size();) {
+        const auto end = folded.find_first_of(L".-_", start);
+        if (end != start)
+            words.insert(folded.substr(start, end == std::wstring::npos ? end : end - start));
+        if (end == std::wstring::npos)
+            break;
+        start = end + 1;
+    }
+    return words;
+}
+
+inline bool NoticeExeWordsMatch(std::wstring_view appId, std::wstring_view exeStem)
+{
+    const auto app = NoticeIdentityWords(appId);
+    const auto exe = NoticeIdentityWords(exeStem);
+    return exe.size() >= 2 && std::ranges::includes(app, exe);
+}
+
+struct UniqueNoticeTask {
+    std::wstring key;
+    bool ambiguous = false;
+    void Add(const std::wstring& candidate)
+    {
+        if (key.empty())
+            key = candidate;
+        else if (key != candidate)
+            ambiguous = true;
+    }
+    std::wstring Match() const { return ambiguous ? std::wstring{} : key; }
+};
 
 bool TrayIconMatchesNotice(const TrayIcon& icon, const Notice& n);
 
@@ -38,6 +78,13 @@ struct NoticeActionEnv {
     void (*openSettings)(const wchar_t* page) = nullptr;
 };
 bool RunNoticeAction(const NoticeActionEnv& env, const Notice& n);
+// The taskbar item a notice belongs to (by AUMID, executable, app name, then pid); empty when none.
+struct NoticeTrayBadgeMatch { const TrayIcon* icon = nullptr; bool ambiguous = false; };
+NoticeTrayBadgeMatch MatchNoticeBadgeTray(const std::vector<TrayIcon>& icons, const Notice& n);
+std::wstring MatchNoticeTrayTask(const std::vector<TaskItem>& snapshot, const TrayIcon& tray,
+                                 const std::function<std::wstring(const std::wstring&)>& executable);
+std::wstring MatchNoticeTaskKey(const std::vector<TaskItem>& snapshot, TaskModel& tasks, const Notice& n, const TrayIcon* tray = nullptr);
+std::wstring MatchNoticeTaskKey(TaskModel& tasks, const Notice& n, const TrayIcon* tray = nullptr);
 IconImage ResolveNoticeIcon(const NoticeActionEnv& env, const Notice& n);
 bool IsMessengerMainWindow(HWND h, Messenger m);
 bool HasOtherMessengerMainPid(Messenger m, DWORD pid, const TrayModel* tray = nullptr, const TaskModel* tasks = nullptr, const WeChatSource* wechat = nullptr);

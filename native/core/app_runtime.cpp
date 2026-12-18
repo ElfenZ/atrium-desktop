@@ -42,6 +42,7 @@
 #include "ui/ime_bubble.h"
 #include "ui/moonrise.h"
 #include "ui/menu_bar.h"
+#include "ui/monitor_capsule.h"
 #include "ui/notifications.h"
 #include "ui/stage_host.h"
 #include "ui/start_menu.h"
@@ -79,12 +80,10 @@ std::optional<RECT> GenieIconTarget(HWND window)
     ForBars([&](Bar& bar) {
         if (!bar.Visible())
             return;
-        for (const TaskItem& item : bar.Items())
-            if (std::ranges::find(item.windows, window) != item.windows.end()) {
-                const bool seen = bar.Seen();
-                bars.push_back({bar.Monitor(), true, seen, true, seen ? bar.EntryRect(item.key) : RECT{}, seen ? RECT{} : bar.BarRect()});
-                return;
-            }
+        if (const auto key = bar.TaskEntryKey(window); !key.empty()) {
+            const bool seen = bar.Seen();
+            bars.push_back({bar.Monitor(), true, seen, true, seen ? bar.EntryRect(key) : RECT{}, seen ? RECT{} : bar.BarRect()});
+        }
     });
     return SelectGenieTarget(bars, WindowDisplayMonitor(window));
 }
@@ -116,9 +115,13 @@ void RecordGames(const std::vector<TaskItem>& all)
 void OnTasksChanged()
 {
     const double t0 = ClockMs();
-    WithdrawForegroundMessenger(g_app.alerts, g_app.notes.get(), &g_app.messengerBadges, g_app.wechat.get(), g_app.tray.get(), g_app.tasks.get());
-    WithdrawForegroundBadgeApp();
+    if (!IsDevelopmentBuild()) {
+        WithdrawForegroundMessenger(g_app.alerts, g_app.notes.get(), &g_app.messengerBadges, g_app.wechat.get(), g_app.tray.get(), g_app.tasks.get());
+        WithdrawForegroundBadgeApp();
+        WithdrawForegroundNoticeBadges();
+    }
     const std::vector<TaskItem> all = g_app.tasks->Snapshot(true);
+    PruneNoticeBadges(all); // a closed app's generic badge goes with its taskbar item; BarItems(&all) below uses the result
     RecordGames(all);
     SyncGamePause(false, false, &all);
     if (g_app.gamePause.paused)
@@ -131,7 +134,10 @@ void OnTasksChanged()
     const double t1 = ClockMs();
     const auto items = BarItems(&all);
     const double t2 = ClockMs();
-    ForBars([&](Bar& bar) { bar.SetItems(items); });
+    ForBars([&](Bar& bar) {
+        bar.TrayChanged();
+        bar.SetItems(items);
+    });
     if (g_app.preview)
         g_app.preview->Refresh(ActiveBar().Items());
     const double t3 = ClockMs();
@@ -175,8 +181,9 @@ void BindNoteAndWidgetCallbacks()
     g_app.notes->barRect = [] { return ActiveBar().BarRect(); };
     g_app.notes->onUnread = [](int n) { ForBars([&](Bar& bar) { bar.SetUnread(n); }); };
     g_app.notes->onActivate = [](const Notice& n) { return RunNoticeAction(NoticeEnv(), n); };
+    g_app.notes->onRead = [](const Notice& n) { ForgetNoticeBadge(n); };
     g_app.notes->resolveIcon = [](const Notice& n) { return ResolveNoticeIcon(NoticeEnv(), n); };
-    g_app.notes->quietIsOurs = g_app.control->quietIsOurs = [] { return g_app.chrome && g_app.chrome->QuietIsOurs(); };
+    g_app.control->requestDnd = [chrome = g_app.chrome.get()](bool on) { return chrome->SetUserQuietProfile(on); };
     g_app.control->onDnd = [](bool on) { g_app.notes->SetDoNotDisturb(on), ForBars([on](Bar& bar) { bar.SetDoNotDisturb(on); }); };
     g_app.notes->held = BarPopupOpen;
 }
@@ -288,7 +295,11 @@ void InitializeDesktopAgent()
 AppState g_app;
 
 AppState::AppState() = default;
-AppState::~AppState() = default;
+AppState::~AppState()
+{
+    lifecycle.reset();
+    server.reset(); // the settings pipe can still read the TrayModel during shutdown
+}
 
 Bar& ActiveBar() { return *(g_app.activeBar ? g_app.activeBar : g_app.bar.get()); }
 
@@ -389,15 +400,23 @@ void OpenSystem(const std::wstring& what)
 
 void UpdateStatus()
 {
+    if (g_app.displaysReady)
+        SyncWidgetFullscreen(g_app.displaySettings);
+    if (g_app.displaysReady && std::ranges::none_of(g_app.monitorCapsules, [](const auto& capsule) { return capsule->Visible(); }))
+        SyncMonitorCapsules();
     if (g_app.gamePause.paused)
         return;
     if (g_app.status)
         g_app.status->Refresh();
 }
 
-void ToggleTray(RECT)
+void ToggleTray(RECT anchor)
 {
-    TogglePopup(*g_app.trayPanel, [] { g_app.trayPanel->Open(ActiveBar().EntryRect(L"#tray"), ActiveBar().BarRect(), ActiveBar().PreviousForeground()); });
+    Bar& bar = ActiveBar();
+    TogglePopup(*g_app.trayPanel, [&] {
+        const auto dockBarId = bar.Edge() == BarEdge::Bottom ? bar.DropBarId() : 0;
+        g_app.trayPanel->Open(anchor, bar.BarRect(), bar.PreviousForeground(), dockBarId, bar.VisibleTrayTargets());
+    });
 }
 
 void ToggleControl(RECT)
@@ -481,7 +500,8 @@ NoticeActionEnv NoticeEnv()
     };
 }
 
-void ShowMenu(POINT pt) { ShowBarContextMenu(MenuEnv(), pt); }
+void ShowMenu(POINT pt) { ShowBarContextMenu(MenuEnv(), pt, L"taskbar"); }
+void ShowOwnTrayMenu(POINT pt) { ShowBarContextMenu(MenuEnv(), pt, L"atrium-tray"); }
 
 void ShowStartMenu(POINT pt) { ShowStartContextMenu(MenuEnv(), pt); }
 
@@ -498,11 +518,14 @@ void Reorder(const std::wstring& key, int to) { ReorderBarTask(MenuEnv(), key, t
 
 void HandleForegroundTaskChange(HWND)
 {
-    const bool clearedMessenger =
-        WithdrawForegroundMessenger(g_app.alerts, g_app.notes.get(), &g_app.messengerBadges, g_app.wechat.get(), g_app.tray.get(), g_app.tasks.get());
-    const bool clearedBadgeApp = WithdrawForegroundBadgeApp();
-    if ((clearedMessenger || clearedBadgeApp) && g_app.host)
-        PostMessageW(g_app.host, WM_BADGES, 0, 0);
+    if (!IsDevelopmentBuild()) {
+        const bool clearedMessenger =
+            WithdrawForegroundMessenger(g_app.alerts, g_app.notes.get(), &g_app.messengerBadges, g_app.wechat.get(), g_app.tray.get(), g_app.tasks.get());
+        const bool clearedBadgeApp = WithdrawForegroundBadgeApp();
+        const bool clearedNoticeBadges = WithdrawForegroundNoticeBadges();
+        if ((clearedMessenger || clearedBadgeApp || clearedNoticeBadges) && g_app.host)
+            PostMessageW(g_app.host, WM_BADGES, 0, 0);
+    }
     if (g_app.host)
         PostMessageW(g_app.host, WM_GAME_WATCH, 1, 0);
 }
@@ -559,12 +582,14 @@ void InitializeSubsystems(HINSTANCE instance, Settings& settings)
     g_app.menu = std::make_unique<GlassMenu>(instance);
     StartJumpListIndex(settings.windowsContextMenu);
     g_app.tasks = std::make_unique<TaskModel>(g_app.host, OnTasksChanged, [](const std::wstring& exe) { return g_app.tray->OpenExisting(exe); });
-    g_app.tasks->SetOnFlash([](HWND window) {
+    g_app.tasks->SetOnFlash([](HWND window, bool rising) {
         DWORD pid = 0;
         GetWindowThreadProcessId(window, &pid);
         const std::wstring program = ProgramOf(window);
         MessengerFlashed(program, pid);
         BadgeAppFlashed(window, program);
+        if (rising)
+            GenericAppFlashed(window, program, pid);
         AnnounceMoonriseFlash(window);
     });
     g_app.tasks->SetOnForeground(HandleForegroundTaskChange);
@@ -589,6 +614,7 @@ void InitializeSubsystems(HINSTANCE instance, Settings& settings)
     });
     InitializeDesktopAgent();
     g_app.trayPanel = std::make_unique<TrayPanel>(instance, *g_app.tray);
+    g_app.trayPanel->onIconActivate = ClearTrayBadges;
     g_app.trayPanel->onSystemTray = OpenTray;
     g_app.trayPanel->SetAttention(g_app.tasks->Snapshot(true));
     g_app.control = std::make_unique<ControlCenter>(instance);
@@ -639,10 +665,17 @@ void InitializeSubsystems(HINSTANCE instance, Settings& settings)
     ApplySettings(settings);
     g_app.bar->SetItems(BarItems());
     g_app.updates = std::make_unique<UpdateChecker>(g_app.host, WM_UPDATE_READY, settings.autoUpdate);
-    g_app.server = std::make_unique<SettingsServer>(g_app.host, settings, std::wstring{}, std::wstring{}, [](bool on) {
-        if (g_app.updates)
-            g_app.updates->SetAutoCheck(on);
-    });
+    g_app.server = std::make_unique<SettingsServer>(
+        g_app.host, settings, std::wstring{}, std::wstring{},
+        [](bool on) {
+            if (g_app.updates)
+                g_app.updates->SetAutoCheck(on);
+        },
+        g_app.tray.get());
+    const auto placement = g_app.widgets->CapsulePlacement(settings);
+    auto mirror = settings;
+    if (MirrorCapsuleDisplay(mirror, placement))
+        g_app.server->Modify([&](Settings& target) { MirrorCapsuleDisplay(target, placement); });
     g_app.onRestartStandard = [] {
         if (!CanDeElevateToShell(CurrentPrivilegeMode()))
             return false;
@@ -739,6 +772,7 @@ void ShutdownApp(HANDLE mutex, std::thread& startupThread)
 {
     g_app.desktopAgentStopping.store(true);
     g_app.displaysReady = false;
+    g_app.listener.reset();
     ClearGamePauseWatch();
     if (g_app.tray)
         g_app.tray->SetDesktopAgent(nullptr);
@@ -759,6 +793,7 @@ void ShutdownApp(HANDLE mutex, std::thread& startupThread)
     g_app.winKey.reset(), g_app.imeWatcher.reset(), g_app.status.reset();
     g_app.preview->Close();
     g_app.activeMenuBar = nullptr;
+    g_app.monitorCapsules.clear();
     g_app.secondaryMenuBars.clear();
     g_app.menuBar.reset();
     std::vector<Bar*> stopBars;
@@ -776,7 +811,7 @@ void ShutdownApp(HANDLE mutex, std::thread& startupThread)
         AbortStuckShutdown(mutex, L"core: exited (render thread stuck)");
         return;
     }
-    g_app.lifecycle.reset(), g_app.server.reset(), g_app.updates.reset(), g_app.listener.reset();
+    g_app.lifecycle.reset(), g_app.server.reset(), g_app.updates.reset();
     g_app.wechat.reset(), g_app.feishu.reset(), g_app.usb.reset();
     g_app.notes.reset(), g_app.widgets.reset(), g_app.calendar.reset(), g_app.control.reset();
     g_app.desktopIcons.reset();

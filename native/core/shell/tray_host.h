@@ -42,7 +42,20 @@
 namespace atrium {
 
 enum class TrayHostYieldReason { None, OtherProcess, RapidLoss, StartAllBack };
-enum class HostSendStatus { NotSent, Partial, Sent, Unknown };
+enum class HostSendStatus { NotSent, Partial, Sent, Unknown, TargetChanged };
+
+struct HostedRegistration {
+    DWORD pid = 0;
+    HWND hwnd = nullptr;
+    UINT uid = 0;
+    bool Valid() const { return pid != 0 && hwnd != nullptr; }
+    bool operator==(const HostedRegistration&) const = default;
+};
+
+inline bool CanSendToHostedRegistration(const std::optional<HostedRegistration>& expected, const HostedRegistration& mapped, DWORD windowPid)
+{
+    return !expected || (expected->Valid() && *expected == mapped && windowPid == expected->pid);
+}
 
 inline const wchar_t* YieldReasonName(TrayHostYieldReason reason)
 {
@@ -174,6 +187,14 @@ struct FlashingTrayIcon {
     DWORD pid = 0;
     HWND hwnd = nullptr;
     bool operator==(const FlashingTrayIcon&) const = default;
+    bool SameFlashRegistration(const FlashingTrayIcon& other) const
+    {
+        return hostKey == other.hostKey && pid == other.pid && exe == other.exe;
+    }
+    bool SameMessengerFlash(const FlashingTrayIcon& other) const
+    {
+        return SameFlashRegistration(other) && tip == other.tip;
+    }
 };
 
 struct HostIcon {
@@ -395,7 +416,7 @@ public:
     // Sends the shell's notifications for `action` on `key` at the screen point `at`
     // (the panel's pointer). Returns NotSent when nothing could be delivered, Partial
     // when delivery failed mid-sequence, or Sent when all notifications were queued.
-    HostSendStatus Send(const std::wstring& key, tray::HostAction action, POINT at, RECT cell = {});
+    HostSendStatus Send(const std::wstring& key, tray::HostAction action, POINT at, RECT cell = {}, std::optional<HostedRegistration> expected = {});
     // The pointer rests on `key` (empty: on none): the arrival, and for a version 4
     // app drawing its own tooltip, its popup request after a moment and its close.
     void Hover(const std::wstring& key, POINT at, RECT cell = {});

@@ -369,7 +369,7 @@ internal static class StubCore
         string logPath = Path.Combine(logDir, "core.log");
         File.AppendAllText(logPath, "core: starting" + Environment.NewLine, Encoding.UTF8);
         string settingsPath = Path.Combine(dataDir, "settings.json");
-        string pipeName = pipeArg.Length > 0 ? pipeArg : "Atrium.Core." + Process.GetCurrentProcess().SessionId;
+        string pipeName = pipeArg.Length > 0 ? pipeArg : "Atrium.Core.Development." + Process.GetCurrentProcess().SessionId;
         string selfPath = Assembly.GetExecutingAssembly().Location;
         Process guardProc = Process.Start(new ProcessStartInfo(selfPath,
             "--guard " + Process.GetCurrentProcess().Id + " --development --data-dir \"" + dataDir + "\"")
@@ -567,7 +567,7 @@ internal static class StubSettings
         string logDir = Path.Combine(dataDir, "logs");
         Directory.CreateDirectory(logDir);
         string pipeName = GetArg(args, "--pipe-name");
-        if (pipeName.Length == 0) pipeName = "Atrium.Core." + Process.GetCurrentProcess().SessionId;
+        if (pipeName.Length == 0) pipeName = "Atrium.Core.Development." + Process.GetCurrentProcess().SessionId;
         string readyEventName = GetArg(args, "--ready-event");
         Dictionary<string, object> st = SendPipe(pipeName, "{\"op\":\"get\"}");
         Dictionary<string, object> saved = st["saved"] as Dictionary<string, object>;
@@ -619,7 +619,7 @@ internal static class StubSettings
         form.Controls.Add(btn);
         form.Shown += delegate
         {
-            SetProp(form.Handle, "Atrium.Settings.Window", new IntPtr(1));
+            SetProp(form.Handle, "Atrium.Settings.Window.Development", new IntPtr(1));
             if (readyEventName.Length > 0)
             {
                 try { using (EventWaitHandle ev = EventWaitHandle.OpenExisting(readyEventName)) { ev.Set(); } } catch { }

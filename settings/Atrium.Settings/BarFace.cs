@@ -78,7 +78,7 @@ internal sealed class BarFace
     private readonly ScaleTransform _launchpadScale = new(), _spotlightScale = new(), _folderScale = new(), _folderBackScale = new();
     private (MainWindow.BarGeometry Geometry, bool Dark, int Apps, int Running, double Magnify, double Zoom, double X, double Y,
              StatusLook Status)? _layout;
-    private (double X, double Y, double Size, double Pitch, bool Icons, Color Ink)? _statusAt;
+    private (double X, double Y, double Size, double Plate, double Pitch, bool Icons, bool NetworkOnly, Color Ink)? _statusAt;
     private (double X, double Y, double Size, Color Ink)? _imeAt;
     private (string Glyph, string Prev, double Fade) _imeState = ("中", "", 1);
 
@@ -122,8 +122,8 @@ internal sealed class BarFace
     // The status entry in another state (the status page's demonstration), where Layout put it.
     public void ShowStatus(StatusLook status)
     {
-        if (_statusAt is not var (x, y, size, pitch, icons, ink)) return;
-        if (icons) _statusIcons.Update(size, ink, status, pitch);
+        if (_statusAt is not var (x, y, size, plate, pitch, icons, networkOnly, ink)) return;
+        if (icons) _statusIcons.Update(size, plate, ink, status, pitch, networkOnly);
         else _status.Update(size, ink, status);
         Canvas.SetLeft(icons ? _statusIcons : _status, x);
         Canvas.SetTop(icons ? _statusIcons : _status, y);
@@ -196,6 +196,19 @@ internal sealed class BarFace
         return t;
     }
 
+    internal static double MeasureClockWidth(bool seconds, double timeSize, double dateSize)
+    {
+        static double Measure(bool time, string text, double size)
+        {
+            var line = Clock(time);
+            line.Text = text;
+            line.FontSize = size;
+            line.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            return line.DesiredSize.Width;
+        }
+        return Math.Max(Measure(true, seconds ? "88:88:88" : "88:88", timeSize), Measure(false, "8888/88/88", dateSize));
+    }
+
     public void SetClock(string time, string date)
     {
         _time.Text = _timeHalo.Text = time;
@@ -240,13 +253,16 @@ internal sealed class BarFace
         double iconTop = l.PlateY + (l.P - l.Icon) / 2, iconBottom = iconTop + l.Icon, barBottom = l.BarY + l.BarH;
 
         // One entry: its displayed square (left, top, size) under the wave, grown from its bottom.
-        (double X, double Y, double Size) Item(double plateLeft)
+        // A plate is P wide; a glyph-only right entry's slot is its ink plus the plate's air (DESIGN.md §12),
+        // and its icon square (the icon size wide) is centred in that slot.
+        (double X, double Y, double Size) ItemIn(double slotLeft, double slotWidth)
         {
-            double bx = plateLeft + l.P / 2;
-            double grow = (l.Map(bx + l.P / 2) - l.Map(bx - l.P / 2)) / l.P;
+            double bx = slotLeft + slotWidth / 2;
+            double grow = (l.Map(bx + slotWidth / 2) - l.Map(bx - slotWidth / 2)) / slotWidth;
             double size = l.Icon * grow * zoom;
             return (X(bx) - size / 2, Y(iconBottom) - size, size);
         }
+        (double X, double Y, double Size) Item(double plateLeft) => ItemIn(plateLeft, l.P);
 
         // The hover plate, only without the magnification (concentric with the bar).
         bool plate = shownApps > 1 && magnify <= 1.001;
@@ -328,27 +344,27 @@ internal sealed class BarFace
         }
 
         // Bar icon entries: live = 54 % of the icon square (Icons.Derived, matching bar_painter.cpp).
-        void Entry(Grid host, Icon icon, double plateLeft)
+        void Entry(Grid host, Icon icon, double slotLeft, double slotWidth)
         {
-            host.Visibility = plateLeft < 0 ? Visibility.Collapsed : Visibility.Visible;
-            if (plateLeft < 0) return;
-            var (x, y, size) = Item(plateLeft);
+            host.Visibility = slotLeft < 0 ? Visibility.Collapsed : Visibility.Visible;
+            if (slotLeft < 0) return;
+            var (x, y, size) = ItemIn(slotLeft, slotWidth);
             host.Width = host.Height = size;
-            var (live, stroke) = Atrium.Settings.Icons.Derived(Math.Max(4, size * 0.54));
+            var (live, stroke) = Settings.Icons.Derived(Math.Max(4, size * 0.54));
             host.Children.Clear();
-            host.Children.Add(Atrium.Settings.Icons.Create(icon, live, stroke, ink));
+            host.Children.Add(Settings.Icons.Create(icon, live, stroke, ink));
             Canvas.SetLeft(host, x);
             Canvas.SetTop(host, y);
         }
-        Entry(_tray, Icon.ChevronUp, l.TrayX);
-        Entry(_bell, Icon.Bell, l.BellX);
-        LayoutExtras(l, Item, inkColor);
+        Entry(_tray, Icon.ChevronUp, l.TrayX, l.TrayW);
+        Entry(_bell, Icon.Bell, l.BellX, l.BellW);
+        LayoutExtras(l, ItemIn, inkColor);
 
         _ime.Visibility = _imePrev.Visibility = _imePath.Visibility = _imePrevPath.Visibility = Visibility.Collapsed;
         _imeAt = null;
         if (l.ImeX >= 0)
         {
-            var (x, y, size) = Item(l.ImeX);
+            var (x, y, size) = ItemIn(l.ImeX, l.ImeW);
             _imeAt = (x, y, size, inkColor);
             ShowIme(_imeState.Glyph, _imeState.Prev, _imeState.Fade);
         }
@@ -357,7 +373,7 @@ internal sealed class BarFace
         _badge.Visibility = l.BellX < 0 ? Visibility.Collapsed : Visibility.Visible;
         if (l.BellX >= 0)
         {
-            var (x, y, size) = Item(l.BellX);
+            var (x, y, size) = ItemIn(l.BellX, l.BellW);
             double d = Math.Max(Design.ControlBadgeHeight * l.S * zoom, size * 0.44);
             _badge.MinWidth = _badge.Height = d;
             _badge.Width = d;
@@ -367,15 +383,16 @@ internal sealed class BarFace
             Canvas.SetTop(_badge, y + d * 0.15 - d / 2);
         }
 
-        bool icons = l.StatusExtra > 0;
+        bool icons = l.StatusIcons;
         _status.Visibility = l.StatusX < 0 || icons ? Visibility.Collapsed : Visibility.Visible;
         _statusIcons.Visibility = l.StatusX < 0 || !icons ? Visibility.Collapsed : Visibility.Visible;
         _statusAt = null;
         if (l.StatusX >= 0)
         {
-            // The three icons are centred on the wider entry (an icon square drawn past its sides).
-            var (x, y, size) = Item(l.StatusX + l.StatusExtra / 2);
-            _statusAt = (x, y, size, size * l.Pitch / l.Icon, icons, inkColor);
+            // The status entry's icon square is centred in its slot (the ring style's ring, or the
+            // icons style's group, drawn about that centre).
+            var (x, y, size) = ItemIn(l.StatusX, l.StatusW);
+            _statusAt = (x, y, size, size * l.P / l.Icon, size * (l.StatusPitch > 0 ? l.StatusPitch : l.Pitch * l.S) / l.Icon, icons, l.StatusNetworkOnly, inkColor);
             ShowStatus(status);
         }
 
@@ -386,7 +403,7 @@ internal sealed class BarFace
         if (clock)
         {
             double lineT = l.TimePx * 1.22, lineD = l.DatePx * 1.25;
-            double cx = X(l.ClockX + l.ClockW / 2), w = Math.Max(l.ClockW, l.TimePx * 4) * zoom;
+            double cx = X(l.ClockX + l.ClockW / 2), w = l.ClockW * zoom;
             double top = Y(l.BarY + l.BarH / 2 - (lineT + lineD) / 2);
             double halo = Math.Max(0.6 * l.S, 0.5) * zoom;
             _haloBrush.Color = PanelInk.WithAlpha(darkInk ? 0xFFFFFFFFu : 0xFF000000u, darkInk ? Design.InkHalo.Dark : Design.InkHalo.Light);
@@ -436,7 +453,7 @@ internal sealed class BarFace
         }
     }
 
-    private void LayoutExtras(MainWindow.BarGeometry l, Func<double, (double X, double Y, double Size)> item, Color ink)
+    private void LayoutExtras(MainWindow.BarGeometry l, Func<double, double, (double X, double Y, double Size)> item, Color ink)
     {
         _extrasInkBrush.Color = ink;
 
@@ -444,7 +461,7 @@ internal sealed class BarFace
         if (l.LaunchX >= 0)
         {
             // 80 % of the icon square (the Windows logo's size), a stroke of 6.5 % of it.
-            var (x, y, size) = item(l.LaunchX);
+            var (x, y, size) = item(l.LaunchX, l.P);
             double s = size * 0.80;
             if (s > 0)
             {
@@ -465,7 +482,7 @@ internal sealed class BarFace
         _spotlight.Visibility = Visibility.Collapsed;
         if (l.SpotlightX >= 0)
         {
-            var (x, y, size) = item(l.SpotlightX);
+            var (x, y, size) = item(l.SpotlightX, l.P);
             double s = size * 0.76;
             if (s > 0)
             {
@@ -481,7 +498,7 @@ internal sealed class BarFace
         _music.Visibility = l.MusicX < 0 ? Visibility.Collapsed : Visibility.Visible;
         if (l.MusicX >= 0)
         {
-            var (x, y, size) = item(l.MusicX);
+            var (x, y, size) = item(l.MusicX, l.MusicW);
             double side = size * 0.80, bar = side * 0.11, gap = side * 0.0925;
             double left = x + size / 2 - (5 * bar + 4 * gap) / 2, cy = y + size / 2;
             for (int i = 0; i < _bars.Length; i++)
@@ -500,7 +517,7 @@ internal sealed class BarFace
         if (l.StacksX >= 0)
         {
             // 74 % of the icon square, a stroke of 7.5 % of it; the folder behind at 55 % ink.
-            var (x, y, size) = item(l.StacksX);
+            var (x, y, size) = item(l.StacksX, l.StacksW);
             double s = size * 0.74;
             if (s > 0)
             {
@@ -809,12 +826,13 @@ internal sealed partial class StatusIcons : Canvas
         return f;
     }
 
-    public void Update(double h, Color ink, StatusLook s, double pitch)
+    public void Update(double size, double plate, Color ink, StatusLook s, double pitch, bool networkOnly = false)
     {
-        Width = Height = h;
-        double cy = h / 2, stroke = Math.Max(0.75, h * 0.075);
-        int slots = 2 + (s.Battery ? 1 : 0), slot = 0;
-        double Centre() => h / 2 + (slot++ - (slots - 1) / 2.0) * pitch;
+        Width = Height = size;
+        double h = plate * 0.54; // BarPainter::DrawStatusIcons uses kIconPart of the plate.
+        double cy = size / 2, stroke = h * 0.075;
+        int slots = networkOnly ? 1 : 2 + (s.Battery ? 1 : 0), slot = 0;
+        double Centre() => size / 2 + (slot++ - (slots - 1) / 2.0) * pitch;
         double netW = 0.62 * h, x = Centre() - netW / 2;
         _onBrush.Color = ink;
         var on = _onBrush;
@@ -831,6 +849,13 @@ internal sealed partial class StatusIcons : Canvas
         {
             int lit = !s.Connected ? -1 : s.Lit;
             _fan.Update(x + netW / 2, cy, h * 0.46, lit, ink, StatusGlyph.Fade(ink, lit < 0 ? 0.32 : 0.24));
+        }
+        _cone.Visibility = networkOnly ? Visibility.Collapsed : Visibility.Visible;
+        if (networkOnly)
+        {
+            foreach (var wave in _waves) wave.Visibility = Visibility.Collapsed;
+            _cross.Visibility = _battery.Visibility = Visibility.Collapsed;
+            return;
         }
         x = Centre() - 0.3 * h;
 

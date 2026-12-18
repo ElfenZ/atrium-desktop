@@ -35,11 +35,13 @@
 
 #include <appmodel.h>
 #include <dbt.h>
+#include <tlhelp32.h>
 #include <windowsx.h>
 #include <wtsapi32.h>
 
 #include <algorithm>
 #include <cmath>
+#include <set>
 #include <tuple>
 
 namespace atrium {
@@ -69,7 +71,8 @@ void ShowImeBubble(HWND foreground, const ImeStatus& status)
         return;
     if (FullScreenInFront(monitor))
         return; // nothing is typed over a fullscreen window
-    g_app.ime->Show(status, info.rcWork, int(info.rcMonitor.bottom));
+    const RECT work = CapsuleWorkArea(monitor, info);
+    g_app.ime->Show(status, work, int(work.bottom));
     Log(L"ime: %s (layout %08lX) as the bubble", ImeGlyph(status).c_str(), status.layout);
 }
 
@@ -98,7 +101,7 @@ void HandleBadgesMessage()
         return;
     if (g_app.displaySettings.barBadges && g_app.tasks && g_app.bar) {
         const std::vector<TaskItem> items = BarItems();
-        ForBars([&](Bar& bar) { bar.SetItems(items); });
+        ForBars([&](Bar& bar) { bar.SetItems(items, true); });
     }
 }
 
@@ -115,6 +118,25 @@ bool MessengerMainInForeground(Messenger m, DWORD pid)
     return pid == 0 || fgPid == pid || !HasOtherMessengerMainPid(m, fgPid, g_app.tray.get(), g_app.tasks.get(), g_app.wechat.get());
 }
 
+void LogBadge(const wchar_t* source, const Notice& n, const std::wstring& task, NoticeTrayBadgeMatch tray, bool inFront, int count)
+{
+    const auto fileName = [](const std::wstring& path) { return path.substr(path.find_last_of(LR"(\/)") + 1); };
+    const auto taskName = task.empty() ? L"none" : fileName(task);
+    const auto trayName = tray.ambiguous ? L"ambiguous" : tray.icon ? fileName(tray.icon->exe) : L"none";
+    Log(L"badge: %s app=%s appId=%s pid=%lu task=%s tray=%s inFront=%d count=%d", source, n.app.c_str(), n.appId.c_str(), n.pid, taskName.c_str(),
+        trayName.c_str(), int(inFront), count);
+}
+
+void LogMessengerBadge(const wchar_t* source, const Notice& n, Messenger m, bool inFront)
+{
+    const auto icons = g_app.tray ? g_app.tray->Icons() : std::vector<TrayIcon>{};
+    const auto tray = MatchNoticeBadgeTray(icons, n);
+    const auto key = g_app.tasks ? MatchNoticeTaskKey(*g_app.tasks, n, tray.icon) : std::wstring{};
+    const int count =
+        m == Messenger::WeChat && g_app.wechat && g_app.wechat->ReadingPid(n.pid) ? g_app.wechat->UnreadForPid(n.pid) : g_app.messengerBadges.Count(m, n.pid);
+    LogBadge(source, n, key, tray, inFront, count);
+}
+
 void PostMessengerCard(Messenger m, DWORD pid)
 {
     if (!g_app.notes || !g_app.barOn.value_or(true) || !MessengerOn(m))
@@ -126,9 +148,11 @@ void PostMessengerCard(Messenger m, DWORD pid)
     Log(L"notify: %s flashed (pid %lu) with no card: a plain one", InfoOf(m).key, pid);
     const auto it = g_app.messengerSources.find({m, pid});
     const MessengerSourceMeta meta = it != g_app.messengerSources.end() ? it->second : MessengerSourceMeta{};
-    g_app.notes->Post(BuildMessengerCardNotice(m, pid, meta));
+    const auto notice = BuildMessengerCardNotice(m, pid, meta);
+    g_app.notes->Post(notice, !MessengerFlashUsesPopup(m));
     if (g_app.displaySettings.barBadges && !MessengerMainInForeground(m, pid)) {
         g_app.messengerBadges.OnMessage(m, pid);
+        LogMessengerBadge(L"flash", notice, m, false);
         HandleBadgesMessage();
     }
 }
@@ -141,7 +165,7 @@ void HandleTrayCallback(WPARAM w, LPARAM l)
         POINT at{GET_X_LPARAM(w), GET_Y_LPARAM(w)}, cursor;
         if (GetCursorPos(&cursor) && (std::abs(at.x - cursor.x) > 48 || std::abs(at.y - cursor.y) > 48))
             at = cursor;
-        ShowMenu(at);
+        ShowOwnTrayMenu(at);
         return;
     }
     case NIN_SELECT:
@@ -191,7 +215,7 @@ void HandleWinKeyMessage(WPARAM w)
 NoticeSourceSettings CurrentNoticeSourceSettings()
 {
     const Settings& s = g_app.displaySettings;
-    return {g_app.barOn.value_or(true), s.notifyListener, s.notifyWeChat, s.notifyQQ, s.notifyFeishu, s.notifyWeCom, s.notifyDingTalk};
+    return {s.bar, s.notifyListener, s.notifyWeChat, s.notifyQQ, s.notifyFeishu, s.notifyWeCom, s.notifyDingTalk, s.notifyKiki};
 }
 
 struct QqCandidate {
@@ -407,45 +431,111 @@ bool BadgeAppMainInForeground(BadgeApp app)
     return IsBadgeAppMainWindow(root) && BadgeAppOfWindow(root) == app;
 }
 
-void RecordNoticeAppBadge(const Notice& n)
+bool IsKikiToast(const Notice& n)
+{
+    if (!IsWindowsToast(n))
+        return false;
+    if (IsKikiNoticeIdentity(n.appId))
+        return true;
+    HANDLE process = n.pid ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, n.pid) : nullptr;
+    if (!process)
+        return false;
+    const auto exe = detail::TaskProcessImagePath(process);
+    CloseHandle(process);
+    return IsKikiNoticeIdentity(exe);
+}
+
+void RecordNoticeAppBadge(Notice& n, bool kiki)
 {
     if (n.source != L"windows" || !g_app.barOn.value_or(true) || !g_app.displaySettings.barBadges || !g_app.listener)
         return;
     const BadgeApp badgeApp = BadgeAppOfNotice(n.source, n.app, n.appId);
-    if (badgeApp != BadgeApp::None && !BadgeAppMainInForeground(badgeApp) && g_app.appBadges.OnNotice(badgeApp, GetTickCount64()))
+    if (badgeApp != BadgeApp::None) {
+        if (!BadgeAppMainInForeground(badgeApp) && g_app.appBadges.OnNotice(badgeApp, GetTickCount64()))
+            HandleBadgesMessage();
+        return;
+    }
+    // Any other app's unread Windows toast: count it on the taskbar item it matches (same match
+    // as the notice's icon and click); a chat app keeps its MessengerBadgeTracker count.
+    const Messenger messenger = MessengerOfNotice(n.source, n.app, n.appId);
+    if (!notice_badges::CountsAsGenericBadge(n.source, badgeApp, messenger, n.unread, n.countUnread) || !g_app.tasks ||
+        !NoticeSourceEnabled(n.source, messenger, CurrentNoticeSourceSettings(), kiki))
+        return;
+    const std::vector<TaskItem> snapshot = g_app.tasks->Snapshot(true);
+    const auto icons = g_app.tray ? g_app.tray->Icons() : std::vector<TrayIcon>{};
+    const auto tray = MatchNoticeBadgeTray(icons, n);
+    const auto key = MatchNoticeTaskKey(snapshot, *g_app.tasks, n, tray.icon);
+    const auto trayKey = tray.icon ? notice_badges::TrayKey(tray.icon->exe) : std::wstring{};
+    const bool inFront = std::ranges::any_of(snapshot, [&](const TaskItem& t) { return t.key == key && t.active; }) ||
+                         (!trayKey.empty() && trayKey == notice_badges::TrayKey(ProgramOf(GetForegroundWindow())));
+    const auto credit = g_app.noticeBadges.Credit(key, trayKey, inFront, tray.ambiguous);
+    if (credit)
+        n.badgeCredits.push_back(credit);
+    const int count = credit ? std::max(g_app.noticeBadges.CountFor(key), g_app.noticeBadges.CountFor(trayKey)) : 0;
+    LogBadge(L"toast", n, key, tray, inFront, count);
+    if (key.empty() && !tray.icon) {
+        static std::set<std::wstring> diagnosed;
+        if (diagnosed.insert(FoldCase(n.appId)).second) {
+            const auto filename = [](const std::wstring& path) { return path.substr(path.find_last_of(LR"(\/)") + 1); };
+            std::set<std::wstring> candidates;
+            for (const auto& task : snapshot)
+                candidates.insert(filename(g_app.tasks->FileLocation(task.key)));
+            for (const auto& icon : icons)
+                if (icon.trustedIdentity)
+                    candidates.insert(filename(icon.exe));
+            for (const auto& exe : candidates)
+                if (!exe.empty())
+                    Log(L"badge: candidate exe=%s", exe.c_str());
+        }
+    }
+    if (count > 0)
         HandleBadgesMessage();
+}
+
+void HandleNotice(Notice n)
+{
+    const bool windows = IsWindowsToast(n);
+    const bool wechat = n.source == L"wechat";
+    const bool feishu = n.source == L"feishu";
+    if (!g_app.notes || ((windows || wechat || feishu) && IsDevelopmentBuild()) || (windows && !g_app.listener) || (wechat && !g_app.wechat) ||
+        (feishu && !g_app.feishu))
+        return;
+    const bool kiki = IsKikiToast(n);
+    if (kiki && !NoticeSourceEnabled(n.source, Messenger::None, CurrentNoticeSourceSettings(), true))
+        return;
+    if (!n.unread) {
+        g_app.notes->Post(std::move(n));
+        return;
+    }
+    const Messenger messenger = MessengerOfNotice(n.source, n.app, n.appId);
+    RecordNoticeAppBadge(n, kiki);
+    if (!NoticeSourceEnabled(n.source, messenger, CurrentNoticeSourceSettings(), kiki))
+        return;
+    if (messenger == Messenger::QQ)
+        CorrelateQqNotice(n);
+    g_app.alerts.Noticed(messenger, GetTickCount64(), n.pid);
+    const bool wechatTracked = messenger == Messenger::WeChat && g_app.wechat && g_app.wechat->ReadingPid(n.pid);
+    const bool inFront = MessengerMainInForeground(messenger, n.pid);
+    if (g_app.displaySettings.barBadges && messenger != Messenger::None && !wechatTracked && !inFront) {
+        g_app.messengerBadges.OnMessage(messenger, n.pid);
+        HandleBadgesMessage();
+    }
+    if (g_app.displaySettings.barBadges && messenger != Messenger::None)
+        LogMessengerBadge(L"messenger", n, messenger, inFront);
+    g_app.notes->Post(std::move(n), MessengerNoticeIsSilent(messenger));
 }
 
 void HandleNoticeMessage(LPARAM l)
 {
-    if (auto n = TakePosted<Notice>(l)) {
-        if (!n->unread) {
-            if (g_app.notes)
-                g_app.notes->Post(*n);
-            return;
-        }
-        const Messenger messenger = MessengerOfNotice(n->source, n->app, n->appId);
-        RecordNoticeAppBadge(*n);
-        const bool sourceActive = n->source == L"wechat"  ? bool(g_app.wechat) :
-                                  n->source == L"feishu"  ? bool(g_app.feishu) :
-                                  n->source == L"windows" ? bool(g_app.listener) :
-                                                            true;
-        if (g_app.notes && sourceActive && NoticeSourceEnabled(n->source, messenger, CurrentNoticeSourceSettings())) {
-            if (messenger == Messenger::QQ)
-                CorrelateQqNotice(*n);
-            if (n->source == L"wechat" && n->unread && (n->title != Tr(L"New message") || !n->body.empty()))
-                g_app.notes->Post(Notice{.source = L"wechat", .title = Tr(L"New message"), .unread = false, .pid = n->pid});
-            g_app.notes->Post(*n);
-            if (n->unread) {
-                g_app.alerts.Noticed(messenger, GetTickCount64(), n->pid);
-                const bool wechatTracked = messenger == Messenger::WeChat && g_app.wechat && g_app.wechat->ReadingPid(n->pid);
-                if (g_app.displaySettings.barBadges && messenger != Messenger::None && !wechatTracked && !MessengerMainInForeground(messenger, n->pid)) {
-                    g_app.messengerBadges.OnMessage(messenger, n->pid);
-                    HandleBadgesMessage();
-                }
-            }
-        }
-    }
+    if (auto n = TakePosted<Notice>(l))
+        HandleNotice(std::move(*n));
+}
+
+void HandleWindowsNotices()
+{
+    if (g_app.listener)
+        for (Notice& n : g_app.listener->TakeNotices())
+            HandleNotice(std::move(n));
 }
 
 void HandleUpdateReadyMessage()
@@ -524,30 +614,28 @@ void HandleTrayIconsMessage(HWND h, WPARAM w)
         return;
     }
     SyncRemoteCompatibility();
+    ForMenuBars([](MenuBar& bar) { bar.TrayChanged(); });
+    if (g_app.tasks)
+        PruneNoticeBadges(g_app.tasks->Snapshot(true));
+    // Resolve/reflow resident slots before the panel reads the changed registration list.
+    ForBars([](Bar& bar) { bar.TrayChanged(); });
     if (g_app.trayPanel)
         g_app.trayPanel->Refresh();
-    ForMenuBars([](MenuBar& bar) { bar.TrayChanged(); });
-    struct FlashingKey {
-        std::wstring hostKey;
-        DWORD pid = 0;
-        std::wstring exe;
-        std::wstring tip;
-        bool operator==(const FlashingKey&) const = default;
-    };
-    static std::vector<FlashingKey> lastFlashing;
-    std::vector<FlashingKey> flashing;
-    if (g_app.tray) {
-        for (const FlashingTrayIcon& icon : g_app.tray->FlashingIcons())
-            flashing.push_back({icon.hostKey, icon.pid, icon.exe, icon.tip});
-    }
+    if (IsDevelopmentBuild())
+        return; // tray display/clicks above are independent of IM and badge fallbacks
+    static std::vector<FlashingTrayIcon> lastFlashing;
+    auto flashing = g_app.tray ? g_app.tray->FlashingIcons() : std::vector<FlashingTrayIcon>{};
     std::ranges::sort(flashing,
                       [](const auto& a, const auto& b) { return std::tie(a.hostKey, a.pid, a.exe, a.tip) < std::tie(b.hostKey, b.pid, b.exe, b.tip); });
     if (flashing != lastFlashing && g_app.tasks) {
-        for (const auto& icon : flashing)
-            if (std::ranges::none_of(lastFlashing, [&](const auto& p) { return p == icon; })) {
+        for (const auto& icon : flashing) {
+            if (std::ranges::none_of(lastFlashing, [&](const auto& p) { return icon.SameMessengerFlash(p); })) {
                 MessengerFlashed(icon.exe, icon.pid, icon.hostKey);
                 BadgeAppFlashed(nullptr, icon.exe);
             }
+            if (std::ranges::none_of(lastFlashing, [&](const auto& p) { return icon.SameFlashRegistration(p); }))
+                GenericAppFlashed(nullptr, icon.exe, icon.pid);
+        }
         lastFlashing = std::move(flashing);
         if (!g_app.gamePause.paused) {
             const auto items = BarItems();
@@ -617,7 +705,7 @@ void HandleUsbMessage()
         notice.title = Tr(L"USB device removed");
         notice.body = TrFormat(L"\"%s\" has been removed from the computer.", list.c_str());
     }
-    g_app.notes->Post(std::move(notice));
+    g_app.notes->Post(std::move(notice), ejected); // Windows already announces successful ejects
 }
 
 void HandleStatusTimer()
@@ -752,6 +840,7 @@ void HandleCloseMessage(HWND h)
     // Stop display-change re-registration and release Atrium's AppBars before restoring the
     // Windows taskbar so Explorer never sees both reservations stacked (#449).
     g_app.displaysReady = false;
+    g_app.listener.reset();
     ReleaseAllAppBars();
     if (g_app.chrome)
         g_app.chrome->RestoreForExit();
@@ -763,6 +852,7 @@ void HandleEndSessionMessage(WPARAM w)
     if (w) {
         Log(L"core: session ending");
         g_app.displaysReady = false;
+        g_app.listener.reset();
         ReleaseAllAppBars();
         if (g_app.chrome)
             g_app.chrome->RestoreForExit();
@@ -799,7 +889,7 @@ void ReleaseAllAppBars()
 
 // The chat apps' own switches (Settings ▸ Notifications ▸ Sources); other apps' Windows
 // notifications follow notifyListener.
-bool MessengerOn(Messenger m) { return MessengerEnabled(m, CurrentNoticeSourceSettings()); }
+bool MessengerOn(Messenger m) { return !IsDevelopmentBuild() && MessengerEnabled(m, CurrentNoticeSourceSettings()); }
 
 void MessengerFlashed(const std::wstring& program, DWORD pid, const std::wstring& hostKey)
 {
@@ -840,13 +930,55 @@ BadgeApp BadgeAppOfWindow(HWND root)
 
 void BadgeAppFlashed(HWND window, const std::wstring& program)
 {
-    if (!g_app.barOn.value_or(true) || !g_app.displaySettings.barBadges)
+    if (IsDevelopmentBuild() || !g_app.barOn.value_or(true) || !g_app.displaySettings.barBadges)
         return;
     BadgeApp app = BadgeAppOfProgram(program);
     if (app == BadgeApp::None && window)
         app = BadgeAppOfWindow(window);
     if (app != BadgeApp::None && !BadgeAppMainInForeground(app) && g_app.appBadges.OnFlash(app, GetTickCount64()))
         HandleBadgesMessage();
+}
+
+void GenericAppFlashed(HWND window, const std::wstring& program, DWORD pid)
+{
+    if (IsDevelopmentBuild() || !g_app.barOn.value_or(true) || !g_app.displaySettings.barBadges || program.empty() || !g_app.tasks)
+        return;
+    const auto messenger = MessengerOfProgram(program);
+    const auto badgeApp = window ? BadgeAppOfWindow(window) : BadgeAppOfProgram(program);
+    if (messenger != Messenger::None || badgeApp != BadgeApp::None)
+        return;
+    const HWND fg = GetForegroundWindow();
+    DWORD foregroundPid = 0;
+    if (fg)
+        GetWindowThreadProcessId(fg, &foregroundPid);
+    const bool front = (pid && foregroundPid == pid) || (fg && NoticeMatchesExecutable(FoldCase(program), ProgramOf(fg)));
+    const auto icons = g_app.tray ? g_app.tray->Icons() : std::vector<TrayIcon>{};
+    const auto tray = std::ranges::find_if(
+        icons, [&](const TrayIcon& icon) { return icon.trustedIdentity && pid != 0 && icon.OwnerPid() == pid && FoldCase(icon.exe) == FoldCase(program); });
+    if (!window && tray == icons.end())
+        return;
+    const auto items = g_app.tasks->Snapshot(true);
+    auto task = std::ranges::find_if(items, [&](const TaskItem& t) { return window && std::ranges::find(t.windows, window) != t.windows.end(); });
+    if (task == items.end()) {
+        UniqueNoticeTask match;
+        for (const auto& t : items)
+            if (pid && t.pid == pid)
+                match.Add(t.key);
+        const auto key = match.Match();
+        task = std::ranges::find(items, key, &TaskItem::key);
+    }
+    if (front || (task == items.end() && tray == icons.end()))
+        return;
+    static notice_badges::GenericFlashPairs pairs;
+    if (pid && !pairs.StartsCount(pid, window ? notice_badges::FlashChannel::Window : notice_badges::FlashChannel::Tray, GetTickCount64()))
+        return;
+    bool changed = task != items.end() && g_app.noticeBadges.AddFlash(task->key, badgeApp, messenger, true, front);
+    if (tray != icons.end())
+        changed |= g_app.noticeBadges.AddFlash(notice_badges::TrayKey(tray->exe), badgeApp, messenger, true, front);
+    if (changed) {
+        Log(L"badge: flash-generic exe=%s pid=%lu", program.substr(program.find_last_of(LR"(\/)") + 1).c_str(), pid);
+        HandleBadgesMessage();
+    }
 }
 
 bool WithdrawForegroundBadgeApp()
@@ -857,6 +989,106 @@ bool WithdrawForegroundBadgeApp()
         return false;
     const BadgeApp app = BadgeAppOfWindow(root);
     return app != BadgeApp::None && g_app.appBadges.ClearOnForeground(app);
+}
+
+bool WithdrawForegroundNoticeBadges()
+{
+    if (g_app.noticeBadges.Empty() || !g_app.tasks)
+        return false;
+    const HWND fg = GetForegroundWindow();
+    const HWND root = fg ? GetAncestor(fg, GA_ROOTOWNER) : nullptr;
+    if (!root)
+        return false;
+    bool cleared = g_app.noticeBadges.Clear(notice_badges::TrayKey(ProgramOf(root)));
+    for (const TaskItem& t : g_app.tasks->Snapshot(true)) {
+        const bool inFront = std::ranges::any_of(t.windows, [&](HWND h) { return h == root || GetAncestor(h, GA_ROOTOWNER) == root; });
+        if (inFront && g_app.noticeBadges.Clear(t.key))
+            cleared = true;
+    }
+    return cleared;
+}
+
+// A generic notice badge belongs to a taskbar item while that item has a window. The app exits,
+// or closes its last window, and the item goes (pinned apps stay, windowless; a pinned launcher's
+// unread toasts stay with its item until the app is opened again). The badges of items that are
+// no longer there are dropped together with them.
+bool HasOnlyMessengerTrayIcon(Messenger m)
+{
+    if (!g_app.tray || m == Messenger::None)
+        return false;
+    return std::ranges::count_if(g_app.tray->Icons(), [&](const TrayIcon& icon) { return icon.trustedIdentity && MessengerOfProgram(icon.exe) == m; }) == 1;
+}
+
+void PruneMessengerBadges(const std::vector<TrayIcon>& icons)
+{
+    static constexpr std::array messengers{Messenger::WeChat, Messenger::Feishu, Messenger::DingTalk, Messenger::QQ, Messenger::WeCom};
+    if (std::ranges::none_of(messengers, [](Messenger m) { return g_app.messengerBadges.Count(m) > 0; }))
+        return;
+    const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE)
+        return;
+    std::set<std::pair<Messenger, DWORD>> live;
+    PROCESSENTRY32W entry{sizeof(entry)};
+    if (!Process32FirstW(snapshot, &entry)) {
+        CloseHandle(snapshot);
+        return;
+    }
+    do {
+        if (const auto messenger = MessengerOfProgram(entry.szExeFile); messenger != Messenger::None) {
+            live.emplace(messenger, entry.th32ProcessID);
+            live.emplace(messenger, 0);
+        }
+    } while (Process32NextW(snapshot, &entry));
+    CloseHandle(snapshot);
+    for (const auto& icon : icons)
+        if (const auto messenger = MessengerOfProgram(icon.exe); icon.trustedIdentity && messenger != Messenger::None) {
+            live.emplace(messenger, icon.OwnerPid());
+            live.emplace(messenger, 0);
+        }
+    g_app.messengerBadges.Prune([&](Messenger m, DWORD pid) { return live.contains({m, pid}); });
+}
+
+bool PruneNoticeBadges(const std::vector<TaskItem>& all)
+{
+    const auto icons = g_app.tray ? g_app.tray->Icons() : std::vector<TrayIcon>{};
+    PruneMessengerBadges(icons);
+    return g_app.noticeBadges.Prune([&](const std::wstring& key) {
+        if (key.starts_with(L"tray:"))
+            return std::ranges::any_of(icons, [&](const auto& icon) { return icon.trustedIdentity && notice_badges::TrayKey(icon.exe) == key; });
+        const auto it = std::ranges::find(all, key, &TaskItem::key);
+        return it != all.end() && (it->pinned || !it->windows.empty());
+    });
+}
+
+void ForgetNoticeBadge(const Notice& n)
+{
+    if (!n.unread)
+        return;
+    bool changed = false;
+    for (const auto credit : n.badgeCredits)
+        changed |= g_app.noticeBadges.Forget(credit);
+    if (changed && g_app.host)
+        PostMessageW(g_app.host, WM_BADGES, 0, 0);
+}
+
+void ClearTrayBadges(const TrayIcon& icon)
+{
+    if (!icon.trustedIdentity)
+        return;
+    const auto exe = FoldCase(icon.exe);
+    const auto m = MessengerOfProgram(exe);
+    const DWORD pid = icon.OwnerPid();
+    bool cleared = g_app.messengerBadges.ClearTray(m, pid, HasOnlyMessengerTrayIcon(m));
+    if (m == Messenger::WeChat && pid && g_app.wechat && g_app.wechat->ReadingPid(pid))
+        g_app.wechat->AcknowledgePid(pid);
+    cleared |= g_app.noticeBadges.Clear(notice_badges::TrayKey(exe));
+    cleared |= g_app.appBadges.ClearOnForeground(BadgeAppOfProgram(exe));
+    if (g_app.tasks && !exe.empty() && !g_app.noticeBadges.Empty())
+        for (const auto& task : g_app.tasks->Snapshot(true))
+            if (NoticeMatchesExecutable(exe, g_app.tasks->FileLocation(task.key)))
+                cleared |= g_app.noticeBadges.Clear(task.key);
+    if (cleared && g_app.host)
+        PostMessageW(g_app.host, WM_BADGES, 0, 0);
 }
 
 void WaitForShell()
@@ -925,6 +1157,28 @@ bool HandleUiAndStatusMessage(HWND h, UINT m, WPARAM w, LPARAM l, LRESULT& resul
         return true;
     case WM_STATUS: HandleStatusMessage(l); return true;
     case WM_TRAY_ICONS: HandleTrayIconsMessage(h, w); return true;
+    case WM_TRAY_PIN_ACTIVATE:
+        if (g_app.tray) {
+            for (const auto& target : g_app.tray->TakeTaskWindowFallbacks()) {
+                DWORD pid = 0;
+                if (GetWindowThreadProcessId(target.hwnd, &pid) && pid == target.pid && IsWindowVisible(target.hwnd))
+                    TaskModel::ActivateWindow(target.hwnd);
+            }
+        }
+        return true;
+    case WM_ATRIUM_SET_CAPSULE:
+        if (l == 0) {
+            result = g_app.widgetsOn && g_app.server && g_app.server->Modify([w](Settings& settings) { settings.monitorCapsule = w != 0; });
+        } else if (g_app.widgets) {
+            auto placement = g_app.widgets->CapsulePlacement(g_app.userSettings);
+            if (l == 2 && placement.alwaysOnTop != (w != 0)) {
+                placement.alwaysOnTop = w != 0;
+                g_app.widgets->SetCapsulePlacement(placement);
+                PostMessageW(g_app.host, WM_MONITOR_CAPSULE_REFRESH, 0, 0);
+            }
+            result = placement.alwaysOnTop ? 2 : 1;
+        }
+        return true;
     case WM_ATRIUM_ADD_WIDGET: result = HandleAddWidgetMessage(w, l); return true;
     case WM_ATRIUM_PICK_APPS: PickAppsForSettings(uint64_t(w), PickPurpose(l)); return true;
     case WM_ATRIUM_SETTINGS: ApplySettings(g_app.server->Current()); return true;
@@ -932,8 +1186,56 @@ bool HandleUiAndStatusMessage(HWND h, UINT m, WPARAM w, LPARAM l, LRESULT& resul
     case WM_ATRIUM_AGENT_DRAG_OVER: HandleAgentDragOverMessage(w); return true;
     case WM_ATRIUM_AGENT_DRAG_LEAVE: HandleAgentDragLeaveMessage(); return true;
     case WM_ATRIUM_AGENT_DROP_FILES: HandleAgentDropFilesMessage(l); return true;
-    case WM_LISTENER_ACCESS: ApplyShellSettings(g_app.displaySettings); return true;
-    case WM_GAME_WATCH: SyncGamePause(); return true;
+    case WM_WINDOWS_NOTICES: HandleWindowsNotices(); return true;
+    case WM_MONITOR_CAPSULE_REFRESH:
+        if (g_app.displaysReady) {
+            SyncMonitorCapsules();
+            SyncWidgetBars();
+        }
+        return true;
+    case WM_ATRIUM_MONITOR_LIVE: {
+        const bool active = w != 0;
+        if (active && !g_app.monitorPageTelemetry) {
+            g_app.monitorPageTelemetry.emplace();
+            g_app.monitorPageTelemetry->Set(true);
+        } else if (!active && g_app.monitorPageTelemetry) {
+            g_app.monitorPageTelemetry.reset();
+        }
+        if (auto* live = reinterpret_cast<MonitorLiveSnapshot*>(l)) {
+            live->answered = true;
+            if (const auto sample = SystemTelemetry::Shared().TryLatest()) {
+                live->cpuTemperatureCelsius = sample->cpuTemperatureCelsius;
+                live->gpuTemperatureCelsius = sample->gpuTemperatureCelsius;
+                live->nvidiaTemperatureCelsius = sample->nvidiaTemperatureCelsius;
+                live->cpuFanRpm = sample->cpuFanRpm;
+                live->gpuFanRpm = sample->gpuFanRpm;
+                live->middleFanRpm = sample->middleFanRpm;
+                live->nvidiaFanPercent = sample->nvidiaFanPercent;
+                live->packageWatts = sample->packageWatts;
+                live->gpuWatts = sample->gpuWatts;
+                live->nvidiaWatts = sample->nvidiaWatts;
+                live->diskReadBytesPerSecond = sample->diskReadBytesPerSecond;
+                live->diskWriteBytesPerSecond = sample->diskWriteBytesPerSecond;
+                live->gpuDedicatedBytes = sample->gpuDedicatedBytes;
+                live->gpuSharedBytes = sample->gpuSharedBytes;
+                live->cpuPercent = sample->cpuPercent;
+                live->ramPercent = sample->ramPercent;
+                live->gpuPercent = sample->gpuPercent;
+                live->cpuGHz = sample->cpuGHz;
+                live->netDownBytesPerSecond = sample->netDownBytesPerSecond;
+                live->netUpBytesPerSecond = sample->netUpBytesPerSecond;
+            }
+        }
+        return true;
+    }
+    case WM_GAME_WATCH:
+        SyncGamePause();
+        if (g_app.displaysReady && w == 1) { // foreground hook
+            SyncMonitorCapsules();
+            SyncWidgetBars();
+            SyncWidgetFullscreen(g_app.displaySettings);
+        }
+        return true;
     case WM_JUMP_LIST_READY: HandleAppMenuJumpListReady(l); return true;
     default: return false;
     }

@@ -77,5 +77,7 @@ std::wstring FallbackRecordTip(const Record& r);
 std::wstring Title(const std::wstring& tip);
 std::wstring Key(const std::wstring& text);
 Result Match(const std::vector<Button>& buttons, const std::vector<Record>& records, const std::vector<Program>& programs = {});
+// Compare the GUID or HWND/UID registration itself, not the shared program or tooltip.
+bool SameHostedRegistration(std::wstring_view hostKey, uint32_t hostPid, std::wstring_view explorerId);
 MergedTrayView MergeHostedIcons(const std::vector<HostedEntry>& hosted, const std::vector<ExplorerEntry>& explorer);
 } // namespace atrium::tray

@@ -6,8 +6,26 @@ using System.Text.Json.Nodes;
 namespace Atrium.Settings;
 
 // One pinned app of the bar. Either Path (.lnk / .exe) or Aumid identifies it.
-internal sealed record PinnedApp(string Name, string Path, string Args, string Aumid, bool? MultipleWindows = null)
+internal sealed record PinnedApp(string Name, string Path, string Args, string Aumid, bool? MultipleWindows = null, string TrayGuid = "")
 {
+    internal static bool SameTrayPin(PinnedApp a, PinnedApp b) =>
+        a.TrayGuid.Length > 0 && b.TrayGuid.Length > 0 ? a.TrayGuid == b.TrayGuid :
+        (a.Path.Length > 0 || a.Aumid.Length > 0) && a.Path.Equals(b.Path, StringComparison.OrdinalIgnoreCase) &&
+        a.Aumid.Equals(b.Aumid, StringComparison.OrdinalIgnoreCase);
+
+    internal static List<PinnedApp> DeduplicateTrayPins(IEnumerable<PinnedApp> pins, Func<PinnedApp, PinnedApp, bool>? same = null)
+    {
+        same ??= SameTrayPin;
+        List<PinnedApp> unique = [];
+        foreach (var pin in pins)
+        {
+            int index = unique.FindIndex(existing => same(existing, pin));
+            if (index < 0) unique.Add(pin);
+            else if (unique[index].TrayGuid.Length == 0 && pin.TrayGuid.Length > 0) unique[index] = pin;
+        }
+        return unique;
+    }
+
     public bool AllowsMultipleWindows(string? resolvedPath = null)
     {
         if (MultipleWindows is bool multiple) return multiple;
@@ -31,7 +49,8 @@ internal sealed partial class BarSettings
     public const int CurrentVersion = 2;
 
     // The surfaces' own materials in settings.json, by MaterialSurface (kMaterialKeys).
-    public static readonly string?[] MaterialKeys = [null, "materialTaskbar", "materialStart", "materialLaunchpad", "materialSpotlight", "materialWidgets"];
+    public static readonly string?[] MaterialKeys =
+        [null, "materialTaskbar", "materialStart", "materialLaunchpad", "materialSpotlight", "materialWidgets"];
 
     public string Preset { get; set; } = "liquid";
     public double Transparency { get; set; } = 0.95;
@@ -49,7 +68,9 @@ internal sealed partial class BarSettings
     public double Height { get; set; } = 60;
     public double Margin { get; set; } = 12;
     public double IconSize { get; set; } = 30;
-    public double IconSpacing { get; set; } = 4;       // DIP between neighbouring icon plates (apps and right-hand entries)
+    public double GroupSpacing { get; set; } = 14;
+    public double StatusSpacing { get; set; } = 12;    // visible DIP gap in the bottom right group
+    public double IconSpacing { get; set; } = 16;      // DIP between neighbouring app plates
     public double Magnify { get; set; } = 1.7;         // icon scale under the pointer, 1 = off
     public bool HoverRise { get; set; }               // glass follows the magnification wave (off unless chosen)
     public bool RiseNear { get; set; } = true;         // and for a pointer resting just above the bar
@@ -60,7 +81,10 @@ internal sealed partial class BarSettings
     public bool ShowClock { get; set; } = true;
     public bool ShowClockSeconds { get; set; }        // seconds after the minutes (off unless chosen)
     public bool ShowTray { get; set; } = true;
+    public bool MergePinnedTrayTasks { get; set; } = true;
     public bool TrayHost { get; set; } = true;         // Atrium receives the apps' tray icons itself
+    public const int MaxTrayPins = 16;
+    public List<PinnedApp> TrayPins { get; set; } = [];
     public bool ShowStart { get; set; } = true;        // the start button at the left of the taskbar
     public bool StartTray { get; set; } = true;        // the tray's button in the start menu
     public bool StartStatus { get; set; } = true;      // its network, volume and battery buttons
@@ -88,6 +112,7 @@ internal sealed partial class BarSettings
     public string SpotlightShortcut { get; set; } = "alt+space"; // alt+space | ctrl+space | off
     public bool ShowNowPlaying { get; set; } = true;
     public bool NowPlayingShowPaused { get; set; } = true;
+    public bool NowPlayingOpenOnHover { get; set; } = true;
     public string NowPlayingMotion { get; set; } = "normal"; // off | subtle | normal | vivid
     public string NowPlayingRhythm { get; set; } = "live"; // live | loop
     public string NowPlayingAppMode { get; set; } = "all";   // all | allow | block
@@ -105,7 +130,16 @@ internal sealed partial class BarSettings
     public bool BarFullscreenHide { get; set; } = true; // always shown: a full-screen app in front (a video, F11) has the screen
     public bool DesktopIconsAvoid { get; set; }         // desktop icons where the bar may be move to the next free places
     public string BarEdge { get; set; } = "bottom"; // bottom | top | left | right
-    public string StatusStyle { get; set; } = "ring"; // ring | icons (network, volume, battery as on the Windows taskbar)
+    public string StatusStyle { get; set; } = "wifi"; // standalone network glyph | ring | icons
+    public static readonly string[] DockRightDefault = ["stacks", "tray", "nowplaying", "status", "ime", "clock", "notifications", "desktop"];
+    public List<string> DockRightOrder { get; set; } = [.. DockRightDefault];
+
+    // Mirrors Bar::FitAppStrip: fixed width is a preference, never a demand to cut permanent entries.
+    internal static double ResolveDockWidth(bool autoWidth, double preferred, double fittedContent, double permanentContent, double screenWidth) =>
+        Math.Max(autoWidth ? Math.Min(fittedContent, preferred) : preferred, Math.Min(permanentContent, screenWidth));
+
+    internal static List<string> NormalizeDockRightOrder(IEnumerable<string> order) =>
+        [.. order.Where(DockRightDefault.Contains).Concat(DockRightDefault).Distinct(StringComparer.Ordinal)];
     public bool MenuBar { get; set; }                        // the menu bar at the top of the main display
     public bool MenuBarMonochrome { get; set; } = true;
     public string MenuBarStyle { get; set; } = "light";      // light | dark | transparent | system (Windows' light or dark)
@@ -128,6 +162,61 @@ internal sealed partial class BarSettings
     // The modules in rows (ControlRows.cs): "layout:id,id,…".
     public List<string> ControlRows { get; set; } = ["wide:stage"];
     public int ControlButtonSize { get; set; } = 56; // a round button's diameter, DIP (56, 64 or 72)
+    public bool MonitorCapsule { get; set; }
+    public string MonitorCapsuleVertical { get; set; } = "bottom";
+    public string MonitorCapsuleCorner { get; set; } = "left";
+    public string MonitorCapsuleDisplayMode { get; set; } = "primary";
+    public string MonitorCapsuleDisplay { get; set; } = "";
+    public double MonitorCapsuleX { get; set; }
+    public double MonitorCapsuleY { get; set; }
+    internal static readonly string[] MonitorMetricIds =
+    [
+        "cpuTemp", "gpuTemp", "cpuFan", "gpuFan", "middleFan", "cpuPower", "gpuPower", "diskRead", "diskWrite",
+        "gpuDedicated", "gpuShared", "cpuLoad", "cpuFrequency", "ramLoad", "gpuLoad", "netDown", "netUp",
+    ];
+    public string MonitorCapsuleNetworkAdapter { get; set; } = "";
+    public string MonitorCapsuleNetworkUnit { get; set; } = "auto";
+    public double MonitorCapsuleFontSize { get; set; } = 12;
+    public double MonitorCapsulePadding { get; set; } = 5;
+    public string MonitorCapsuleHeight { get; set; } = "compact";
+    public string MonitorCapsuleLayout { get; set; } = "inline";
+    public string MonitorCapsuleInk { get; set; } = "taskbar";
+    public int MonitorCapsuleInkColor { get; set; } = 16777215;
+    public bool MonitorCapsuleThresholds { get; set; } = true;
+    public int MonitorCapsuleNormalColor { get; set; } = 11132022;
+    public int MonitorCapsuleWarningColor { get; set; } = 16554087;
+    public int MonitorCapsuleCriticalColor { get; set; } = 16736648;
+    public double MonitorCapsuleLoadWarning { get; set; } = 60;
+    public double MonitorCapsuleLoadCritical { get; set; } = 85;
+    public double MonitorCapsuleTemperatureWarning { get; set; } = 70;
+    public double MonitorCapsuleTemperatureCritical { get; set; } = 85;
+    public double MonitorCapsuleDiskWarning { get; set; } = 2;
+    public double MonitorCapsuleDiskCritical { get; set; } = 8;
+    public double MonitorCapsuleUploadWarning { get; set; } = 1;
+    public double MonitorCapsuleUploadCritical { get; set; } = 2;
+    public double MonitorCapsuleDownloadWarning { get; set; } = 2;
+    public double MonitorCapsuleDownloadCritical { get; set; } = 8;
+    public List<string> MonitorCapsuleLabels { get; set; } = [];
+    public List<string> MonitorCapsuleUnits { get; set; } = [];
+    public int MonitorCapsuleItems { get; set; } = 10367;
+    public string MonitorCapsuleRows { get; set; } = "single";
+    public string MonitorCapsuleRowBreak { get; set; } = "";
+    internal string? MonitorSecondRowStart()
+    {
+        if (MonitorCapsuleRows != "double") return null;
+        string[] enabled = [.. MonitorCapsuleOrder.Where(id =>
+        {
+            int index = Array.IndexOf(MonitorMetricIds, id);
+            return index >= 0 && (MonitorCapsuleItems & (1 << index)) != 0;
+        })];
+        if (enabled.Length < 2) return null;
+        if (MonitorCapsuleRowBreak.Length == 0) return enabled[(enabled.Length + 1) / 2];
+        int start = MonitorCapsuleOrder.IndexOf(MonitorCapsuleRowBreak);
+        string? first = enabled.FirstOrDefault(id => MonitorCapsuleOrder.IndexOf(id) >= start);
+        return first == enabled[0] ? null : first;
+    }
+
+    public List<string> MonitorCapsuleOrder { get; set; } = [.. MonitorMetricIds];
     public string DockDisplayMode { get; set; } = "follow"; // primary | follow | fixed | all
     public double DockDisplayDelay { get; set; } = 450; // milliseconds at another display's bottom edge
     public string DockDisplay { get; set; } = "";
@@ -150,8 +239,9 @@ internal sealed partial class BarSettings
     public bool NotifyFullscreen { get; set; }         // popups also over full-screen apps (never games)
     public bool ImeStatus { get; set; } = true;        // the status icon shows the foreground window's input language
     public bool ImeBubble { get; set; } = true;        // with ImeStatus: a bubble from the bottom announces a change while the bar is hidden
-    public bool NotifyListener { get; set; } = true;   // Windows notifications as Atrium cards
-    public bool NotifyFeishu { get; set; } = true;     // Feishu messages as Atrium cards (its own popup, read only)
+    public bool NotifyListener { get; set; } = true;   // Windows notifications mirrored silently to the Atrium center
+    public bool NotifyKiki { get; set; } = true;
+    public bool NotifyFeishu { get; set; } = true;     // Feishu messages silently recorded in Notification Center
     public bool NotifyWeChat { get; set; } = true;     // WeChat messages as Atrium cards (its chat list, read only)
     public bool WeChatBlockOfficial { get; set; }       // ... but none for its official accounts (公众号, 订阅号, 服务号)
     public bool WeChatReadDb { get; set; }              // opt-in: read WeChat 4.x's local encrypted DB in memory (off by default)
@@ -188,6 +278,7 @@ internal sealed partial class BarSettings
     // Keep in step with DefaultStageExcluded() in native/core/stage_excluded.h.
     public static readonly string[] StageExcludedDefaults = ["snippingtool.exe", "screenclippinghost.exe", "microsoft.screensketch_"];
     public List<string> StageExcluded { get; set; } = [.. StageExcludedDefaults];
+    public bool WidgetAlwaysOnTop { get; set; }
     public string WidgetMaterial { get; set; } = "glass"; // glass (the bar's) | dusk (dimmed glass, white ink) | color (their own faces)
     public string WidgetLocationMode { get; set; } = "auto"; // auto (Windows location) | manual (selected city)
     public string WidgetLocationCountry { get; set; } = "";
@@ -200,7 +291,7 @@ internal sealed partial class BarSettings
     public bool GenieMinimize { get; set; }            // windows minimize into their bar icon with the genie effect
     public string GenieSpeed { get; set; } = "normal"; // fastest | fast | normal | slow
     public bool WindowPeek { get; set; } = true;       // resting on a window's picture in the bar's preview shows that window, the others veiled
-    public bool HideBanners { get; set; }              // Do Not Disturb: no system banners, notifications still become cards
+    public bool HideBanners { get; set; }              // Legacy wire value; never changes Windows notification settings
     public bool RemoteVisible { get; set; }            // remote-control apps see Atrium; the glass shows the wallpaper
     public bool RemoteAuto { get; set; } = true;
     public bool PauseDuringGames { get; set; }         // suspend Atrium while a game runs; resume when it exits
@@ -277,8 +368,13 @@ internal sealed partial class BarSettings
         copy.FolderStacks = [.. FolderStacks];
         copy.FolderStackFiles = [.. FolderStackFiles];
         copy.ControlRows = [.. ControlRows];
+        copy.MonitorCapsuleOrder = [.. MonitorCapsuleOrder];
+        copy.MonitorCapsuleLabels = [.. MonitorCapsuleLabels];
+        copy.MonitorCapsuleUnits = [.. MonitorCapsuleUnits];
+        copy.DockRightOrder = [.. DockRightOrder];
         copy.MenuBarItems = [.. MenuBarItems];
         copy.MenuBarApps = [.. MenuBarApps];
+        copy.TrayPins = [.. TrayPins];
         return copy;
     }
 
@@ -290,11 +386,12 @@ internal sealed partial class BarSettings
     public bool SameAs(BarSettings o) =>
         SameMaterial(o) && Preset == o.Preset && Materials.SequenceEqual(o.Materials) &&
         CornerRadius == o.CornerRadius && Width == o.Width && Height == o.Height &&
-        Margin == o.Margin && IconSize == o.IconSize && IconSpacing == o.IconSpacing && Magnify == o.Magnify &&
+        Margin == o.Margin && IconSize == o.IconSize && IconSpacing == o.IconSpacing && StatusSpacing == o.StatusSpacing && GroupSpacing == o.GroupSpacing && Magnify == o.Magnify &&
         HoverRise == o.HoverRise && RiseNear == o.RiseNear && MagnifyNear == o.MagnifyNear && NearEnter == o.NearEnter &&
         NearLeave == o.NearLeave && AutoWidth == o.AutoWidth && ShowClock == o.ShowClock &&
         ShowClockSeconds == o.ShowClockSeconds &&
-        ShowTray == o.ShowTray && TrayHost == o.TrayHost && ShowStart == o.ShowStart && StartTray == o.StartTray &&
+        ShowTray == o.ShowTray && MergePinnedTrayTasks == o.MergePinnedTrayTasks && TrayHost == o.TrayHost && ShowStart == o.ShowStart &&
+        StartTray == o.StartTray &&
         StartStatus == o.StartStatus && StartCentered == o.StartCentered && StartWithBar == o.StartWithBar &&
         StartHideLabels == o.StartHideLabels && StartSize == o.StartSize && StartIcon == o.StartIcon &&
         ShowStatus == o.ShowStatus && ShowNotifications == o.ShowNotifications && ShowDesktop == o.ShowDesktop &&
@@ -303,7 +400,8 @@ internal sealed partial class BarSettings
         LaunchpadShortcut == o.LaunchpadShortcut && LaunchpadHideLabels == o.LaunchpadHideLabels &&
         Spotlight == o.Spotlight && ShowSpotlight == o.ShowSpotlight && SpotlightShortcut == o.SpotlightShortcut &&
         ShowNowPlaying == o.ShowNowPlaying &&
-        NowPlayingShowPaused == o.NowPlayingShowPaused && NowPlayingMotion == o.NowPlayingMotion && NowPlayingRhythm == o.NowPlayingRhythm &&
+        NowPlayingShowPaused == o.NowPlayingShowPaused && NowPlayingOpenOnHover == o.NowPlayingOpenOnHover &&
+        NowPlayingMotion == o.NowPlayingMotion && NowPlayingRhythm == o.NowPlayingRhythm &&
         NowPlayingAppMode == o.NowPlayingAppMode && NowPlayingApps.SequenceEqual(o.NowPlayingApps, StringComparer.OrdinalIgnoreCase) &&
         ShowFolderStacks == o.ShowFolderStacks &&
         FolderStackLayout == o.FolderStackLayout && FolderStackMax == o.FolderStackMax &&
@@ -312,14 +410,16 @@ internal sealed partial class BarSettings
         TextColor == o.TextColor && Language == o.Language && AutoHide == o.AutoHide &&
         BarDodge == o.BarDodge && BarReserve == o.BarReserve && BarFullscreenHide == o.BarFullscreenHide &&
         DesktopIconsAvoid == o.DesktopIconsAvoid &&
-        BarEdge == o.BarEdge && StatusStyle == o.StatusStyle && MenuBar == o.MenuBar && MenuBarStyle == o.MenuBarStyle &&
+        BarEdge == o.BarEdge && StatusStyle == o.StatusStyle && DockRightOrder.SequenceEqual(o.DockRightOrder) &&
+        MenuBar == o.MenuBar && MenuBarStyle == o.MenuBarStyle &&
         MenuBarMonochrome == o.MenuBarMonochrome && MenuBarItems.SequenceEqual(o.MenuBarItems) && MenuBarApps.SequenceEqual(o.MenuBarApps) &&
+        TrayPins.SequenceEqual(o.TrayPins) &&
         ControlRows.SequenceEqual(o.ControlRows) && ControlButtonSize == o.ControlButtonSize && NotifyTimeout == o.NotifyTimeout &&
         NotifyAlways == o.NotifyAlways &&
         NotifyHideBody == o.NotifyHideBody && NotifyShowIcon == o.NotifyShowIcon && NotifyFullscreen == o.NotifyFullscreen &&
         ImeStatus == o.ImeStatus && ImeBubble == o.ImeBubble &&
         NotifyListener == o.NotifyListener && NotifyWeChat == o.NotifyWeChat &&
-        WeChatBlockOfficial == o.WeChatBlockOfficial && WeChatReadDb == o.WeChatReadDb && NotifyFeishu == o.NotifyFeishu &&
+        WeChatBlockOfficial == o.WeChatBlockOfficial && WeChatReadDb == o.WeChatReadDb && NotifyFeishu == o.NotifyFeishu && NotifyKiki == o.NotifyKiki &&
         NotifyQQ == o.NotifyQQ && NotifyWeCom == o.NotifyWeCom && NotifyDingTalk == o.NotifyDingTalk &&
         AttentionLight == o.AttentionLight && AttentionBounce == o.AttentionBounce &&
         Moonrise == o.Moonrise && MoonriseGameHide == o.MoonriseGameHide &&
@@ -332,7 +432,7 @@ internal sealed partial class BarSettings
         StageDragMerge == o.StageDragMerge && StageCloseButton == o.StageCloseButton &&
         StageScrollWrap == o.StageScrollWrap && StageNotFullscreen == o.StageNotFullscreen &&
         StageAvoid == o.StageAvoid &&
-        StageExcluded.SequenceEqual(o.StageExcluded, StringComparer.OrdinalIgnoreCase) && WidgetMaterial == o.WidgetMaterial &&
+        StageExcluded.SequenceEqual(o.StageExcluded, StringComparer.OrdinalIgnoreCase) && WidgetAlwaysOnTop == o.WidgetAlwaysOnTop && WidgetMaterial == o.WidgetMaterial &&
         WidgetLocationMode == o.WidgetLocationMode && WidgetLocationCountry == o.WidgetLocationCountry &&
         WidgetLocationRegion == o.WidgetLocationRegion && WidgetLocationCity == o.WidgetLocationCity &&
         WidgetLocationCoords == o.WidgetLocationCoords && WidgetLocationTimezone == o.WidgetLocationTimezone &&
@@ -341,6 +441,34 @@ internal sealed partial class BarSettings
         RemoteVisible == o.RemoteVisible && RemoteAuto == o.RemoteAuto && PauseDuringGames == o.PauseDuringGames &&
         WinKeyStart == o.WinKeyStart && WinNumbers == o.WinNumbers &&
         StartOnLogin == o.StartOnLogin && StartupMode == o.StartupMode && AutoUpdate == o.AutoUpdate &&
+        MonitorCapsule == o.MonitorCapsule && MonitorCapsuleCorner == o.MonitorCapsuleCorner && MonitorCapsuleVertical == o.MonitorCapsuleVertical && MonitorCapsuleDisplayMode == o.MonitorCapsuleDisplayMode &&
+        MonitorCapsuleDisplay == o.MonitorCapsuleDisplay && MonitorCapsuleX == o.MonitorCapsuleX && MonitorCapsuleY == o.MonitorCapsuleY &&
+        MonitorCapsuleItems == o.MonitorCapsuleItems && MonitorCapsuleRows == o.MonitorCapsuleRows &&
+        MonitorCapsuleRowBreak == o.MonitorCapsuleRowBreak &&
+        MonitorCapsuleNetworkAdapter == o.MonitorCapsuleNetworkAdapter && MonitorCapsuleNetworkUnit == o.MonitorCapsuleNetworkUnit &&
+        MonitorCapsuleFontSize == o.MonitorCapsuleFontSize &&
+        MonitorCapsulePadding == o.MonitorCapsulePadding &&
+        MonitorCapsuleHeight == o.MonitorCapsuleHeight &&
+        MonitorCapsuleLayout == o.MonitorCapsuleLayout &&
+        MonitorCapsuleInk == o.MonitorCapsuleInk &&
+        MonitorCapsuleInkColor == o.MonitorCapsuleInkColor &&
+        MonitorCapsuleThresholds == o.MonitorCapsuleThresholds &&
+        MonitorCapsuleNormalColor == o.MonitorCapsuleNormalColor &&
+        MonitorCapsuleWarningColor == o.MonitorCapsuleWarningColor &&
+        MonitorCapsuleCriticalColor == o.MonitorCapsuleCriticalColor &&
+        MonitorCapsuleLoadWarning == o.MonitorCapsuleLoadWarning &&
+        MonitorCapsuleLoadCritical == o.MonitorCapsuleLoadCritical &&
+        MonitorCapsuleTemperatureWarning == o.MonitorCapsuleTemperatureWarning &&
+        MonitorCapsuleTemperatureCritical == o.MonitorCapsuleTemperatureCritical &&
+        MonitorCapsuleDiskWarning == o.MonitorCapsuleDiskWarning &&
+        MonitorCapsuleDiskCritical == o.MonitorCapsuleDiskCritical &&
+        MonitorCapsuleUploadWarning == o.MonitorCapsuleUploadWarning &&
+        MonitorCapsuleUploadCritical == o.MonitorCapsuleUploadCritical &&
+        MonitorCapsuleDownloadWarning == o.MonitorCapsuleDownloadWarning &&
+        MonitorCapsuleDownloadCritical == o.MonitorCapsuleDownloadCritical &&
+        MonitorCapsuleLabels.SequenceEqual(o.MonitorCapsuleLabels) &&
+        MonitorCapsuleUnits.SequenceEqual(o.MonitorCapsuleUnits) &&
+        MonitorCapsuleOrder.SequenceEqual(o.MonitorCapsuleOrder) &&
         DockDisplayMode == o.DockDisplayMode && DockDisplayDelay == o.DockDisplayDelay && DockDisplay == o.DockDisplay && DesktopDisplay == o.DesktopDisplay &&
         TaskbarApps == o.TaskbarApps && TaskbarRightPrimaryOnly == o.TaskbarRightPrimaryOnly &&
         WindowsContextMenu == o.WindowsContextMenu && ClickWindowPicker == o.ClickWindowPicker && TaskbarAppVolume == o.TaskbarAppVolume &&

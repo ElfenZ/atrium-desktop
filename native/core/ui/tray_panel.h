@@ -44,7 +44,7 @@ public:
 
     // anchor: the tray entry on screen; bar: the bar's glass shape.
     // previous: the window that had the focus before (it gets it back if a click leaves it nowhere).
-    void Open(RECT anchor, RECT bar, HWND previous);
+    void Open(RECT anchor, RECT bar, HWND previous, uint64_t dockBarId = 0, std::vector<tray::TargetKey> kept = {});
     HWND Previous() const { return previous_; }
     void Close();
     void YieldTopmostForPointerFallback();
@@ -52,18 +52,21 @@ public:
     bool MenuSessionActive() const { return sessionMode_ != SessionMode::None; }
     ULONGLONG LastClosed() const { return lastClosed_; }
     void Refresh(); // the model has a new list
+    bool IsDockOverflowFor(uint64_t barId) const { return Visible() && dockSlots_.IsFor(barId); }
+    void SyncDockOverflow(uint64_t dockBarId, RECT anchor, RECT bar, std::vector<tray::TargetKey> kept);
     void SetAttention(const std::vector<TaskItem>& tasks);
     // An icon waits for its app's attention: it flashes, or its app's window asks (a new message).
     bool HasAttention(const TrayIcon& icon) const;
     // `icon` clicked somewhere else than in the panel (the menu bar's kept apps, `cell` on screen):
     // the same left click, double click and menu as in the panel.
-    void ActivateIcon(const TrayIcon& selected, RECT cell, bool right);
+    void ActivateIcon(const TrayIcon& selected, RECT cell, bool right, HWND fallbackWindow = nullptr);
     void SetRadius(float dip)
     {
         radius_ = dip;
         surface_.SetRadius(dip);
     }
 
+    std::function<void(const TrayIcon&)> onIconActivate;
     std::function<void()> onSystemTray; // the fallback button
 
 private:
@@ -103,6 +106,8 @@ private:
     void Activate(const std::wstring& id, bool right);
     D2D1_SIZE_F Size() const; // content, DIP
     int Cols() const;
+    float CellSize() const;
+    std::vector<TrayIcon> PanelIcons() const;
     float Margin() const; // DIP: from the panel's edges to what is seen inside
     D2D1_RECT_F CellRect(size_t i) const; // icon i's cell, DIP
     RECT CellScreenRect(size_t i) const;  // icon i's cell, physical screen pixels
@@ -115,6 +120,8 @@ private:
     Surface surface_;
     TrayModel& model_;
     std::vector<TrayIcon> icons_;
+    tray::DockOverflowSlots dockSlots_;
+    bool dockRefreshPending_ = false;
     std::vector<std::wstring> attention_;
     std::vector<DWORD> attentionPids_;
     std::vector<Hit> hits_;
