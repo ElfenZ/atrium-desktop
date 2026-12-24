@@ -133,6 +133,7 @@ public sealed partial class MainWindow
             else StageRenderGlass(StageCanvas.Width, StageCanvas.Height);
         }
         if (_page >= 10) ShowModulePreview(_page);
+        if (SecondTrayPreviewShown) DrawSecondTrayPreview();
     }
 
     private void ActivatePageAfterLoad(int index)
@@ -160,7 +161,11 @@ public sealed partial class MainWindow
         if (_mains[index] == MainSystem) EnsureAdminCard();
         if (index == IconPackPage) RefreshIconPacks();
         if (_mains[index] == MainMenuBar) RefreshMenuBarPreview();
-        if (_sides[index] == SideTray) _ = LoadTrayAppsAsync();
+        if (_sides[index] == SideTray)
+        {
+            LoadSecondTrayDisplays(); // displays may have come and gone
+            _ = LoadTrayAppsAsync();
+        }
         if (index >= 10) EnterModulePage(index);
         else LeaveModulePages();
         if (index == MaterialPage) ShowMaterialPreview();

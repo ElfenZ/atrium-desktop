@@ -11,18 +11,15 @@
 #pragma once
 
 #include "notice.h"
-#include "shell/toast_activation.h"
 
 #include <windows.h>
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <map>
-#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -104,6 +101,7 @@ struct SeenToast {
     bool posted = false;
     std::wstring app;
     std::wstring appId;
+    int64_t created = 0;
 };
 
 // Withdrawals for posted toasts absent from `now`, skipped on `first` or under `notifyAlways` unless in front.
@@ -121,7 +119,7 @@ public:
     NotificationListener& operator=(const NotificationListener&) = delete;
     void SetAlways(bool on);
     std::vector<Notice> TakeNotices();
-    bool Activate(const Notice& notice);
+    ToastActivationRequest Activate(const Notice& notice);
 
 private:
     std::shared_ptr<NotificationListenerState> state_;

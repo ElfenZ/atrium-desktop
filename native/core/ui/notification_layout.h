@@ -9,8 +9,35 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <string>
 
 namespace atrium::notification {
+
+// Cards (DIP): with the message, and the one-line card shown while details are off.
+inline constexpr float kDetailWidth = 320, kDetailHeight = 88, kCompactWidth = 280, kCompactHeight = 56;
+// The icon and the text start at the same place in both.
+inline constexpr float kCardIconLeft = 14, kCardIconSize = 32, kCardTextLeft = kCardIconLeft + kCardIconSize + 10, kCardPlainLeft = 16;
+inline constexpr float kCardTimeRight = 42; // the close button keeps the card's right end
+
+// The one-line card says who, never what: the app, and the conversation only when its source
+// named it (a title is never taken for a sender).
+inline std::wstring CompactLabel(const Notice& n, bool identityAllowed)
+{
+    std::wstring label = n.app.empty() ? std::wstring(L"Atrium") : n.app;
+    if (identityAllowed && !n.conversationName.empty() && n.conversationName != label)
+        label += L" \u00B7 " + n.conversationName;
+    std::ranges::replace_if(label, [](wchar_t ch) { return ch < L' ' || ch == 0x2028 || ch == 0x2029; }, L' ');
+    return label;
+}
+
+// The detailed card's first line. Without its icon the card still names the app.
+inline std::wstring CardHeading(const Notice& n, bool showIcon)
+{
+    const std::wstring app = n.app.empty() ? std::wstring(L"Atrium") : n.app;
+    if (n.title.empty())
+        return app;
+    return showIcon || n.title == app ? n.title : app + L" \u00B7 " + n.title;
+}
 
 struct PopupLayout {
     RECT rect;

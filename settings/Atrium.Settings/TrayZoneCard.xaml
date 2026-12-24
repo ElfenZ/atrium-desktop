@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- One region of the tray: its heading and count, its icons in order, and what to do while it is empty. -->
+<UserControl
+    x:Class="Atrium.Settings.TrayZoneCard"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <StackPanel>
+        <Grid ColumnSpacing="12" MinHeight="32" Margin="0,0,0,8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock x:Name="HeadingText" Style="{StaticResource SectionStyle}" Margin="4,0,0,0" VerticalAlignment="Center" />
+            <TextBlock x:Name="CountText" Grid.Column="1" Style="{StaticResource FootnoteStyle}" VerticalAlignment="Center"
+                       Typography.NumeralAlignment="Tabular" />
+            <Button x:Name="HeaderAddButton" Grid.Column="2" />
+        </Grid>
+        <Border Style="{StaticResource GroupStyle}">
+            <Grid>
+                <ListView x:Name="RowList" SelectionMode="None" CanReorderItems="True" CanDragItems="True" AllowDrop="True"
+                          ItemContainerStyle="{StaticResource PinItemStyle}">
+                    <ListView.ItemsPanel>
+                        <ItemsPanelTemplate><StackPanel /></ItemsPanelTemplate>
+                    </ListView.ItemsPanel>
+                </ListView>
+                <StackPanel x:Name="EmptyPanel" Padding="24" Spacing="8" HorizontalAlignment="Center">
+                    <TextBlock x:Name="EmptyTitleText" Style="{StaticResource EmptyTitleStyle}" />
+                    <TextBlock x:Name="EmptyNoteText" Style="{StaticResource EmptyNoteStyle}" MaxWidth="360" />
+                    <Button x:Name="EmptyAddButton" Style="{StaticResource PrimaryButtonStyle}" HorizontalAlignment="Center" />
+                </StackPanel>
+            </Grid>
+        </Border>
+        <TextBlock x:Name="NoteText" Style="{StaticResource FootnoteStyle}" TextWrapping="Wrap" Margin="4,8,0,0" />
+    </StackPanel>
+</UserControl>

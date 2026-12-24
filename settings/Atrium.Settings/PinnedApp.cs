@@ -8,6 +8,9 @@ internal sealed record PinnedApp(string Name, string Path, string Args, string A
         (a.Path.Length > 0 || a.Aumid.Length > 0) && a.Path.Equals(b.Path, StringComparison.OrdinalIgnoreCase) &&
         a.Aumid.Equals(b.Aumid, StringComparison.OrdinalIgnoreCase);
 
+    internal static bool SameStoredTrayIdentity(PinnedApp a, PinnedApp b) =>
+        a.TrayGuid.Length > 0 || b.TrayGuid.Length > 0 ? a.TrayGuid == b.TrayGuid : SameTrayPin(a, b);
+
     internal static List<PinnedApp> DeduplicateTrayPins(IEnumerable<PinnedApp> pins, Func<PinnedApp, PinnedApp, bool>? same = null)
     {
         same ??= SameTrayPin;

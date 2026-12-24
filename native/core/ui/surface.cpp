@@ -860,6 +860,8 @@ void Surface::RecoverDevice()
     if (shared_)
         shared_->lost = true;
     ResetDevice();
+    if (onLost)
+        onLost();
     RetryFrame();
 }
 

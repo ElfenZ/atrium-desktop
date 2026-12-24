@@ -7,7 +7,7 @@ namespace Atrium.Settings;
 // Launchpad's, Spotlight's or the widgets'. A surface takes the global material until “Use the global
 // material” is turned off; it then has its own, starting from the global one. The preview is the
 // surface chosen: the bar (the global material and the taskbar), the start menu's, Launchpad's or
-// Spotlight's scene, or the widget map, the last four lent by their own pages while this one shows.
+// Spotlight's scene, the widget map or the second tray, the last five lent by their own pages while this one shows.
 public sealed partial class MainWindow
 {
     private const int MaterialPage = 0, WidgetsPage = 4, StartPage = 10;
@@ -114,6 +114,11 @@ public sealed partial class MainWindow
         {
             Lend(WidgetMapBlock);
             ShowWidgetMap();
+        }
+        else if (_materialSurface == MaterialSurface.SecondTray)
+        {
+            Lend(SecondTrayPreviewBlock);
+            DrawSecondTrayPreview(); // again once it is laid out in its new place (SizeChanged)
         }
         else
         {

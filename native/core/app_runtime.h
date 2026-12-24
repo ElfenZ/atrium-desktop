@@ -56,6 +56,8 @@ struct MusicFeed;
 class NotificationListener;
 class Notifications;
 class SettingsServer;
+class SecondTray;
+struct VisibleNoticeBadge;
 class StageHost;
 class StartMenu;
 class SystemChrome;
@@ -131,6 +133,8 @@ struct AppState {
     std::map<std::pair<Messenger, DWORD>, MessengerSourceMeta> messengerSources;
     std::unique_ptr<TrayModel> tray;
     std::unique_ptr<TrayPanel> trayPanel;
+    std::unique_ptr<SecondTray> secondTray;
+    std::map<std::wstring, std::vector<DWORD>> wechatReaders; // BarItems: the readers behind each item's number
     std::unique_ptr<DesktopAgentClient> desktopAgent;
     std::atomic_bool desktopAgentStopping{false};
     struct RemoteDragOverState {
@@ -260,6 +264,28 @@ std::wstring_view StripTaskKeyPid(std::wstring_view key);
 DWORD ParseTaskKeyPid(std::wstring_view key);
 void ToggleIme();
 std::vector<TaskItem> BarItems(const std::vector<TaskItem>* allTasks = nullptr);
+// `items` with the unread numbers and attention a taskbar shows; `readers` gets, per key, the WeChat
+// readers that put a positive count in it.
+std::vector<TaskItem> BadgedTasks(const std::vector<TaskItem>& items, std::map<std::wstring, std::vector<DWORD>>& readers);
+// The number a resident or second tray slot shows for `icon` (without its tasks').
+int TrayIconBadge(const TrayIcon& icon, std::vector<DWORD>* readers = nullptr);
+
+// The tray's regions (app_tray.cpp).
+void InitializeTrayRegions(HINSTANCE instance);
+void ShutdownTrayRegions();
+void SyncSecondTray(const std::vector<TaskItem>* allTasks = nullptr);
+void QueueSecondTraySync();
+void QueueBadgeSnapshot(); // the numbers on screen changed: published once the layout settles
+std::vector<std::shared_ptr<const TrayIcon>> ResidentTrayIcons();
+void RemoveHeldByTray(std::vector<TaskItem>& items); // the apps the second tray shows now
+std::optional<RECT> SecondTraySlot(HWND window);     // the icon standing in for the window's taskbar item
+void DragTrayIcon(const TrayIcon& icon, POINT at);
+bool DropTrayIcon(const TrayIcon& icon, POINT at);
+void CancelTrayDrag();
+void MoveTrayIconToMenuBar(const TrayIcon& icon, POINT at); // app_menubar.cpp
+bool DropTrayIconOnMenuBar(const TrayIcon& icon, POINT at);
+void CancelTrayMenuBarDrag();
+void ApplyVisibleNoticeBadges(std::vector<VisibleNoticeBadge> badges); // app_handlers.cpp
 void SyncDisplayBars(const Settings& settings, bool refresh = false, bool workAreaOnly = false);
 void SyncDesktopDropBars();
 void SyncWidgetBars();

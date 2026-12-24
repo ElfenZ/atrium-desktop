@@ -44,7 +44,8 @@ public:
 
     // anchor: the tray entry on screen; bar: the bar's glass shape.
     // previous: the window that had the focus before (it gets it back if a click leaves it nowhere).
-    void Open(RECT anchor, RECT bar, HWND previous, uint64_t dockBarId = 0, std::vector<tray::TargetKey> kept = {});
+    // activate false: opened under a drag from elsewhere, which keeps the pointer and the focus.
+    void Open(RECT anchor, RECT bar, HWND previous, uint64_t dockBarId = 0, std::vector<tray::TargetKey> kept = {}, bool activate = true);
     HWND Previous() const { return previous_; }
     void Close();
     void YieldTopmostForMenu();
@@ -52,6 +53,15 @@ public:
     bool MenuSessionActive() const { return sessionMode_ != SessionMode::None; }
     ULONGLONG LastClosed() const { return lastClosed_; }
     void Refresh(); // the model has a new list
+    void Reload();  // the saved regions or their order changed: the list as arranged now
+    // Where a dragged icon released at `screen` would go: before `index` of Icons(), with its insertion line.
+    struct Drop {
+        size_t index = 0;
+        RECT line{};
+    };
+    std::optional<Drop> DropAt(POINT screen) const;
+    const std::vector<TrayIcon>& Icons() const { return icons_; }
+    RECT Bounds() const { return Visible() ? surface_.Rect() : RECT{}; }
     bool IsDockOverflowFor(uint64_t barId) const { return Visible() && dockSlots_.IsFor(barId); }
     void SyncDockOverflow(uint64_t dockBarId, RECT anchor, RECT bar, std::vector<tray::TargetKey> kept);
     void SetAttention(const std::vector<TaskItem>& tasks);
@@ -59,7 +69,9 @@ public:
     bool HasAttention(const TrayIcon& icon) const;
     // `icon` clicked somewhere else than in the panel (the menu bar's kept apps, `cell` on screen):
     // the same left click, double click and menu as in the panel.
-    void ActivateIcon(const TrayIcon& selected, RECT cell, bool right, HWND fallbackWindow = nullptr);
+    // windowFirst (the second tray): a left click brings `fallbackWindow` up instead of the tray's own
+    // action, which is then not sent; a double click and the menu stay the icon's.
+    void ActivateIcon(const TrayIcon& selected, RECT cell, bool right, HWND fallbackWindow = nullptr, bool windowFirst = false);
     void SetRadius(float dip)
     {
         radius_ = dip;
@@ -69,13 +81,17 @@ public:
     std::function<void(const TrayIcon&)> onIconActivate;
     std::function<void()> onSystemTray; // the fallback button
     // Drag start and every pointer move, in screen coordinates; cancellation clears the ghost and all insertion previews.
-    std::function<void(const TrayIcon& icon, POINT screen)> onMenuBarDrag;
-    std::function<void()> onMenuBarDragCancel;
-    // A live icon dragged out of the grid, with the release point on screen; true when a menu bar accepts it.
-    std::function<bool(const TrayIcon& icon, POINT screen)> onMenuBarDrop;
+    std::function<void(const TrayIcon& icon, POINT screen)> onIconDrag;
+    std::function<void()> onIconDragCancel;
+    // A live icon dragged in the grid or out of it, with the release point on screen; true closes the panel.
+    std::function<bool(const TrayIcon& icon, POINT screen)> onIconDrop;
+    // The tray's icons as this panel lists them: the saved order, without those another component holds.
+    std::function<std::vector<TrayIcon>(std::vector<TrayIcon>)> arrange;
 
 private:
     friend struct TrayPanelTestAccess;
+    bool activateOnShow_ = true;
+    bool lastClickRaised_ = false; // the last left click raised a window and sent nothing to the tray
     enum class SessionMode { None, Menu, Hover };
     static constexpr UINT_PTR kSettleTimer = 0x5A13, kMenuTimer = 0x5A19;
     static constexpr UINT kSettleMs = 150, kMenuPollMs = 120, kOutsideClickMsg = WM_APP + 0x5A;

@@ -23,6 +23,10 @@ namespace atrium {
 
 std::wstring SettingsPipeName();
 class TrayModel;
+struct TrayIcon;
+namespace tray {
+enum class Zone;
+}
 
 // The system telemetry the settings app reads for the monitor capsule page's live values. Filled
 // on the UI thread by the host window (WM_ATRIUM_MONITOR_LIVE) so the sampler only runs while the
@@ -51,6 +55,8 @@ public:
     // A change made by the core itself (e.g. pinning from the bar's menu):
     // applied to the saved settings and to the current preview, then written.
     bool Modify(const std::function<void(Settings&)>& change);
+    // Revalidate the drag against the newest tray snapshot and apply it to both settings views.
+    bool MoveTrayIcon(const TrayIcon& source, tray::Zone to, const TrayIcon* before = nullptr);
     // The apps Launchpad chose for a pick-apps request (`reply`: the pick-result answer). UI thread.
     void FinishPick(uint64_t id, std::string reply);
     // The options sent with the widget message being handled (JSON; empty: none). UI thread.
@@ -66,6 +72,7 @@ private:
     // running while the page is visible and lets it rest afterwards (handled on the UI thread).
     std::string MonitorMetrics(bool active);
     std::optional<std::string> HandlePick(const std::wstring& op, const winrt::Windows::Data::Json::JsonObject& o);
+    bool ModifyChecked(const std::function<bool(Settings&)>& change);
     void SetCurrent(const Settings& s);
     bool Save(const Settings& s, std::wstring* warning = nullptr, std::wstring* error = nullptr) const;
     std::wstring EffectiveSettingsPath() const;

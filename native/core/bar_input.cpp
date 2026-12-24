@@ -126,12 +126,21 @@ void Bar::HandleMouseMove(HWND h, WPARAM w, POINT pt)
         UpdateDrag(pt);
         return;
     }
+    if (trayDrag_) {
+        MoveTrayDrag(ScreenPoint(pt));
+        return;
+    }
     const int baseDrag = std::max(4, GetSystemMetrics(Vertical(edge_) ? SM_CYDRAG : SM_CXDRAG));
     const int alongDrag = touchActive_ ? std::max(baseDrag, Px(28, scale_)) : baseDrag;
     const int dx = std::abs(pt.x - pressPt_.x);
     const int dy = std::abs(pt.y - pressPt_.y);
     if (pressedLeft_ && !pressed_.empty() && !IsEntry(pressed_) && (w & MK_LBUTTON) && dx > alongDrag && dx >= dy) {
         BeginDrag(pt);
+        return;
+    }
+    // A resident tray icon leaves its slot along the bar or away from it.
+    if (pressedLeft_ && (w & MK_LBUTTON) && TrayPinAt(pressed_) && (dx > GetSystemMetrics(SM_CXDRAG) || dy > GetSystemMetrics(SM_CYDRAG))) {
+        BeginTrayDrag(pt);
         return;
     }
     // Remember brief visits; only the current cursor samples determine approach or retreat above it.
@@ -181,7 +190,7 @@ bool Bar::HandleInputTimer(HWND h, WPARAM w)
         return true;
     case kTooltipTimer:
         KillTimer(h, kTooltipTimer);
-        if (pressed_.empty() && !dragging_)
+        if (pressed_.empty() && !dragging_ && !trayDrag_)
             ShowTooltip();
         return true;
     case kFileHoverTimer:
@@ -216,6 +225,23 @@ bool Bar::HandleInputTimer(HWND h, WPARAM w)
         KillTimer(h, kTrayTaskTimer);
         Relayout();
         return true;
+    case kTrayDragTimer: {
+        // The window never takes the keyboard: Escape and a release it is not told of are polled.
+        const int button = GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON;
+        POINT at{};
+        if (GetAsyncKeyState(VK_ESCAPE) & 0x8000) {
+            EndTrayDrag(false, {});
+        } else if (!touch_.Active() && GetCursorPos(&at)) {
+            // Off-window moves and the release can be withheld from a window that never activates.
+            const bool released = !(GetAsyncKeyState(button) & 0x8000);
+            MoveTrayDrag(at);
+            if (released) {
+                ScreenToClient(h, &at);
+                EndTrayDrag(true, LayoutPoint(at));
+            }
+        }
+        return true;
+    }
     case kAppBarRemoveTimer:
         if (appBar_.RemovePending())
             UpdateAppBar(nullptr, RECT{}, 0);
@@ -228,6 +254,14 @@ bool Bar::HandleInputTimer(HWND h, WPARAM w)
 
 void Bar::HandleButtonUp(UINT m, WPARAM w, POINT pt)
 {
+    // A release can carry the last of the movement: beyond the threshold it is a drag, never a click.
+    if (!trayDrag_ && m == WM_LBUTTONUP && pressedLeft_ && TrayPinAt(pressed_) &&
+        (std::abs(pt.x - pressPt_.x) > GetSystemMetrics(SM_CXDRAG) || std::abs(pt.y - pressPt_.y) > GetSystemMetrics(SM_CYDRAG)))
+        BeginTrayDrag(pt);
+    if (trayDrag_) {
+        EndTrayDrag(m == WM_LBUTTONUP, pt);
+        return;
+    }
     if (dragging_) {
         // Dropped well above or below the bar: cancel, like the system taskbar.
         const int mid = int((scene_.bar.top + scene_.bar.bottom) / 2);
@@ -304,7 +338,9 @@ void Bar::ClickEntry(const std::wstring& key)
 
 void Bar::HandleCaptureChanged(HWND h, LPARAM l)
 {
-    if (reinterpret_cast<HWND>(l) != h && dragging_) {
+    if (reinterpret_cast<HWND>(l) != h && trayDrag_) {
+        EndTrayDrag(false, {});
+    } else if (reinterpret_cast<HWND>(l) != h && dragging_) {
         EndDrag(false); // capture taken away (e.g. a system menu opened)
         SetRegion(false);
     } else if (reinterpret_cast<HWND>(l) != h && (!pressed_.empty() || pressedLeft_)) {
@@ -429,7 +465,7 @@ LRESULT Bar::OnInput(HWND h, UINT m, WPARAM w, LPARAM l)
         HideTooltip();
         if (scene_.hoverKey == kMusicKey && onEntryHover)
             onEntryHover(kMusicKey, false);
-        if (!dragging_) {
+        if (!dragging_ && !trayDrag_) {
             SetRegion(false);
             scene_.hoverKey.clear(), scene_.pressedKey.clear(), scene_.pointerX = scene_.pointerY = -1;
             pressed_.clear(), pressedLeft_ = false;
@@ -444,7 +480,13 @@ LRESULT Bar::OnInput(HWND h, UINT m, WPARAM w, LPARAM l)
     case WM_CAPTURECHANGED: HandleCaptureChanged(h, l); return 0;
     case WM_MOUSEWHEEL: HandleMouseWheel(h, w, l); return 0;
     case WM_RBUTTONDBLCLK:
-    case WM_RBUTTONDOWN: rightGesture_.Press(HitTest(mousePt()), dragging_); return 0;
+    case WM_RBUTTONDOWN:
+        if (trayDrag_) { // the other button cancels a drag
+            EndTrayDrag(false, {});
+            return 0;
+        }
+        rightGesture_.Press(HitTest(mousePt()), dragging_);
+        return 0;
     case WM_RBUTTONUP: HandleRightButtonUp(h, mousePt()); return 0;
     default: break;
     }
@@ -578,6 +620,68 @@ void Bar::EndDrag(bool commit)
         onReorder(key, insertAt);
 }
 
+POINT Bar::ScreenPoint(POINT layout) const
+{
+    RECT cr{};
+    GetClientRect(input_, &cr);
+    const D2D1_POINT_2F area = EdgeFrame{edge_, cr}.ToArea(D2D1_POINT_2F{float(layout.x), float(layout.y)});
+    POINT screen{LONG(area.x), LONG(area.y)};
+    ClientToScreen(input_, &screen);
+    return screen;
+}
+
+void Bar::BeginTrayDrag(POINT pt)
+{
+    const auto found = visibleTrayPins_.find(pressed_);
+    if (found == visibleTrayPins_.end())
+        return;
+    trayDrag_ = found->second;
+    if (input_) {
+        KillTimer(input_, kTouchHoldTimer);
+        KillTimer(input_, kTooltipTimer);
+        SetTimer(input_, kTrayDragTimer, USER_TIMER_MINIMUM, nullptr);
+    }
+    rightGesture_.Cancel();
+    HideTooltip();
+    if (onPreviewClose)
+        onPreviewClose();
+    scene_.hoverKey.clear();
+    scene_.pointerX = scene_.pointerY = -1;
+    Publish();
+    trayDragAt_ = {LONG_MIN, LONG_MIN};
+    MoveTrayDrag(ScreenPoint(pt));
+}
+
+void Bar::MoveTrayDrag(POINT screen)
+{
+    if (!trayDrag_ || (screen.x == trayDragAt_.x && screen.y == trayDragAt_.y))
+        return;
+    trayDragAt_ = screen;
+    const auto icon = trayDrag_; // the callback may end the drag
+    if (onTrayPinDrag)
+        onTrayPinDrag(*icon, screen);
+}
+
+// A cancel never clicks: the press ends with the drag.
+void Bar::EndTrayDrag(bool commit, POINT pt)
+{
+    if (!trayDrag_)
+        return;
+    const auto icon = std::exchange(trayDrag_, nullptr); // ReleaseCapture reports synchronously
+    KillTimer(input_, kTrayDragTimer);
+    pressed_.clear();
+    pressedLeft_ = false;
+    touchPressed_.clear();
+    scene_.pressedKey.clear();
+    if (GetCapture() == input_)
+        ReleaseCapture();
+    Publish();
+    if (commit && onTrayPinDrop)
+        onTrayPinDrop(*icon, ScreenPoint(pt));
+    else if (onTrayPinDragCancel)
+        onTrayPinDragCancel();
+}
+
 std::wstring Bar::FileDragOver(POINT screen)
 {
     onInteract();
@@ -677,8 +781,8 @@ void Bar::WatchPointer()
         UpdateAutoHide();
         return;
     }
-    if (InEdgeRevealZone(edge_, p, window_, monitor_, scene_.bar, summonPx) || dragging_ || (keepShown && keepShown()) || (previewOpen && previewOpen()) ||
-        now < follow_.graceUntil) {
+    if (InEdgeRevealZone(edge_, p, window_, monitor_, scene_.bar, summonPx) || dragging_ || trayDrag_ || (keepShown && keepShown()) ||
+        (previewOpen && previewOpen()) || now < follow_.graceUntil) {
         leftAt_ = 0;
         return;
     }
@@ -961,6 +1065,8 @@ void Bar::SetVisible(bool visible)
     if (!visible_) {
         if (dragging_)
             EndDrag(false);
+        if (trayDrag_)
+            EndTrayDrag(false, {});
         if (input_ && GetCapture() == input_)
             ReleaseCapture();
         pressed_.clear();

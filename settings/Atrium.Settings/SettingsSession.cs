@@ -160,7 +160,11 @@ internal sealed class SettingsSession
         foreach (var kv in draftJson) keys.Add(kv.Key);
         foreach (string key in keys)
         {
-            if (key is "pins" or "stageExcluded" or "nowPlayingApps" or "folderStacks" or "folderStackFiles") continue;
+            if (key is "pins" or "stageExcluded" or "nowPlayingApps" or "folderStacks" or "folderStackFiles" or
+                "trayPins" or "trayHiddenOrder" or "secondTrayPins")
+            {
+                continue;
+            }
             baseJson.TryGetPropertyValue(key, out var baseVal);
             draftJson.TryGetPropertyValue(key, out var draftVal);
             bool draftChanged = !JsonNode.DeepEquals(draftVal, baseVal);
@@ -170,12 +174,138 @@ internal sealed class SettingsSession
         }
         var result = BarSettings.FromJson(merged, new());
         result.Pins = MergePins(baseSaved.Pins, targetSaved.Pins, draft.Pins);
+        (result.SecondTrayPins, result.TrayPins, result.TrayHiddenOrder) = MergeTrayRegions(baseSaved, targetSaved, draft);
         result.StageExcluded = MergeStringList(baseSaved.StageExcluded, targetSaved.StageExcluded, draft.StageExcluded, TrimAsciiKey);
         result.NowPlayingApps = MergeStringList(baseSaved.NowPlayingApps, targetSaved.NowPlayingApps, draft.NowPlayingApps, TrimAsciiKey, 64);
         result.FolderStacks = MergeStringList(baseSaved.FolderStacks, targetSaved.FolderStacks, draft.FolderStacks, NormalizeFolderKey, 32);
         result.FolderStackFiles = MergeStringList(
             baseSaved.FolderStackFiles, targetSaved.FolderStackFiles, draft.FolderStackFiles, NormalizeFileKey, 32);
         return result;
+    }
+
+    private readonly record struct TrayIdentity(string Guid, string Path, string Aumid)
+    {
+        internal static TrayIdentity Legacy(PinnedApp pin) => new("", pin.Path.ToUpperInvariant(), pin.Aumid.ToUpperInvariant());
+        internal static TrayIdentity Registered(PinnedApp pin) => new(pin.TrayGuid, "", "");
+    }
+
+    private sealed record TrayPlacement(PinnedApp Pin, int Region, int Index);
+
+    private static (List<PinnedApp> Second, List<PinnedApp> Resident, List<PinnedApp> Hidden) MergeTrayRegions(
+        BarSettings baseSaved, BarSettings targetSaved, BarSettings draft)
+    {
+        // This is also the ownership priority when an older file contains duplicate claims.
+        static List<PinnedApp>[] Regions(BarSettings s) => [s.SecondTrayPins, s.TrayPins, s.TrayHiddenOrder];
+        var baseline = Regions(baseSaved);
+        var target = Regions(targetSaved);
+        var local = Regions(draft);
+        if (local.Zip(baseline).All(pair => pair.First.SequenceEqual(pair.Second))) return ([.. target[0]], [.. target[1]], [.. target[2]]);
+        if (target.Zip(baseline).All(pair => pair.First.SequenceEqual(pair.Second))) return ([.. local[0]], [.. local[1]], [.. local[2]]);
+
+        // A move can upgrade a legacy path/AUMID to a GUID. Associate only a unique
+        // candidate, and never collapse a legacy entry and a GUID stored side by side.
+        var aliases = new Dictionary<TrayIdentity, TrayIdentity?>();
+        foreach (var layout in new[] { baseline, target, local })
+        {
+            var entries = layout.SelectMany(list => list);
+            var legacy = entries.Where(pin => pin.TrayGuid.Length == 0).Select(TrayIdentity.Legacy).ToHashSet();
+            foreach (var pin in entries.Where(pin => pin.TrayGuid.Length != 0 && (pin.Path.Length != 0 || pin.Aumid.Length != 0)))
+            {
+                var key = TrayIdentity.Legacy(pin);
+                var identity = TrayIdentity.Registered(pin);
+                if (legacy.Contains(key) || (aliases.TryGetValue(key, out var found) && found != identity)) aliases[key] = null;
+                else aliases[key] = identity;
+            }
+        }
+
+        Dictionary<TrayIdentity, TrayPlacement> Index(List<PinnedApp>[] layout)
+        {
+            var map = new Dictionary<TrayIdentity, TrayPlacement>();
+            for (int region = 0; region < layout.Length; region++)
+            {
+                for (int index = 0; index < layout[region].Count; index++)
+                {
+                    var pin = layout[region][index];
+                    var legacy = TrayIdentity.Legacy(pin);
+                    var key = pin.TrayGuid.Length != 0 ? TrayIdentity.Registered(pin) : aliases.GetValueOrDefault(legacy) ?? legacy;
+                    map.TryAdd(key, new(pin, region, index));
+                }
+            }
+            return map;
+        }
+
+        var old = Index(baseline);
+        var remote = Index(target);
+        var draftEdits = Index(local);
+        var placements = new Dictionary<TrayIdentity, TrayPlacement>();
+        foreach (var key in remote.Keys.Concat(draftEdits.Keys).Distinct())
+        {
+            var original = old.GetValueOrDefault(key);
+            var saved = remote.GetValueOrDefault(key);
+            var edited = draftEdits.GetValueOrDefault(key);
+            // Moves and deletions conflict only for the same identity. The draft's
+            // explicit change wins; a local reorder alone does not undo a remote move.
+            var chosen = edited?.Region != original?.Region ? edited : saved;
+            if (chosen == null) continue;
+            if (edited != null && saved != null)
+            {
+                var pin = edited.Pin != original?.Pin ? edited.Pin : saved.Pin;
+                if (pin.TrayGuid.Length == 0 && key.Guid.Length != 0)
+                    pin = pin with { TrayGuid = key.Guid };
+                chosen = chosen with { Pin = pin };
+            }
+            placements.Add(key, chosen);
+        }
+
+        List<PinnedApp> MergeOrder(int region)
+        {
+            List<TrayIdentity> Order(Dictionary<TrayIdentity, TrayPlacement> layout) => [.. layout
+                .Where(entry => entry.Value.Region == region && placements.TryGetValue(entry.Key, out var place) && place.Region == region)
+                .OrderBy(entry => entry.Value.Index).Select(entry => entry.Key)];
+            var remoteOrder = Order(remote);
+            var localOrder = Order(draftEdits);
+            var oldPositions = Order(old).Select((key, index) => (key, index)).ToDictionary(pair => pair.key, pair => pair.index);
+            var unchanged = UnmovedTrayIdentities(localOrder, oldPositions);
+            var moved = localOrder.Where(key => !unchanged.Contains(key)).ToHashSet();
+            remoteOrder.RemoveAll(moved.Contains);
+            // Replay locally moved runs by their neighbours so unrelated remote
+            // additions and reorders retain their relative order, including offline slots.
+            for (int i = 0; i < localOrder.Count;)
+            {
+                if (!moved.Contains(localOrder[i])) { i++; continue; }
+                int start = i++;
+                while (i < localOrder.Count && moved.Contains(localOrder[i])) i++;
+                int anchor = i == localOrder.Count ? remoteOrder.Count : start == 0 ? remoteOrder.IndexOf(localOrder[i]) :
+                    remoteOrder.IndexOf(localOrder[start - 1]) + 1;
+                remoteOrder.InsertRange(anchor, localOrder.GetRange(start, i - start));
+            }
+            // Keep both edits if their union exceeds capacity. Saving enforces the
+            // limit, while the user can still move a draft entry to another region.
+            return [.. remoteOrder.Select(key => placements[key].Pin)];
+        }
+
+        return (MergeOrder(0), MergeOrder(1), MergeOrder(2));
+    }
+
+    // Longest subsequence that kept its relative order against the baseline.
+    private static HashSet<TrayIdentity> UnmovedTrayIdentities(List<TrayIdentity> draft, Dictionary<TrayIdentity, int> oldPositions)
+    {
+        var tails = new List<int>();
+        int[] end = new int[draft.Count];
+        int[] previous = new int[draft.Count];
+        for (int i = 0; i < draft.Count; i++)
+        {
+            if (!oldPositions.TryGetValue(draft[i], out int position)) continue;
+            int length = ~tails.BinarySearch(position); // positions are unique
+            previous[i] = length == 0 ? -1 : end[length - 1];
+            if (length == tails.Count) tails.Add(position);
+            else tails[length] = position;
+            end[length] = i;
+        }
+        HashSet<TrayIdentity> unchanged = [];
+        for (int i = tails.Count == 0 ? -1 : end[tails.Count - 1]; i >= 0; i = previous[i])
+            unchanged.Add(draft[i]);
+        return unchanged;
     }
 
     private static bool PinsListEqual(List<PinnedApp>? a, List<PinnedApp>? b) =>

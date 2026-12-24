@@ -44,11 +44,14 @@ struct WeChatRow {
     bool collapsed = false;
     bool official = false; // the official accounts' row (公众号, 订阅号, 服务号): wechatBlockOfficial leaves it out
     bool selfSent = false; // latest message was sent by the logged-in account (local DB mode)
+    bool trustedKey = true; // false for a display-name fallback or colliding UIA rows
 };
 
 struct WeChatChatState {
     int unread = 0;
     std::wstring summary;
+    std::wstring chat;
+    bool trustedKey = true;
 };
 
 bool IsWeChatTime(const std::wstring& s);
@@ -60,6 +63,13 @@ WeChatRow ParseWeChatRow(const std::wstring& name, const std::wstring& fallbackT
 bool IsGenericWeChatAutomationId(std::wstring_view id);
 void NormalizeWeChatRows(std::vector<std::pair<std::wstring, WeChatRow>>& rows, std::set<std::wstring>* persistentCollisions = nullptr);
 bool MatchesWeChatCellName(const std::wstring& cellName, const std::wstring& chat);
+bool MatchesWeChatOpenCell(const std::wstring& cellName, std::wstring_view cellKey, const std::wstring& chat, std::wstring_view conversationKey);
+
+struct WeChatOpenInstance {
+    uint64_t identity = 0;
+    uint64_t processCreated = 0;
+    bool Matches(uint64_t requested, uint64_t liveProcess) const { return requested && liveProcess && identity == requested && processCreated == liveProcess; }
+};
 std::vector<Notice> DiffWeChatRows(const std::vector<std::pair<std::wstring, WeChatRow>>& rows, bool baseline, bool blockOfficial,
                                    std::map<std::wstring, WeChatChatState>& states, bool allowOpenSummary = true);
 int SumWeChatUnread(const std::vector<std::pair<std::wstring, WeChatRow>>& rows, bool blockOfficial);
@@ -96,7 +106,7 @@ WeChatThrottleOutput EvaluateWeChatThrottle(const WeChatThrottleInput& in);
 class WeChatSource {
 public:
     // Posts `msg` to `notify` with a heap-allocated Notice* in lParam (the
-    // receiver deletes it), and `badgeMsg` (if non-zero) when Unread() changes.
+    // receiver deletes it), and `badgeMsg` when the counts or their coverage change.
     WeChatSource(HWND notify, UINT msg, UINT badgeMsg = 0);
     ~WeChatSource();
     WeChatSource(const WeChatSource&) = delete;
@@ -154,7 +164,10 @@ public:
         if (readDb_.exchange(on) != on && wake_)
             SetEvent(wake_);
     }
-    void OpenChat(const std::wstring& chat, DWORD pid = 0);
+    bool IsCurrentOpenInstance(DWORD pid, uint64_t instance) const;
+    // Request only: the normal unread source is responsible for withdrawing the card.
+    void RequestOpenChat(const std::wstring& chat, DWORD pid, const std::wstring& conversationKey, uint64_t instance);
+    void AddVisibleBadgeCredits(const std::vector<DWORD>& pids, int painted, std::set<uint64_t>& out) const;
     void AcknowledgePid(DWORD pid);
     void OnForegroundChanged()
     {
@@ -166,11 +179,12 @@ private:
     struct WeChatInstance;
     struct LoopState;
     void Run();
-    void PublishStatus(std::set<DWORD> activeReading, std::map<DWORD, int> unreadByPid, int totalUnread);
+    void PublishStatus(std::set<DWORD> activeReading, std::map<DWORD, int> unreadByPid, std::map<DWORD, std::set<uint64_t>> credits,
+                       std::map<DWORD, WeChatOpenInstance> openInstances, int totalUnread);
     void HandlePendingOpen(IUIAutomation* uia, IUIAutomationCondition* cells, LoopState& loop);
-    void PublishInstanceRows(WeChatInstance& inst, const LoopState& loop, WeChatBusyState busy, bool mainForeground,
+    void PublishInstanceRows(WeChatInstance& inst, LoopState& loop, WeChatBusyState busy, bool mainForeground,
                              const std::vector<std::pair<std::wstring, WeChatRow>>& rows, int nextState, bool flashWake);
-    bool PollInstanceDb(WeChatInstance& inst, const LoopState& loop, WeChatBusyState busy, bool mainForeground, bool flashWake);
+    bool PollInstanceDb(WeChatInstance& inst, LoopState& loop, WeChatBusyState busy, bool mainForeground, bool flashWake);
     void PollInstance(IUIAutomation* uia, IUIAutomationCondition* cells, WeChatInstance& inst, LoopState& loop, DWORD& nextWaitMs);
     DWORD StepInstances(IUIAutomation* uia, IUIAutomationCondition* cells, IUIAutomationCacheRequest* cache, LoopState& loop, ULONGLONG tick);
     HWND notify_;
@@ -189,9 +203,16 @@ private:
     mutable std::mutex readingMu_;
     std::set<DWORD> readingPids_;
     std::map<DWORD, int> unreadByPid_;
+    std::map<DWORD, std::set<uint64_t>> badgeCreditsByPid_;
+    std::map<DWORD, WeChatOpenInstance> openInstances_;
+    struct PendingOpen {
+        std::wstring chat, key;
+        DWORD pid = 0;
+        uint64_t instance = 0;
+        ULONGLONG deadline = 0;
+    };
     std::mutex openMu_;
-    std::wstring pendingOpenChat_;
-    DWORD pendingOpenPid_ = 0;
+    PendingOpen pendingOpen_;
     HANDLE wake_ = nullptr;
     std::thread thread_;
 };

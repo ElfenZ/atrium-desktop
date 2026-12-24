@@ -39,7 +39,7 @@ bool Same(const TaskItem& a, const TaskItem& b)
 {
     return a.key == b.key && a.name == b.name && a.pinned == b.pinned && a.pinIndex == b.pinIndex && a.windows == b.windows && a.active == b.active &&
            a.attention == b.attention && a.flashing == b.flashing && a.badge == b.badge && a.iconVersion == b.iconVersion && a.pid == b.pid &&
-           a.running == b.running;
+           a.running == b.running && a.pinLauncherExe == b.pinLauncherExe;
 }
 
 bool IsPinMultiInstance(const detail::TaskPin& p)
@@ -586,6 +586,8 @@ void TaskModel::Impl::SeedPinnedItems(std::vector<TaskItem>& out, std::unordered
         t.pinIndex = static_cast<int>(i);
         t.multipleWindows = p.multipleWindows;
         t.pid = boundPid;
+        if (!p.specific && !p.installedWebApp)
+            t.pinLauncherExe = p.exe.empty() ? p.target : p.exe;
         at[p.key] = out.size();
         out.push_back(std::move(t));
         TaskMeta& m = newMeta[p.key];

@@ -78,8 +78,8 @@ TrayPanel::TrayPanel(HINSTANCE instance, TrayModel& model) : surface_(instance, 
 
 TrayPanel::~TrayPanel()
 {
-    if (dragging_ && onMenuBarDragCancel)
-        onMenuBarDragCancel();
+    if (dragging_ && onIconDragCancel)
+        onIconDragCancel();
     dragArmed_ = dragging_ = false;
     if (surface_.Hwnd() && GetCapture() == surface_.Hwnd())
         ReleaseCapture();
@@ -128,11 +128,12 @@ void TrayPanel::Place()
     if (surface_.Visible())
         surface_.Move(r, sessionMode_ != SessionMode::None || yieldedTopmost_); // keep open popups/overflow above panel
     else
-        surface_.Show(r, true, PopupOrigin(bar_, r, anchor_));
+        surface_.Show(r, activateOnShow_, PopupOrigin(bar_, r, anchor_));
 }
 
-void TrayPanel::Open(RECT anchor, RECT bar, HWND previous, uint64_t dockBarId, std::vector<tray::TargetKey> kept)
+void TrayPanel::Open(RECT anchor, RECT bar, HWND previous, uint64_t dockBarId, std::vector<tray::TargetKey> kept, bool activate)
 {
+    activateOnShow_ = activate;
     yieldedTopmost_ = false, hoverSettle_ = false, reflowOnRefresh_ = true;
     EndPopupSession();
     previous_ = previous, anchor_ = anchor, bar_ = bar;
@@ -187,8 +188,8 @@ void TrayPanel::CancelDrag()
     pressed_.clear(), pressedIcon_.reset();
     if (surface_.Hwnd() && GetCapture() == surface_.Hwnd())
         ReleaseCapture();
-    if (notify && onMenuBarDragCancel)
-        onMenuBarDragCancel();
+    if (notify && onIconDragCancel)
+        onIconDragCancel();
     surface_.Invalidate();
 }
 
@@ -222,9 +223,39 @@ void TrayPanel::SyncDockOverflow(uint64_t dockBarId, RECT anchor, RECT bar, std:
     Refresh();
 }
 
+void TrayPanel::Reload()
+{
+    if (!surface_.Visible() || !pressed_.empty() || dragArmed_) {
+        dockRefreshPending_ = surface_.Visible() && dockSlots_.owner != 0;
+        return;
+    }
+    HideTip(), model_.Hover(nullptr), hover_.clear();
+    KillTimer(surface_.Hwnd(), kHoverTimer);
+    icons_ = PanelIcons(), columns_ = 0, columns_ = Cols();
+    Place(), surface_.Invalidate();
+}
+
+std::optional<TrayPanel::Drop> TrayPanel::DropAt(POINT screen) const
+{
+    const RECT win = surface_.Rect();
+    if (!surface_.Visible() || !PtInRect(&win, screen))
+        return std::nullopt;
+    const float s = surface_.Scale(), cell = CellSize(), pad = Margin() - (cell - kIcon) / 2;
+    const float x = float(screen.x - win.left) / s - pad, y = float(screen.y - win.top) / s - pad;
+    const int cols = Cols(), count = int(icons_.size()), rows = std::max(1, (count + cols - 1) / cols);
+    const int row = std::clamp(int(std::floor(y / cell)), 0, rows - 1);
+    const int column = std::clamp(int(std::floor(x / cell + 0.5f)), 0, cols); // the gap nearest the pointer
+    const int index = std::min(row * cols + column, count);
+    // The line stays on the pointer's row: after the row's last cell, not before the next row's first.
+    const int at = std::clamp(index - row * cols, 0, cols);
+    const float left = pad + float(at) * cell, top = pad + float(row) * cell;
+    const auto px = [s](float dip) { return LONG(std::lround(dip * s)); };
+    return Drop{size_t(index), RECT{win.left + px(left - 1.5f), win.top + px(top + 8), win.left + px(left + 1.5f), win.top + px(top + cell - 8)}};
+}
+
 std::vector<TrayIcon> TrayPanel::PanelIcons() const
 {
-    auto icons = model_.Icons();
+    auto icons = arrange ? arrange(model_.Icons()) : model_.Icons();
     if (dockSlots_.owner)
         std::erase_if(icons, [&](const TrayIcon& icon) { return dockSlots_.Hides(icon.Target()); });
     return icons;
@@ -458,7 +489,8 @@ void TrayPanel::PaintIconCell(Canvas& c, size_t i, float plateR, int iconPx, std
     }
     const float cx = (cell.left + cell.right) / 2, cy = (cell.top + cell.bottom) / 2;
     const D2D1_RECT_F ir = D2D1::RectF(cx - kIcon / 2, cy - kIcon / 2, cx + kIcon / 2, cy + kIcon / 2);
-    c.BeginGroup(1, s.press > 0.01f ? kit::PressScale(s.press) : 1 + 0.1f * s.hover, cx, cy);
+    // The icon being dragged leaves a faint place behind.
+    c.BeginGroup(dragging_ && pressed_ == id ? 0.35f : 1.f, s.press > 0.01f ? kit::PressScale(s.press) : 1 + 0.1f * s.hover, cx, cy);
     if (icon.image) {
         const float dark = icon.inked ? c.DarkAt(ir) : 0.f, inked = !icon.inked ? 0.f : icon.inkedOnLight ? dark : 1 - dark;
         wchar_t key[64];
@@ -554,7 +586,7 @@ void TrayPanel::Activate(const std::wstring& id, bool right)
     ActivateIcon(pressedIcon_.value_or(icons_[*idx]), CellScreenRect(*idx), right);
 }
 
-void TrayPanel::ActivateIcon(const TrayIcon& selected, RECT cell, bool right, HWND fallbackWindow)
+void TrayPanel::ActivateIcon(const TrayIcon& selected, RECT cell, bool right, HWND fallbackWindow, bool windowFirst)
 {
     if (!surface_.Visible())
         previous_ = GetForegroundWindow(); // from the menu bar: focus comes back to the app in front
@@ -577,9 +609,14 @@ void TrayPanel::ActivateIcon(const TrayIcon& selected, RECT cell, bool right, HW
         tray::SameGestureTarget(lastClick_->Target(), selected.Target()) && GetTickCount64() - lastWhen_ <= GetDoubleClickTime() &&
         std::abs(at.x - lastAt_.x) <= GetSystemMetrics(SM_CXDOUBLECLK) / 2 && std::abs(at.y - lastAt_.y) <= GetSystemMetrics(SM_CYDOUBLECLK) / 2;
     if (second) {
-        model_.DoubleClick(selected, true, cell), lastClick_.reset(), Close();
+        // A first click that only raised a window reached no tray: the double click is sent whole.
+        model_.DoubleClick(selected, !std::exchange(lastClickRaised_, false), cell), lastClick_.reset(), Close();
     } else {
-        model_.Click(selected, false, cell, fallbackWindow);
+        lastClickRaised_ = windowFirst && fallbackWindow && IsWindowVisible(fallbackWindow);
+        if (lastClickRaised_)
+            TaskModel::ActivateWindow(fallbackWindow);
+        else
+            model_.Click(selected, false, cell, fallbackWindow);
         lastClick_ = selected, lastAt_ = at, lastWhen_ = GetTickCount64();
         SetTimer(surface_.Hwnd(), kClickTimer, GetDoubleClickTime(), nullptr);
     }
@@ -623,6 +660,10 @@ void TrayPanel::OnMouseDownMessage(POINT pt)
 
 void TrayPanel::OnMouseUpMessage(UINT m, POINT pt)
 {
+    // A release can carry the last of the movement: beyond the threshold it is a drag, never a click.
+    if (m == WM_LBUTTONUP && dragArmed_ && !dragging_ &&
+        (std::abs(pt.x - dragStart_.x) > GetSystemMetrics(SM_CXDRAG) || std::abs(pt.y - dragStart_.y) > GetSystemMetrics(SM_CYDRAG)))
+        dragging_ = true;
     const bool wasDrop = m == WM_LBUTTONUP && dragging_ && pressedIcon_.has_value();
     std::optional<TrayIcon> dropped;
     if (wasDrop)
@@ -634,8 +675,10 @@ void TrayPanel::OnMouseUpMessage(UINT m, POINT pt)
     if (wasDrop) {
         pressed_.clear(), pressedIcon_.reset();
         HideTip(), model_.Hover(nullptr), surface_.Invalidate();
-        if (onMenuBarDrop && onMenuBarDrop(*dropped, screen))
+        if (onIconDrop && onIconDrop(*dropped, screen))
             Close();
+        else if (dockRefreshPending_)
+            Refresh();
         return;
     }
     const std::wstring h = HitAt(pt);
@@ -672,8 +715,9 @@ void TrayPanel::OnMouseMoveMessage(WPARAM w, POINT pt)
         }
         if (dragging_) {
             SetCursor(LoadCursorW(nullptr, IDC_HAND));
-            if (pressedIcon_ && onMenuBarDrag)
-                onMenuBarDrag(*pressedIcon_, surface_.ContentToScreen(pt));
+            surface_.Invalidate();
+            if (pressedIcon_ && onIconDrag)
+                onIconDrag(*pressedIcon_, surface_.ContentToScreen(pt));
         }
         return;
     }

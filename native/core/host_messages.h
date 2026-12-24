@@ -34,7 +34,7 @@ constexpr UINT WM_WINDOWS_NOTICES = WM_APP + 27; // the current Windows listener
 constexpr UINT WM_GAME_WATCH = WM_APP + 28;      // watched game process exited while paused/suppressed
 constexpr UINT WM_JUMP_LIST_READY = WM_APP + 29; // lParam: async jump list payload ready for open GlassMenu
 constexpr UINT WM_OPEN_SETTINGS_QUEUED = WM_APP + 30; // host-owned queue wakeup for LifecycleServer open-settings
-constexpr UINT WM_TOAST_ACTIVATED = WM_APP + 31; // wParam: card ID, lParam: original toast action accepted
+constexpr UINT WM_TOAST_ACTIVATED = WM_APP + 31; // wParam: card ID, lParam: ToastActivationResult
 constexpr UINT WM_ICON_PACK_READY = WM_APP + 32; // the icon pack loader has a result (IconPackLoader::TakeResult)
 // Sent by the pipe thread (set-widget): a widget's own settings wait in SettingsServer::TakeWidgetOptions.
 constexpr UINT WM_ATRIUM_SET_WIDGET = WM_APP + 33;

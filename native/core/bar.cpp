@@ -1,4 +1,5 @@
 #include "bar.h"
+#include "ui/second_tray.h"
 #include "bar_stacking.h"
 #include "shell/tray_model.h"
 
@@ -433,12 +434,17 @@ void Bar::Apply(const Settings& s)
 
 void Bar::TrayChanged()
 {
+    if (onTraySourcesChanged)
+        onTraySourcesChanged();
     if (settings_.trayPins.empty() || !resolveTrayPins)
         return;
     auto pins = resolveTrayPins(settings_.trayPins);
     if (std::ranges::equal(trayPins_, pins, [](const auto& a, const auto& b) { return tray_detail::SameTrayIcon(*a, *b); }))
         return;
     trayPins_ = std::move(pins);
+    // The dragged icon's app left the tray: nothing is moved.
+    if (trayDrag_ && std::ranges::none_of(trayPins_, [&](const auto& pin) { return SameLiveTrayIcon(*trayDrag_, *pin); }))
+        EndTrayDrag(false, {});
     Relayout();
 }
 
@@ -466,6 +472,8 @@ void Bar::RefreshDisplays(bool workAreaOnly)
     WatchDisplaysIfNeeded(changed || monitorGone);
     if (dragging_)
         EndDrag(false);
+    if (trayDrag_)
+        EndTrayDrag(false, {});
     Relayout();
     GuardStacking(L"display");
 }
@@ -526,6 +534,8 @@ void Bar::SetItems(std::vector<TaskItem> items, bool badgesChanged)
 {
     // Title changes (a browser switching tabs) only affect the tooltips; skip
     // the relayout and the redraw unless something visible changed.
+    if (onTraySourcesChanged)
+        onTraySourcesChanged();
     const bool wasHidden = visible_ && !ShownOnScreen() && !allItems_.empty();
     if (wasHidden && onAttentionRise) {
         for (const auto& n : items) {

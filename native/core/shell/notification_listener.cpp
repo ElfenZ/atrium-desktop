@@ -4,6 +4,7 @@
 #include "shell/messengers.h"
 #include "shell/notification_inbox.h"
 #include "shell/task_model.h"
+#include "shell/toast_activation.h"
 #include "../win32_path.h"
 
 #include <knownfolders.h>
@@ -17,6 +18,7 @@
 #include <winrt/Windows.UI.Notifications.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <cstring>
 #include <cwctype>
@@ -32,34 +34,10 @@ namespace wunm = winrt::Windows::UI::Notifications::Management;
 
 struct NotificationListenerState : NotificationInbox {
     NotificationListenerState(HWND notify, UINT msg, UINT activated, bool keep) : NotificationInbox(notify, msg), activatedMsg(activated), always(keep) {}
-    ~NotificationListenerState()
-    {
-        if (actionEvent)
-            CloseHandle(actionEvent);
-    }
-
-    bool QueueClick(const Notice& notice)
-    {
-        std::lock_guard lock(clickMutex);
-        if (!actionEvent || !accessAllowed || Stopped())
-            return false;
-        clicks.push_back({notice.id, notice.externalId, notice.toastCreated, notice.appId});
-        SetEvent(actionEvent);
-        return true;
-    }
-
-    std::vector<ToastClick> TakeClicks()
-    {
-        std::lock_guard lock(clickMutex);
-        return std::exchange(clicks, {});
-    }
 
     const UINT activatedMsg;
     std::atomic<bool> always;
     std::atomic<bool> accessAllowed{false};
-    HANDLE actionEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-    std::mutex clickMutex;
-    std::vector<ToastClick> clicks;
 };
 
 namespace {
@@ -101,6 +79,7 @@ Notice ToNotice(const wun::UserNotification& un)
     Notice n;
     n.source = L"windows";
     n.externalId = un.Id();
+    n.sourceCreated = un.CreationTime().time_since_epoch().count();
     try {
         auto info = un.AppInfo();
         n.appId = std::wstring(info.AppUserModelId());
@@ -111,7 +90,7 @@ Notice ToNotice(const wun::UserNotification& un)
     if (!n.appId.empty())
         n.action = L"app:" + n.appId;
     if (SupportsToastActivation(n.appId))
-        n.toastCreated = un.CreationTime().time_since_epoch().count();
+        n.toastCreated = n.sourceCreated;
     const bool isAutoPlay = FoldCase(n.appId).find(L"autoplay") != std::wstring::npos;
     try {
         if (auto binding = FindBinding(un.Notification().Visual())) {
@@ -227,16 +206,19 @@ PollOutcome PollOnce(const wunm::UserNotificationListener& listener, Notificatio
             return {};
         // Reading a toast's text parses its XML; only a toast that is new or recent
         // is hashed here because senders update live toasts in place soon after creation.
-        auto old = seen.find(un.Id());
-        const bool recent = clock - un.CreationTime() < std::chrono::minutes(2);
-        if (old != seen.end() && !recent) {
+        const auto old = seen.find(un.Id());
+        const auto created = un.CreationTime();
+        const auto stamp = created.time_since_epoch().count();
+        const bool same = old != seen.end() && old->second.created == stamp;
+        const bool recent = clock - created < std::chrono::minutes(2);
+        if (same && !recent) {
             now[un.Id()] = old->second;
             continue;
         }
         const size_t hash = first && !recent ? 0 : std::hash<std::wstring>{}(TextOf(un));
         SeenToast& entry = now[un.Id()];
-        entry = {hash, old != seen.end() && old->second.posted, old != seen.end() ? old->second.app : L"", old != seen.end() ? old->second.appId : L""};
-        if (first || (old != seen.end() && old->second.hash == hash))
+        entry = {hash, same && old->second.posted, same ? old->second.app : L"", same ? old->second.appId : L"", stamp};
+        if (first || (same && old->second.hash == hash))
             continue;
         Notice n = ToNotice(un);
         if (n.title.empty() && n.body.empty())
@@ -416,15 +398,8 @@ public:
 
     void Run()
     {
-        while (!state_.Stopped()) {
-            for (const auto& click : state_.TakeClicks()) {
-                if (state_.Stopped())
-                    return;
-                const bool activated = access_ == wunm::UserNotificationListenerAccessStatus::Allowed && ActivateToast(dbPath_, click);
-                state_.Signal(state_.activatedMsg, WPARAM(click.cardId), activated ? 1 : 0);
-            }
+        while (!state_.Stopped())
             Step();
-        }
     }
 
     void Step()
@@ -596,9 +571,9 @@ private:
 
     void WaitStep(DWORD waitMs)
     {
-        HANDLE handles[3] = {state_.StopEvent(), state_.actionEvent, watcher_.Event()};
-        const DWORD count = watcher_.Active() && watcher_.Event() ? 3 : 2;
-        if (WaitForMultipleObjects(count, handles, FALSE, waitMs) != WAIT_OBJECT_0 + 2)
+        HANDLE handles[] = {state_.StopEvent(), watcher_.Event()};
+        const DWORD count = watcher_.Active() ? 2 : 1;
+        if (WaitForMultipleObjects(count, handles, FALSE, waitMs) != WAIT_OBJECT_0 + 1)
             return;
         const WatchEvent ev = watcher_.ConsumeChanged();
         const ULONGLONG now = GetTickCount64();
@@ -748,9 +723,12 @@ std::vector<Notice> DiffGoneToasts(const std::map<uint32_t, SeenToast>& seen, co
     std::vector<Notice> out;
     if (first)
         return out;
-    for (const auto& [id, toast] : seen)
-        if (toast.posted && !now.contains(id) && (!notifyAlways || (senderInFront && senderInFront(toast))))
-            out.push_back(Notice{.source = L"windows", .externalId = id, .unread = false});
+    for (const auto& [id, toast] : seen) {
+        const auto current = now.find(id);
+        const bool replaced = current != now.end() && current->second.created != toast.created;
+        if (toast.posted && (current == now.end() || replaced) && (!notifyAlways || (senderInFront && senderInFront(toast))))
+            out.push_back(Notice{.source = L"windows", .appId = toast.appId, .externalId = id, .unread = false, .sourceCreated = toast.created});
+    }
     return out;
 }
 
@@ -778,15 +756,32 @@ void RunNotificationWorker(NotificationListenerState& state)
 NotificationListener::NotificationListener(HWND notify, UINT msg, UINT activatedMsg, bool always)
     : state_(std::make_shared<NotificationListenerState>(notify, msg, activatedMsg, always))
 {
-    if (!state_->actionEvent || !StartNotificationWorker(state_, RunNotificationWorker))
+    if (!StartNotificationWorker(state_, RunNotificationWorker))
         Log(L"listener: could not allocate worker events");
 }
 
 NotificationListener::~NotificationListener() { state_->Stop(); }
 
-bool NotificationListener::Activate(const Notice& notice)
+ToastActivationRequest NotificationListener::Activate(const Notice& notice)
 {
-    return notice.toastCreated && notice.externalId && notice.source == L"windows" && state_->QueueClick(notice);
+    if (!notice.toastCreated || !notice.externalId || !IsWindowsToast(notice) || !state_->accessAllowed)
+        return ToastActivationRequest::Unavailable;
+    const ToastClick click{notice.id, notice.externalId, notice.toastCreated, notice.appId};
+    return StartToastActivation(state_, state_->activatedMsg, click.cardId, [click](const ToastCanContinue& canContinue) {
+        auto result = ToastActivationResult::Rejected;
+        bool apartment = false;
+        try {
+            winrt::init_apartment(winrt::apartment_type::multi_threaded);
+            apartment = true;
+            const std::wstring dir = WpnNotificationsDir();
+            if (!dir.empty() && canContinue())
+                result = ActivateToast(dir + L"\\wpndatabase.db", click, canContinue);
+        } catch (const winrt::hresult_error&) {
+        }
+        if (apartment)
+            winrt::uninit_apartment();
+        return result;
+    });
 }
 
 void NotificationListener::SetAlways(bool on) { state_->always.store(on, std::memory_order_relaxed); }

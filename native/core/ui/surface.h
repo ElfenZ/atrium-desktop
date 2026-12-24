@@ -183,6 +183,7 @@ public:
     std::function<void()> onDismiss;
     std::function<void()> onReady;     // the glass is on screen (or the plain panel stands in)
     std::function<void()> onPresented; // swap chain Present() succeeded for the painted frame
+    std::function<void()> onLost;      // the device failed: the presented frame is gone
 
     // The bar draws the glass layers; development screenshots keep popups capturable.
     static void SetGlassHost(GlassHost* host);

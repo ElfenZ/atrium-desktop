@@ -258,7 +258,7 @@ void Bar::FitAppStrip(LayoutMetrics& m, float scale, int screenW, int maxW, int 
     m.barW = std::max(st.autoWidth ? std::min(contentWidth(n, m.plate, m.gap, more), maxW) : maxW, std::min(contentWidth(0, m.plate, m.gap, more), screenW));
     // Keep the existing task strip and chevron; give resident icons only the remaining room.
     const int room = std::max(0, maxW - contentWidth(n, m.plate, m.gap, more));
-    if (m.showTray && m.edge == BarEdge::Bottom) {
+    if (ShowsResidentTray(m.edge, m.showTray)) {
         m.shownTrayPins = tray::FitTrayPins(pinLimit, room, m.trayPinW, m.rightGap);
         if (st.autoWidth)
             m.barW += m.shownTrayPins * (m.trayPinW + m.rightGap);
@@ -268,8 +268,9 @@ void Bar::FitAppStrip(LayoutMetrics& m, float scale, int screenW, int maxW, int 
 
 void Bar::FitTrayTasks(LayoutMetrics& m, float scale, int screenW, int maxW)
 {
-    const int pinCount = m.showTray && settings_.barEdge == L"bottom" ? int(trayPins_.size()) : 0;
-    const bool enabled = settings_.mergePinnedTrayTasks && m.showTray && settings_.barEdge == L"bottom";
+    const bool residentTray = ShowsResidentTray(m.edge, m.showTray);
+    const int pinCount = residentTray ? int(trayPins_.size()) : 0;
+    const bool enabled = settings_.mergePinnedTrayTasks && residentTray;
     const auto now = GetTickCount64();
 
     // Fit against the same prefix we use for matching: a pin in overflow must not
@@ -364,6 +365,9 @@ Bar::LayoutMetrics Bar::ComputeLayoutMetrics(const RelayoutTarget& target)
     const int screenW = int(wa.Along()) - 2 * m.inset;
     const int displayMaxW = std::max(m.barH * 2, screenW - StretchForMagnify(m.mag, m.plate, m.gap));
     const int maxW = st.autoWidth ? displayMaxW : std::max(m.barH * 2, std::min(Px(st.width, s), displayMaxW));
+    // Pinned or running, an app the second tray shows has its one place there (the pin itself stays).
+    if (removeHeldByTray)
+        removeHeldByTray(items_);
     FitTrayTasks(m, s, screenW, maxW);
     if (m.showTray && target.edge != BarEdge::Bottom)
         m.trayW = m.plate;
@@ -449,6 +453,71 @@ std::vector<tray::TargetKey> Bar::VisibleTrayTargets() const
     for (const auto& entry : visibleTrayPins_)
         targets.push_back(entry.second->Target());
     return targets;
+}
+
+std::vector<BarPaintedBadge> Bar::PaintedBadges() const
+{
+    std::vector<BarPaintedBadge> out;
+    if (!visible_ || tucked_ || slidOut_ || belowTray_)
+        return out;
+    for (const SceneItem& item : scene_.items)
+        if (item.badge > 0)
+            out.push_back({item.badge, item.key, nullptr, {}});
+    for (const SceneItem& item : scene_.extras) {
+        const auto pin = visibleTrayPins_.find(item.key);
+        if (item.badge <= 0 || pin == visibleTrayPins_.end())
+            continue;
+        BarPaintedBadge badge{item.badge, {}, pin->second, {}};
+        for (const auto& [task, entry] : visibleTrayTaskEntries_) {
+            if (entry != item.key)
+                continue;
+            const auto own = std::ranges::find(allItems_, task, &TaskItem::key);
+            badge.merged.emplace_back(task, own == allItems_.end() || !settings_.barBadges ? 0 : own->badge);
+        }
+        out.push_back(std::move(badge));
+    }
+    return out;
+}
+
+std::optional<BarTrayDrop> Bar::TrayDropAt(POINT screen) const
+{
+    const RECT glass = BarRect();
+    if (!visible_ || tucked_ || slidOut_ || !PtInRect(&glass, screen))
+        return std::nullopt;
+    const RECT chevron = TrayEntryRect();
+    if (IsRectEmpty(&chevron))
+        return std::nullopt; // this taskbar shows no tray
+    const LONG half = std::max(1, Px(1.5, scale_)), inset = Px(6, scale_);
+    if (PtInRect(&chevron, screen)) {
+        BarTrayDrop drop;
+        drop.chevron = true;
+        drop.line = {chevron.left + inset, chevron.bottom - 2 * half, chevron.right - inset, chevron.bottom};
+        return drop;
+    }
+    if (edge_ != BarEdge::Bottom) {
+        BarTrayDrop drop;
+        drop.sideBar = true;
+        return drop;
+    }
+    // The resident icons stand before the chevron; one more slot before them takes a first or a leading icon.
+    std::vector<std::pair<RECT, std::shared_ptr<const TrayIcon>>> pins;
+    for (const auto& [key, icon] : visibleTrayPins_)
+        pins.emplace_back(EntryRect(key), icon);
+    std::ranges::sort(pins, {}, [](const auto& pin) { return pin.first.left; });
+    const LONG slot = pins.empty() ? chevron.right - chevron.left : pins.front().first.right - pins.front().first.left;
+    const LONG start = (pins.empty() ? chevron.left : pins.front().first.left) - slot;
+    if (screen.x < start || screen.x > chevron.left)
+        return std::nullopt;
+    BarTrayDrop drop;
+    LONG at = pins.empty() ? chevron.left : pins.back().first.right;
+    for (const auto& [rect, icon] : pins)
+        if (screen.x < (rect.left + rect.right) / 2) {
+            drop.before = icon;
+            at = rect.left;
+            break;
+        }
+    drop.line = {at - half, chevron.top + inset, at + half, chevron.bottom - inset};
+    return drop;
 }
 
 void Bar::ResolveTaskIcon(const TaskItem& t, int iconPx, std::map<std::wstring, CachedIcon>& keep, SceneItem& it)

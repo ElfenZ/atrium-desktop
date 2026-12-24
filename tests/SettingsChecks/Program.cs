@@ -567,6 +567,27 @@ Require(new PinnedApp("Explorer", "", "", "Microsoft.Windows.Explorer").AllowsMu
     var reopened = BarSettings.FromJson(traySettings.ToJson(), new());
     Require(reopened.SameAs(traySettings), "Tray pin GUID and order must survive reopening, independently of the menu bar's apps.");
     Require(reopened.MergePinnedTrayTasks, "Older settings must merge pinned tray tasks by default.");
+    Require(reopened.SecondTray && reopened.SecondTrayPins.Count == 0 && reopened.TrayHiddenOrder.Count == 0,
+        "Legacy settings must retain the resident order without opening the second tray or sorting the hidden pane.");
+    var organized = traySettings.Clone();
+    organized.TrayHiddenOrder = [other, manual];
+    organized.SecondTrayPins = [registered];
+    organized.SecondTray = false;
+    organized.SecondTrayVertical = true;
+    organized.SecondTrayDisplay = "external";
+    organized.SecondTrayX = 920;
+    organized.SecondTrayY = 45;
+    organized.Materials[(int)MaterialSurface.SecondTray] = organized.GlobalMaterial with { Transparency = 0.2 };
+    Require(BarSettings.FromJson(organized.ToJson(), new()).SameAs(organized), "Tray order, placement, and independent material must survive reopening.");
+    var organizedClone = organized.Clone();
+    organizedClone.TrayHiddenOrder.Reverse();
+    organizedClone.SecondTrayPins.Clear();
+    Require(!organizedClone.SameAs(organized) && organized.TrayHiddenOrder[0] == other && organized.SecondTrayPins.Count == 1,
+        "Reordering a draft must make it dirty without moving the saved entries.");
+    var oversized = traySettings.Clone();
+    oversized.SecondTrayPins = [.. Enumerable.Range(0, BarSettings.MaxTrayPins + 1).Select(i => manual with { Path = $@"C:\tray{i}.exe" })];
+    Require(BarSettings.FromJson(oversized.ToJson(), new()).SecondTrayPins.SequenceEqual(oversized.SecondTrayPins),
+        "Loading a file must not silently discard offline ordering records beyond the editing capacity.");
     var unmerged = BarSettings.FromJson(JsonNode.Parse("{\"mergePinnedTrayTasks\":false}")!.AsObject(), traySettings);
     Require(!unmerged.MergePinnedTrayTasks && !unmerged.SameAs(traySettings) && BarSettings.FromJson(unmerged.ToJson(), new()).SameAs(unmerged),
         "Disabling tray task merging must mark the settings dirty and survive reopening.");
@@ -650,7 +671,7 @@ foreach (var (k, node) in schemaKeys)
         "language" => "en",
         "stringArray" => new JsonArray("a.exe"),
         "displays" => JsonNode.Parse("""[{"id":"external","taskbar":true,"barEdge":"left","widgetsOnRight":true}]"""),
-        "pins" => new JsonArray(new JsonObject { ["name"] = "App", ["path"] = @"C:\app.exe", ["args"] = "--x", ["aumid"] = "", ["multipleWindows"] = true }),
+        "pins" or "trayPins" => new JsonArray(new JsonObject { ["name"] = "App", ["path"] = @"C:\app.exe", ["args"] = "--x", ["aumid"] = "", ["multipleWindows"] = true }),
         "material" => JsonNode.Parse("""
             {"preset":"frosted","transparency":0.8,"blur":1,"refraction":6,"edge":10,"dispersion":0.04,"highlight":0.45,"shadow":0.3,"tint":"#F5F5FA"}
             """),
@@ -725,6 +746,7 @@ foreach (var (k, node) in schemaKeys)
             Add("limit", new JsonArray(Enumerable.Range(0, 33).Select(i => new JsonObject { ["id"] = $"screen-{i}" }).ToArray()));
             break;
         case "pins":
+        case "trayPins":
             Add("empty", new JsonArray());
             var over65 = new JsonArray();
             for (int i = 0; i < 65; i++) { over65.Add(new JsonObject { ["name"] = $"P{i}", ["path"] = $@"C:\p{i}.exe" }); }
@@ -733,7 +755,7 @@ foreach (var (k, node) in schemaKeys)
             Add("multi", new JsonArray(new JsonObject { ["name"] = "A", ["path"] = @"C:\a.exe", ["multipleWindows"] = true },
                 new JsonObject { ["name"] = "B", ["path"] = @"C:\b.exe", ["multipleWindows"] = false },
                 new JsonObject { ["name"] = "C", ["path"] = @"C:\c.exe" }));
-            if (k == "trayPins")
+            if (s["type"]!.GetValue<string>() == "trayPins")
             {
                 Add("guid", JsonNode.Parse("""
                     [{"path":"good.exe","trayGuid":"{6da68f06-00f1-4e6e-8158-7f1ffd4f9db9}"},
@@ -847,6 +869,10 @@ static void AssertSchemaCompliance(string label, JsonObject cs, JsonObject schem
             "pins" => (!hasKey || val is null)
                 ? s["optional"]?.GetValue<bool>() == true
                 : val is JsonArray pa && pa.Count <= (s["maxCount"]?.GetValue<int>() ?? 64),
+            // Tray capacity limits updates; loading settings preserves every offline slot.
+            "trayPins" => hasKey && val is JsonArray tray && tray.All(p => p is JsonObject app &&
+                (app["trayGuid"] == null || app["trayGuid"]!.GetValue<string>() is string guid &&
+                    Guid.TryParseExact(guid, "B", out var parsed) && parsed != Guid.Empty && parsed.ToString("B") == guid)),
             "material" => hasKey && (val is null || val is JsonObject mo && MaterialCompliant(mo, schemaKeys)),
             _ => throw new InvalidOperationException($"Unknown schema type {type} for {k}")
         };
@@ -914,8 +940,8 @@ Require(App.PageFromArgs(["--page", "monitor"]) == App.MonitorCapsuleLink &&
 var mainXaml = System.Xml.Linq.XDocument.Load(Path.Combine(repoRoot!, "settings", "Atrium.Settings", "MainWindow.xaml"));
 var materialTabs = mainXaml.Descendants().Where(item => item.Name.LocalName == "RadioButton" &&
     (string?)item.Attribute("GroupName") == "materialtarget").Select(item => (string?)item.Attribute("Tag"));
-Require(materialTabs.SequenceEqual(["Global", "Taskbar", "Start", "Launchpad", "Spotlight", "Widgets"]) &&
-        materialTabs.SequenceEqual(Enum.GetNames<MaterialSurface>()), "The material page must expose exactly the six supported targets in order.");
+Require(materialTabs.SequenceEqual(["Global", "Taskbar", "Start", "Launchpad", "Spotlight", "Widgets", "SecondTray"]) &&
+        materialTabs.SequenceEqual(Enum.GetNames<MaterialSurface>()), "The material page must expose all seven supported targets in order.");
 Require(!mainXaml.Descendants().Where(item => item.Name.LocalName == "ListViewItem").Any(item =>
     (string?)item.Attribute("Tag") == App.MonitorCapsuleLink.ToString(CultureInfo.InvariantCulture) ||
     item.DescendantsAndSelf().Any(element => element.Attributes().Any(attribute =>
@@ -1540,6 +1566,90 @@ finally
         var pinH = Pin("H", @"C:\Apps\h.exe");
         var pinM = Pin("M", @"C:\Apps\m.exe");
         var pinT = Pin("T", @"C:\Apps\t.exe");
+
+        // A desktop move and a settings move must survive every session rebase path and saving the result.
+        {
+            var trayBaseline = new BarSettings { TrayHiddenOrder = [pinA, pinB, pinC] };
+            var desktop = new BarSettings { TrayPins = [pinB], TrayHiddenOrder = [pinA, pinC] };
+            var draft = new BarSettings { SecondTrayPins = [pinA], TrayHiddenOrder = [pinB, pinC] };
+            foreach (string mode in new[] { "external", "conflict", "reconnect", "initial" })
+            {
+                var s = new SettingsSession();
+                if (mode == "initial")
+                {
+                    s.ApplyInitialState(desktop, desktop, "i2", 2, trayBaseline, draft);
+                }
+                else
+                {
+                    s.ApplyInitialState(trayBaseline, draft, "i1", 1);
+                    if (mode == "external") s.ApplyExternalChange(desktop, 2);
+                    else if (mode == "conflict") s.ApplyConflict(desktop, 2, "i1");
+                    else s.ApplyReconnectSnapshot(desktop, desktop, "i2", 2, s.DraftVersion);
+                }
+                Require(s.HasUnsavedChanges && s.Draft.TrayPins.SequenceEqual([pinB]) && s.Draft.SecondTrayPins.SequenceEqual([pinA]) &&
+                        s.Draft.TrayHiddenOrder.SequenceEqual([pinC]), $"Rebase ({mode}) must preserve both moves without repeating them in hidden order.");
+                string trayPath = Path.Combine(sessionTemp, "tray-rebase-" + mode + ".json");
+                SettingsPersistence.WriteSettings(trayPath, desktop);
+                SettingsPersistence.WriteSettings(trayPath, s.Draft);
+                Require(SettingsPersistence.ReadSettings(trayPath).SameAs(s.Draft), $"Both tray moves must survive save and reopening ({mode}).");
+            }
+        }
+
+        // A GUID upgrade is the same entry when proven unique; conflicting moves of that entry prefer the draft.
+        {
+            var identified = pinA with { TrayGuid = "{aaaaaaaa-0000-0000-0000-000000000001}" };
+            var otherRegistration = pinA with { TrayGuid = "{aaaaaaaa-0000-0000-0000-000000000002}" };
+            var s = new SettingsSession();
+            s.ApplyInitialState(new BarSettings { TrayHiddenOrder = [pinA, pinB] },
+                new BarSettings { SecondTrayPins = [identified], TrayHiddenOrder = [pinB] }, "i1", 1);
+            s.ApplyConflict(new BarSettings { TrayPins = [pinA, pinB] }, 2, "i1");
+            Require(s.Draft.TrayPins.SequenceEqual([pinB]) && s.Draft.SecondTrayPins.SequenceEqual([identified]) && s.Draft.TrayHiddenOrder.Count == 0,
+                "Concurrent moves of one stable identity must produce one draft-owned slot, not a GUID plus a legacy duplicate.");
+
+            s = new SettingsSession();
+            s.ApplyInitialState(new BarSettings { TrayHiddenOrder = [identified, otherRegistration] },
+                new BarSettings { TrayHiddenOrder = [otherRegistration], SecondTrayPins = [identified] }, "i1", 1);
+            s.ApplyExternalChange(new BarSettings { TrayHiddenOrder = [identified], TrayPins = [otherRegistration] }, 2);
+            Require(s.Draft.TrayPins.SequenceEqual([otherRegistration]) && s.Draft.SecondTrayPins.SequenceEqual([identified]),
+                "Different registration GUIDs of the same executable must keep their independent moves.");
+        }
+
+        // Offline ordering participates in the merge without replacing the desktop's unrelated reorder or an added slot.
+        {
+            var s = new SettingsSession();
+            s.ApplyInitialState(new BarSettings { TrayHiddenOrder = [pinA, pinB, pinC, pinH] },
+                new BarSettings { TrayHiddenOrder = [pinB, pinA, pinC, pinH] }, "i1", 1);
+            s.ApplyExternalChange(new BarSettings { TrayHiddenOrder = [pinA, pinB, pinH, pinC, pinT] }, 2);
+            Require(s.Draft.TrayHiddenOrder.SequenceEqual([pinB, pinA, pinH, pinC, pinT]),
+                "Independent reorders and an external tail addition must survive together, including offline entries.");
+        }
+
+        // Each side can take the last available slot; their union stays editable but cannot silently overwrite the saved file.
+        foreach (var region in new Func<BarSettings, List<PinnedApp>>[] { s => s.TrayPins, s => s.SecondTrayPins })
+        {
+            var fullBase = new BarSettings { TrayHiddenOrder = [pinA, pinB] };
+            region(fullBase).AddRange(Enumerable.Range(1, BarSettings.MaxTrayPins - 1).Select(i => Pin($"Offline {i}", $@"C:\Offline\{i}.exe")));
+            var desktop = fullBase.Clone();
+            desktop.TrayHiddenOrder.Remove(pinB);
+            region(desktop).Add(pinB);
+            var draft = fullBase.Clone();
+            draft.TrayHiddenOrder.Remove(pinA);
+            region(draft).Add(pinA);
+            var s = new SettingsSession();
+            s.ApplyInitialState(fullBase, draft, "i1", 1);
+            s.ApplyConflict(desktop, 2, "i1");
+            Require(region(s.Draft).SequenceEqual(region(fullBase).Concat([pinB, pinA])) && s.Draft.ExceedsTrayCapacityComparedWith(s.Saved),
+                "Each visible region must retain both moves in the draft and report the overflow, counting offline slots.");
+            string trayPath = Path.Combine(sessionTemp, $"tray-full-{(desktop.TrayPins.Count > 0 ? "resident" : "second")}.json");
+            SettingsPersistence.WriteSettings(trayPath, desktop);
+            bool rejected = false;
+            try { SettingsPersistence.WriteSettings(trayPath, s.Draft); }
+            catch (IOException error) when (error.Message == "tray zone capacity exceeded") { rejected = true; }
+            Require(rejected && SettingsPersistence.ReadSettings(trayPath).SameAs(desktop), "Offline save must reject overflow without changing the file.");
+            region(s.Draft).Remove(pinA);
+            s.Draft.TrayHiddenOrder.Add(pinA);
+            Require(!s.Draft.ExceedsTrayCapacityComparedWith(s.Saved), "Moving the excess icon out must resolve the overflow.");
+        }
 
         // Reorder + tail pin in both ApplyConflict and ApplyExternalChange: [A,B] + draft=[B,A] + target=[A,B,C] -> [B,A,C]
         foreach (bool viaExternal in new[] { false, true })

@@ -1,7 +1,10 @@
 #include "shell/desktop_shelf.h"
 #include "ui/desktop_widgets.h"
 #include "settings.h"
+#include "ui/display_setup.h"
+#include "render/ui_font.h"
 #include "ui/now_playing_card.h"
+#include "ui/second_tray.h"
 #include "ui/widget_faces.h"
 
 #include <gtest/gtest.h>
@@ -270,6 +273,45 @@ TEST(WidgetMultiDisplayTest, LegacyJsonWithoutDisplayMapsToDesktopDisplay)
     EXPECT_EQ(data.widgets[1].display, L"disp-main");
     EXPECT_EQ(data.widgets[1].content.text, L"hello");
     EXPECT_EQ(data.seededDisplays, (std::vector<std::wstring>{L"disp-main"}));
+}
+
+TEST(WidgetMultiDisplayTest, MigratedAllModeSeedsFromTheSavedDesktopDisplay)
+{
+    const std::vector<DisplayInfo> connected{{.id = L"main", .primary = true}, {.id = L"original"}, {.id = L"new"}};
+    Settings legacy;
+    ASSERT_TRUE(Settings::FromJson(LR"({"widgetDisplayMode":"all","desktopDisplay":"original"})", Settings{}, legacy));
+    ConvertDisplaySettings(legacy, connected);
+    ASSERT_TRUE(legacy.displays);
+    Settings restored;
+    ASSERT_TRUE(Settings::FromJson(legacy.ToJson(), Settings{}, restored));
+    ASSERT_TRUE(restored.displays);
+    for (const auto& d : connected)
+        EXPECT_TRUE(ConnectedView(restored, d, connected).widgets);
+    const auto source = WidgetLayoutDisplayId(restored, connected);
+    ASSERT_EQ(source, L"original");
+
+    WidgetLayoutData layout;
+    ASSERT_TRUE(ParseWidgetLayoutJson(LR"({"widgets":[{"kind":"notes","size":"small","text":"keep me","x":136.5,"y":82}]})", source, layout));
+    ASSERT_EQ(layout.widgets.size(), 1u);
+    EXPECT_EQ(layout.widgets.front().display, L"original");
+    // Main was intentionally empty; the newly connected screen gets the original layout.
+    layout.seededDisplays.push_back(L"main");
+    const std::vector<WidgetDisplay> displays{MakeWidgetDisplay(L"main", 0, 0, 1920, 1080, true), MakeWidgetDisplay(L"original", 1920, 0, 1920, 1080),
+                                              MakeWidgetDisplay(L"new", 3840, 0, 1920, 1080)};
+    ASSERT_TRUE(SeedMissingWidgetDisplays(layout.widgets, layout.seededDisplays, displays, source, true));
+    ASSERT_EQ(layout.widgets.size(), 2u);
+    auto& copy = layout.widgets.back();
+    EXPECT_EQ(copy.display, L"new");
+    EXPECT_EQ(copy.content.text, L"keep me");
+    ASSERT_TRUE(copy.offset);
+    EXPECT_DOUBLE_EQ(copy.offset->x, 136.5);
+    EXPECT_DOUBLE_EQ(copy.offset->y, 82);
+    copy.content.text = L"edited on new";
+    EXPECT_FALSE(SeedMissingWidgetDisplays(layout.widgets, layout.seededDisplays, displays, source, true));
+    EXPECT_EQ(layout.widgets.back().content.text, L"edited on new");
+    EXPECT_EQ(layout.widgets.front().content.text, L"keep me");
+    EXPECT_EQ(WidgetLayoutDisplayId(restored, {connected[0], connected[2]}), L"main");
+    EXPECT_EQ(WidgetLayoutDisplayId(Settings{}, connected), L"main");
 }
 
 TEST(WidgetMultiDisplayTest, SeedingCopiesContentsOnceAndCompactsToSmallerGrid)
@@ -722,4 +764,119 @@ TEST(WidgetFreePlacementTest, HandlesOneHundredObstaclesInTheUnobstructedPreview
     const auto result = PlaceWidgetRect({0, 0, 2400, 2200}, wanted, obstacles, 1.f, false);
     ASSERT_TRUE(result);
     EXPECT_TRUE(EqualRect(&wanted, &*result));
+}
+
+TEST(SecondTrayLayoutTest, RowsAndColumnsShareCellsAndShrinkToFitAShortScreen)
+{
+    const auto row = LayoutSecondTray(3, false, 1000);
+    const auto column = LayoutSecondTray(3, true, 1000);
+    ASSERT_EQ(row.cells.size(), 3u);
+    EXPECT_FLOAT_EQ(row.size.width, column.size.height);
+    EXPECT_FLOAT_EQ(row.size.height, column.size.width);
+    EXPECT_FLOAT_EQ(row.cells[1].left, row.cells[0].right);
+    EXPECT_FLOAT_EQ(column.cells[1].top, column.cells[0].bottom);
+    EXPECT_GT(row.cells[0].left, 0) << "glass is left around the icons to move the window by";
+    EXPECT_GT(row.cells[0].top, 0);
+
+    const auto crowded = LayoutSecondTray(16, true, 500);
+    EXPECT_LE(crowded.size.height, 500);
+    EXPECT_GE(crowded.cells[0].bottom - crowded.cells[0].top, kSecondTrayMinCell);
+    EXPECT_TRUE(LayoutSecondTray(0, false, 1000).cells.empty());
+}
+
+TEST(SecondTrayLayoutTest, SavedPlaceSurvivesAnotherResolutionAndStaysInTheWorkArea)
+{
+    const RECT left{-2560, -200, 0, 1240}; // a display left of the main one
+    const RECT placed = PlaceSecondTray(left, 200, 60, 500, 1000, 8);
+    EXPECT_GE(placed.left, left.left + 8);
+    EXPECT_EQ(placed.bottom, left.bottom - 8);
+    const POINT share = SecondTrayShare(left, placed, 8);
+    EXPECT_NEAR(share.x, 500, 1);
+    EXPECT_EQ(share.y, 1000);
+
+    const RECT laptop{0, 0, 1280, 672};
+    const RECT moved = PlaceSecondTray(laptop, 200, 60, share.x, share.y, 8);
+    EXPECT_EQ(moved.bottom, 664) << "kept at the bottom edge on a smaller screen";
+    EXPECT_NEAR((moved.left + moved.right) / 2.0, 640.0, 2.0);
+
+    const RECT tiny = PlaceSecondTray(RECT{0, 0, 100, 100}, 400, 60, 1000, 1000, 8);
+    EXPECT_EQ(tiny.left, 8) << "wider than the screen: its start stays visible";
+}
+
+TEST(SecondTrayLayoutTest, InsertionFollowsTheRowOrColumn)
+{
+    const auto row = LayoutSecondTray(3, false, 1000);
+    const auto column = LayoutSecondTray(3, true, 1000);
+    const auto middle = [](const D2D1_RECT_F& r) { return D2D1::Point2F((r.left + r.right) / 2, (r.top + r.bottom) / 2); };
+    for (const auto* layout : {&row, &column}) {
+        const bool vertical = layout == &column;
+        EXPECT_EQ(TrayInsertionIndex(layout->cells, vertical, D2D1::Point2F(0, 0)), 0u);
+        auto at = middle(layout->cells[1]);
+        (vertical ? at.y : at.x) += 1;
+        EXPECT_EQ(TrayInsertionIndex(layout->cells, vertical, at), 2u);
+        EXPECT_EQ(TrayInsertionIndex(layout->cells, vertical, D2D1::Point2F(900, 900)), 3u);
+    }
+}
+
+TEST(SecondTrayLayoutTest, HiddenPanelListsSavedOrderWithoutTheSecondTraysIcons)
+{
+    std::vector<TrayIcon> icons(5);
+    const wchar_t* names[]{L"resident", L"b", L"second", L"c", L"d"};
+    for (size_t i = 0; i < icons.size(); ++i)
+        icons[i].exe = names[i];
+    const std::vector<const TrayIcon*> hidden{&icons[4], &icons[1], &icons[3]}, second{&icons[2]};
+    std::vector<std::wstring> listed;
+    for (const auto& icon : ArrangeTrayPanel(icons, hidden, second))
+        listed.push_back(icon.exe);
+    EXPECT_EQ(listed, (std::vector<std::wstring>{L"resident", L"d", L"b", L"c"}))
+        << "hidden icons take their saved order; a resident one keeps its place, the second tray's are not listed";
+}
+
+TEST(SecondTrayLayoutTest, OneNumberOnAnIconVouchesThroughOneSourceOnly)
+{
+    // Two tasks each counting one notice, merged into an icon that paints "1": only one is shown.
+    EXPECT_EQ(WinningBadgeSource(1, {{1, true}, {1, true}}), size_t(0));
+    // The tray's own 1 stands for no notice (a flash): a tied task that does may vouch, once.
+    EXPECT_EQ(WinningBadgeSource(1, {{1, false}, {1, true}, {1, true}}), size_t(1));
+    // A smaller count is not what is painted, whatever it could prove.
+    EXPECT_EQ(WinningBadgeSource(3, {{1, true}, {3, true}}), size_t(1));
+    EXPECT_FALSE(WinningBadgeSource(3, {{1, true}, {3, false}}));
+    EXPECT_FALSE(WinningBadgeSource(0, {{0, true}}));
+}
+
+TEST(SecondTrayLayoutTest, ShrunkCellsGiveTheNumberItsOwnRoom)
+{
+    winrt::com_ptr<IDWriteFactory> dw;
+    ASSERT_TRUE(SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(dw.put()))));
+    const float widest = MeasureUiText(dw.get(), L"99+", design::kTypeCaption, DWRITE_FONT_WEIGHT_SEMI_BOLD) + 2 * design::kControlBadgePadX;
+    ASSERT_LE(widest, kSecondTrayBadgeMaxW) << "the room is reserved for the widest number";
+
+    for (const bool vertical : {false, true}) {
+        const auto layout = LayoutSecondTray(16, vertical, 420);
+        ASSERT_TRUE(layout.compact);
+        for (size_t i = 0; i < layout.cells.size(); ++i) {
+            const auto &cell = layout.cells[i], &icon = layout.icons[i];
+            EXPECT_FLOAT_EQ(icon.right - icon.left, kSecondTrayIcon) << "the icon is not shrunk";
+            for (const float width : {design::kControlBadgeHeight, widest}) {
+                const auto badge = SecondTrayBadgeRect(layout, i, vertical, width);
+                EXPECT_GE(badge.left, cell.left) << "inside its own cell, so no neighbour is covered";
+                EXPECT_LE(badge.right, cell.right);
+                EXPECT_GE(badge.top, cell.top);
+                EXPECT_LE(badge.bottom, cell.bottom);
+                const float across = std::max(0.f, std::min(badge.right, icon.right) - std::max(badge.left, icon.left));
+                const float down = std::max(0.f, std::min(badge.bottom, icon.bottom) - std::max(badge.top, icon.top));
+                EXPECT_LE(std::min(across, down), kSecondTrayBadgeOverlap) << "only the icon's edge is covered";
+                EXPECT_LE(across * down, 0.2f * kSecondTrayIcon * kSecondTrayIcon);
+            }
+            if (i) {
+                const auto& previous = layout.cells[i - 1];
+                EXPECT_LE(vertical ? previous.bottom : previous.right, vertical ? cell.top : cell.left);
+                const auto before = SecondTrayBadgeRect(layout, i - 1, vertical, widest), badge = SecondTrayBadgeRect(layout, i, vertical, widest);
+                EXPECT_GE(vertical ? badge.top - before.bottom : badge.left - before.right, 2.f) << "neighbouring numbers read apart";
+            }
+        }
+        EXPECT_GE(layout.size.width, layout.cells.back().right);
+        EXPECT_GE(layout.size.height, layout.cells.back().bottom);
+    }
+    EXPECT_FALSE(LayoutSecondTray(4, true, 1000).compact) << "full-size cells keep the badge on the corner";
 }

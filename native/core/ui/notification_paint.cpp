@@ -10,12 +10,15 @@
 #include "ui/notification_layout.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <span>
 
 namespace atrium {
 namespace {
 
-constexpr float kW = 384, kHText = 112, kHIcon = 88, kGap = design::kPopupGap, kPeek = design::kSpaceS, kPill = design::kRowM;
+constexpr float kGap = design::kPopupGap, kPeek = design::kSpaceS, kPill = design::kRowM;
+constexpr float kBodySize = 14; // two lines of the message
 constexpr double kMakeRoomMs = 170; // a corner card waits this long for the others to move aside
 constexpr double kRippleMs = 520;
 // The stack under the wheel: a notch pushes it this fast (cards per second);
@@ -120,9 +123,9 @@ std::vector<size_t> StackDrawOrder(size_t count, bool stack, float stackPos)
 
 } // namespace
 
-float Notifications::CardWidth() const { return kW; }
+float Notifications::CardWidth() const { return compact_ ? notification::kCompactWidth : notification::kDetailWidth; }
 
-float Notifications::CardHeight() const { return showIcon_ ? kHIcon : kHText; }
+float Notifications::CardHeight() const { return compact_ ? notification::kCompactHeight : notification::kDetailHeight; }
 
 float Notifications::CardRadius() const { return std::min(radius_, CardHeight() / 2); }
 
@@ -183,7 +186,7 @@ void Notifications::LayoutCorner(Mode mode, View& v, size_t shownCount)
     auto layout = measure();
     RECT shortcut{};
     POINT origin{};
-    if (mode == Mode::Center && openedFromBell_ && LiveCount(mode, shownCount) && bellRect && barRect) {
+    if (mode == Mode::Center && openedFromBell_ && LiveCount(mode) && bellRect && barRect) {
         const RECT bell = bellRect(), bar = barRect();
         MONITORINFO mi{sizeof(mi)};
         if (!IsRectEmpty(&bell) && !IsRectEmpty(&bar) && GetMonitorInfoW(MonitorFromRect(&bar, MONITOR_DEFAULTTONEAREST), &mi)) {
@@ -355,62 +358,55 @@ void Notifications::ShiftStack(Mode mode, size_t index, int by)
 
 namespace {
 
-D2D1_RECT_F PaintCardIconContent(Canvas& c, const Theme& t, const Notice& n, D2D1_RECT_F r, const std::wstring& when, bool hideBody)
+// The card's face, in either size; returns where its close button goes. `when` runs from the
+// fullest time text to the bare age: what the heading leaves room for is used.
+D2D1_RECT_F PaintCardContent(Canvas& c, const Theme& t, const Notice& n, D2D1_RECT_F r, std::span<const std::wstring> when, bool showIcon, bool compact,
+                             bool identity)
 {
     const float x = r.left, y = r.top, w = r.right - r.left, h = r.bottom - r.top;
-    // True macOS banner (384 x 86): 36 DIP rounded app icon vertically centred alongside Title + Body.
-    constexpr float kIconSize = 36.f, kIconLeft = 16.f, kIconGap = 12.f;
-    const float iy = y + (h - kIconSize) / 2.f;
-    const D2D1_RECT_F iconRect = D2D1::RectF(x + kIconLeft, iy, x + kIconLeft + kIconSize, iy + kIconSize);
-    if (!n.icon.Empty()) {
-        c.Image(L"notice-icon|" + std::to_wstring(n.id), n.icon, iconRect);
-    } else {
-        kit::IconPlaceholder(c, t, iconRect, Icon::Bell);
+    const float tx = x + (showIcon ? notification::kCardTextLeft : notification::kCardPlainLeft);
+    if (showIcon) {
+        const float left = x + notification::kCardIconLeft, top = y + (h - notification::kCardIconSize) / 2;
+        const D2D1_RECT_F icon = D2D1::RectF(left, top, left + notification::kCardIconSize, top + notification::kCardIconSize);
+        if (!n.icon.Empty())
+            c.Image(L"notice-icon|" + std::to_wstring(n.id), n.icon, icon);
+        else
+            kit::IconPlaceholder(c, t, icon, Icon::Bell);
     }
-    const float tx = x + kIconLeft + kIconSize + kIconGap;
-    const float ty = y + 14.f;
-    if (n.unread)
-        kit::BadgeDotAt(c, t, D2D1::Point2F(tx + 3.f, ty + 10.f), kit::BadgeTone::Accent);
-    const float titleX = tx + (n.unread ? 11.f : 0.f);
-    const float timeLeft = x + w - 156.f;
-    const std::wstring heading = !n.title.empty() ? n.title : (!n.app.empty() ? n.app : std::wstring(L"Atrium"));
-    c.Text(heading, D2D1::RectF(titleX, ty, timeLeft - 6.f, ty + 20.f), design::kTypeBody, t.text, DWRITE_FONT_WEIGHT_SEMI_BOLD);
-    c.Text(when, D2D1::RectF(timeLeft, ty + 2.f, x + w - 42.f, ty + 18.f), design::kTypeFootnote, t.faint, DWRITE_FONT_WEIGHT_NORMAL, 2);
-    const std::wstring body = hideBody ? Tr(L"Content hidden") : n.body;
-    c.Text(body, D2D1::RectF(tx, ty + 23.f, x + w - 18.f, ty + 23.f + 36.f), design::kTypeBody, hideBody ? t.faint : t.subtext, DWRITE_FONT_WEIGHT_NORMAL, 0,
-           true);
-    return D2D1::RectF(x + w - 12.f - design::kControlIconButtonSmall, y + 10.f, x + w - 12.f, y + 10.f + design::kControlIconButtonSmall);
-}
-
-D2D1_RECT_F PaintCardTextContent(Canvas& c, const Theme& t, const Notice& n, D2D1_RECT_F r, const std::wstring& when, bool hideBody)
-{
-    const float x = r.left, y = r.top, w = r.right - r.left;
-    const float tx = x + 20.f, ty = y + 16.f;
-    if (n.unread)
-        kit::BadgeDotAt(c, t, D2D1::Point2F(tx + 3.f, ty + 8.f), kit::BadgeTone::Accent);
-    const float nameX = tx + (n.unread ? 12 : 0);
-    std::wstring app = n.app.empty() ? L"Atrium" : n.app;
-    if (n.count > 1)
-        app = TrFormat(L"%s  \u00B7  %d messages", app.c_str(), n.count);
-    c.Text(app, D2D1::RectF(nameX, ty, x + w - 170, ty + 16), design::kTypeFootnote, t.subtext, DWRITE_FONT_WEIGHT_SEMI_BOLD);
-    c.Text(when, D2D1::RectF(x + w - 170, ty, x + w - 50, ty + 16), design::kTypeFootnote, t.faint, DWRITE_FONT_WEIGHT_NORMAL, 2);
-    c.Text(n.title, D2D1::RectF(tx, ty + 22, x + w - 20, ty + 42), design::kTypeBody, t.text, DWRITE_FONT_WEIGHT_SEMI_BOLD);
-    const std::wstring body = hideBody ? Tr(L"Content hidden") : n.body;
-    c.Text(body, D2D1::RectF(tx, ty + 46, x + w - 20, ty + 46 + 36), design::kTypeBody, hideBody ? t.faint : t.subtext, DWRITE_FONT_WEIGHT_NORMAL, 0, true);
-    return D2D1::RectF(x + w - 16.f - design::kControlIconButtonSmall, y + 12.f, x + w - 16.f, y + 12.f + design::kControlIconButtonSmall);
+    // The first line: centred in the one-line card, at the top of the detailed one.
+    const float top = compact ? y + (h - design::kTypeHeadlineLine) / 2 : y + 12, bottom = top + design::kTypeHeadlineLine;
+    if (n.unread) // beside the icon, so read and unread text starts alike
+        kit::BadgeDotAt(c, t, D2D1::Point2F(x + (showIcon ? 7.f : 8.f), (top + bottom) / 2), kit::BadgeTone::Accent);
+    const std::wstring heading = compact ? notification::CompactLabel(n, identity) : notification::CardHeading(n, showIcon);
+    const float timeRight = x + w - notification::kCardTimeRight;
+    const float room = timeRight - tx - design::kSpaceS - c.TextWidth(heading, design::kTypeHeadline, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+    size_t pick = 0;
+    while (pick + 1 < when.size() && c.TextWidth(when[pick], design::kTypeBody) > room)
+        ++pick;
+    float timeWidth = std::ceil(c.TextWidth(when[pick], design::kTypeBody)) + 1;
+    if (pick + 1 == when.size()) // the bare age stays whole; the heading gives way to it
+        timeWidth = std::min(timeWidth, (timeRight - tx) / 2);
+    const float timeLeft = timeRight - timeWidth;
+    c.Text(heading, D2D1::RectF(tx, top, timeLeft - design::kSpaceS, bottom), design::kTypeHeadline, t.text, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+    c.Text(when[pick], D2D1::RectF(timeLeft, top, timeRight, bottom), design::kTypeBody, t.faint, DWRITE_FONT_WEIGHT_NORMAL, 2);
+    if (!compact)
+        c.Text(n.body, D2D1::RectF(tx, y + 36, x + w - 14, y + 36 + 38), kBodySize, t.subtext, DWRITE_FONT_WEIGHT_NORMAL, 0, true); // two lines
+    constexpr float kClose = design::kControlIconButtonSmall;
+    const float closeTop = (top + bottom - kClose) / 2;
+    return D2D1::RectF(x + w - 12 - kClose, closeTop, x + w - 12, closeTop + kClose);
 }
 
 } // namespace
 
 // A card's content over its own piece of glass. Cards behind the newest one
 // in the stack show only their glass's edge.
-void Notifications::PaintCard(Canvas& c, const Notice& n, D2D1_RECT_F r, int index, View& v, bool full, float alpha, bool hideBody)
+void Notifications::PaintCard(Canvas& c, const Notice& n, D2D1_RECT_F r, int index, View& v, bool full, float alpha, bool compact, bool identity)
 {
     if (!full)
         return;
     const Theme& t = c.theme;
     const float cardR = CardRadius();
-    std::wstring cardId = L"card:" + std::to_wstring(index), closeId = L"close:" + std::to_wstring(index);
+    std::wstring cardId = L"card:" + std::to_wstring(n.id), closeId = L"close:" + std::to_wstring(n.id);
     bool hot = v.hover == cardId || v.hover == closeId;
     bool pressed = v.pressed == cardId || (index == v.front && v.pressed == L"stack");
     const kit::State cs = v.states.Of(c, cardId, hot, pressed);
@@ -425,13 +421,14 @@ void Notifications::PaintCard(Canvas& c, const Notice& n, D2D1_RECT_F r, int ind
         c.Ripple(r, cardR, v.rippleX, v.rippleY, float((c.now - v.rippleMs) / kRippleMs), kit::RippleColor(t));
         c.Continue();
     }
-    std::wstring when = Ago(n.time);
-    if (showIcon_ && n.count > 1)
-        when = std::to_wstring(n.count) + L"\u00D7  \u00B7  " + when;
+    const std::wstring age = Ago(n.time);
+    const std::wstring counted = n.count > 1 ? std::to_wstring(n.count) + L"\u00D7  \u00B7  " + age : age;
+    std::wstring placed = counted;
     if (v.stacked && v.count > 1 && index == v.front) // which card of the stack is in front (the wheel turns it)
-        when = std::to_wstring(index + 1) + L"/" + std::to_wstring(v.count) + L"  \u00B7  " + when;
+        placed = std::to_wstring(index + 1) + L"/" + std::to_wstring(v.count) + L"  \u00B7  " + counted;
+    const std::array<std::wstring, 3> when{placed, counted, age};
 
-    const D2D1_RECT_F close = showIcon_ ? PaintCardIconContent(c, t, n, r, when, hideBody) : PaintCardTextContent(c, t, n, r, when, hideBody);
+    const D2D1_RECT_F close = PaintCardContent(c, t, n, r, when, showIcon_, compact, identity);
     // Dismiss: a round button in the top-right corner, shown with the pointer on the card.
     if (cs.hover > 0.01f) {
         const D2D1_POINT_2F closeAt{(close.left + close.right) / 2, (close.top + close.bottom) / 2};
@@ -447,7 +444,7 @@ void Notifications::PaintCard(Canvas& c, const Notice& n, D2D1_RECT_F r, int ind
 struct Notifications::PaintFrame {
     float w = 0, dt = 16, listH = 0, listTop = 0, listBottom = 0, top = 0, bottom = 0;
     float card = 0, cardR = 0;
-    bool column = false, dockTop = false, fromTop = false, stack = false, moving = false, hideBody = false;
+    bool column = false, dockTop = false, fromTop = false, stack = false, moving = false, compact = false, identity = true;
     std::vector<ShapeDip> shapes;
     std::vector<D2D1_RECT_F> rects;
     std::vector<float> alphas;
@@ -465,6 +462,8 @@ void Notifications::StepSingleCard(View& v, Canvas& c, size_t i, const Notice& n
             a.enterAt = c.now + kMakeRoomMs;
     }
     bool cardMoving = false;
+    if (v.snap)
+        a.y = ct.y, a.inset = ct.inset;
     if (f.column && c.now < a.enterAt)
         cardMoving = true;
     else if (f.stack && v.stackMoving)
@@ -507,11 +506,13 @@ void Notifications::StepCards(View& v, Canvas& c, const std::vector<const Notice
         v.stackPos = v.stackVel = 0, v.stackMoving = false, v.front = 0;
     }
     v.stacked = f.stack, v.count = shown.size();
+    v.frontId = shown.empty() ? 0 : shown[size_t(v.front)]->id;
     if (f.moving)
         c.Continue();
     f.rects.resize(shown.size()), f.alphas.resize(shown.size());
     for (size_t i = 0; i < shown.size(); ++i)
         StepSingleCard(v, c, i, *shown[i], f);
+    v.snap = false;
     for (auto it = v.cards.begin(); it != v.cards.end();)
         it = std::ranges::any_of(shown, [&](const Notice* n) { return n->id == it->first; }) ? std::next(it) : v.cards.erase(it);
 }
@@ -531,11 +532,11 @@ void Notifications::PaintCardLayer(View& v, Canvas& c, const std::vector<const N
             f.shapes.push_back({g, f.cardR, 1 - std::clamp(f.alphas[i], 0.f, 1.f)});
         const bool full = !f.stack || v.cards[shown[i]->id].content > 0.01f;
         const size_t hitsBefore = v.hits.size();
-        PaintCard(c, *shown[i], r, int(i), v, full, f.alphas[i] * v.cards[shown[i]->id].content, f.hideBody);
+        PaintCard(c, *shown[i], r, int(i), v, full, f.alphas[i] * v.cards[shown[i]->id].content, f.compact, f.identity);
         if (&v == &popup_ && full && (!f.stack || int(i) == v.front) && shown[i]->source == L"atrium-update" && !leaving_.contains(shown[i]->id))
             paintedUpdateId = shown[i]->id;
         if (!f.stack)
-            v.hits.push_back({r, L"card:" + std::to_wstring(i)});
+            v.hits.push_back({r, L"card:" + std::to_wstring(shown[i]->id)});
         for (size_t h = hitsBefore; h < v.hits.size(); ++h) {
             v.hits[h].rect.top = std::max(v.hits[h].rect.top, f.listTop);
             v.hits[h].rect.bottom = std::min(v.hits[h].rect.bottom, f.listBottom);
@@ -543,7 +544,7 @@ void Notifications::PaintCardLayer(View& v, Canvas& c, const std::vector<const N
     }
     c.Unclip();
     if (f.stack && !shown.empty())
-        v.hits.push_back({D2D1::RectF(0, f.listTop, f.w, f.listBottom), shown.size() > 1 ? L"stack" : L"card:0"});
+        v.hits.push_back({D2D1::RectF(0, f.listTop, f.w, f.listBottom), shown.size() > 1 ? L"stack" : L"card:" + std::to_wstring(shown[0]->id)});
     if (paintedUpdateId != 0)
         pendingPresentedUpdateGen_ = updateNoticeGen_;
 }
@@ -572,7 +573,7 @@ void Notifications::PaintControlsPill(Mode mode, View& v, Canvas& c, size_t show
     f.shapes.push_back({pill, kPill / 2});
     if (c.panel)
         c.Fill(pill, kPill / 2, t.panel);
-    const size_t live = LiveCount(mode, shownCount);
+    const size_t live = LiveCount(mode);
     const float inset = (kPill - design::kControlButtonHeight) / 2;
     float x = pill.right - inset;
     auto button = [&](const std::wstring& id, const std::wstring& text) {
@@ -591,7 +592,10 @@ void Notifications::PaintControlsPill(Mode mode, View& v, Canvas& c, size_t show
         kit::EmptyState(c, t, pill, {std::nullopt, Tr(L"No new notifications")});
         return;
     }
-    const std::wstring label = TrFormat(L"Notifications  ·  %d", int(live));
+    std::wstring label = TrFormat(L"Notifications  ·  %d", int(live));
+    const float room = x - design::kSpaceS - (pill.left + 20);
+    if (c.TextWidth(label, design::kTypeBody, DWRITE_FONT_WEIGHT_SEMI_BOLD) > room)
+        label = std::to_wstring(live); // the one-line card's capsule: the count alone, never a cut word
     c.Text(label, D2D1::RectF(pill.left + 20, pill.top, std::max(pill.left + 20, x - design::kSpaceS), pill.bottom), design::kTypeBody, t.text,
            DWRITE_FONT_WEIGHT_SEMI_BOLD);
 }
@@ -611,7 +615,9 @@ void Notifications::Paint(Mode mode, Canvas& c)
     f.card = CardHeight(), f.cardR = CardRadius();
     f.column = corner_, f.dockTop = !corner_ && barEdge_ == BarEdge::Top, f.fromTop = (corner_ && !bottom_) || f.dockTop;
     f.stack = !corner_ && (mode == Mode::Popup || (!expanded_ && shown.size() > 1));
-    f.hideBody = !shown.empty() && BodyHidden();
+    // The text follows the presentation state at once; the card size follows with the privacy timer.
+    const bool presentation = !shown.empty() && PresentationMode();
+    f.compact = compact_ || presentation, f.identity = !presentation;
     StepCards(v, c, shown, f);
     PaintCardLayer(v, c, shown, f);
     PaintControlsPill(mode, v, c, shown.size(), f);

@@ -176,6 +176,7 @@ public sealed partial class MainWindow : Window, IDisposable
                 {
                     if (_session.Closed) return;
                     RefreshDisplays();
+                    LoadSecondTrayDisplays();
                     UpdateWindowMinimumSize();
                 }); // hotplug, DPI or work-area changed
             }
@@ -199,6 +200,7 @@ public sealed partial class MainWindow : Window, IDisposable
             _renderWorker?.Stop();
             _swatchWorker?.Stop();
             _fixedSwatchWorker?.Stop();
+            _secondTrayWorker?.Stop();
             _photoThawTimer?.Stop();
             ++_photoSelection;
             StopMonitorLive();
@@ -225,6 +227,8 @@ public sealed partial class MainWindow : Window, IDisposable
         BuildTintSwatches();
         InitPins();
         InitSources();
+        InitTrayZones();
+        InitSecondTray();
         InitHero();
         PhotoChanged += () =>
         {
@@ -236,6 +240,7 @@ public sealed partial class MainWindow : Window, IDisposable
             ShowDisplay();
             if (_page >= 10) ShowModulePreview(_page);
             if (MaterialScenePage >= 0) ShowModulePreview(MaterialScenePage);
+            if (SecondTrayPreviewShown) DrawSecondTrayPreview();
         };
         MainAbout.PathLabel.Text = CoreClient.SettingsPath;
         var v = typeof(MainWindow).Assembly.GetName().Version;
@@ -579,8 +584,10 @@ public sealed partial class MainWindow : Window, IDisposable
 
     private void OnBarContentToggled(object sender, RoutedEventArgs e) => Set(s =>
     {
+        bool trayShown = s.ShowTray;
         s.ShowTray = TraySwitch.IsOn;
         s.TrayHost = TrayHostSwitch.IsOn;
+        if (trayShown != s.ShowTray) RefreshTrayZones(); // the taskbar region says when the tray is off
         MainSystem.RefreshRemoteNote(s.TrayHost);
         s.ShowStatus = StatusSwitch.IsOn;
         s.ShowNotifications = NotificationsSwitch.IsOn;

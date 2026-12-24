@@ -116,6 +116,7 @@ void Notifications::SetOptions(double timeoutSeconds, bool hideBody, const std::
     timeout_ = std::clamp(timeoutSeconds, 3.0, 30.0);
     ApplyAlways(notifyAlways);
     const bool iconChanged = showIcon != showIcon_;
+    const bool wasCompact = compact_;
     hideBody_ = hideBody;
     showIcon_ = showIcon;
     notifyFullscreen_ = notifyFullscreen;
@@ -123,15 +124,13 @@ void Notifications::SetOptions(double timeoutSeconds, bool hideBody, const std::
     popup_.surface->SetPrivate(hideBody);
     center_.surface->SetPrivate(hideBody);
     quick_.surface->SetPrivate(hideBody);
+    RefreshPrivacy();
     if (placementChanged && center_.surface->Visible()) {
         ResetView(center_);
-        expanded_ = corner_ || notices_.size() <= 1;
+        expanded_ = corner_ || ListedIds().size() <= 1;
         Layout(Mode::Center); // an open centre follows a changed placement immediately
-    } else if (iconChanged) {
-        if (popup_.surface->Visible())
-            Layout(Mode::Popup);
-        if (center_.surface->Visible())
-            Layout(Mode::Center);
+    } else if (iconChanged || compact_ != wasCompact) {
+        Reflow();
     }
     popup_.surface->Invalidate();
     center_.surface->Invalidate();
@@ -146,7 +145,67 @@ void Notifications::SetRadius(float dip)
 
 int Notifications::Unread() const
 {
-    return int(std::ranges::count_if(notices_, [](const Notice& n) { return n.unread && n.countUnread; }));
+    return int(std::ranges::count_if(notices_, [&](const Notice& n) { return n.unread && n.countUnread && !CoveredByVisibleBadge(n, coverage_); }));
+}
+
+bool Notifications::Listed(const Notice& n) const
+{
+    // A card already flying out finishes its flight.
+    return leaving_.contains(n.id) || !CoveredByVisibleBadge(n, coverage_);
+}
+
+std::vector<uint64_t> Notifications::ListedIds() const
+{
+    std::vector<uint64_t> ids;
+    for (const Notice* n : Shown(Mode::Center))
+        ids.push_back(n->id);
+    return ids;
+}
+
+void Notifications::SetVisibleNoticeBadges(NoticeBadgeCoverage coverage)
+{
+    if (coverage == coverage_)
+        return;
+    const std::vector<uint64_t> before = ListedIds();
+    coverage_ = std::move(coverage);
+    KeepStackFront(before);
+    if (onUnread)
+        onUnread(Unread());
+    // Only what is on screen follows: a card that has timed out is not brought back.
+    if (!handoffPopup_ && popup_.surface->Visible())
+        Layout(Mode::Popup);
+    if (center_.surface->Visible())
+        Layout(Mode::Center);
+}
+
+// The stack is turned by position: keep the same card in front when others come or go.
+void Notifications::KeepStackFront(const std::vector<uint64_t>& before)
+{
+    View& v = center_;
+    if (corner_ || !v.surface->Visible() || before.empty())
+        return;
+    const std::vector<uint64_t> after = ListedIds();
+    size_t at = after.empty() ? 0 : after.size() - 1;
+    // The front card itself, else the next older one still listed.
+    for (size_t i = size_t(std::clamp(int(std::lround(v.stackPos)), 0, int(before.size()) - 1)); i < before.size(); ++i)
+        if (const auto found = std::ranges::find(after, before[i]); found != after.end()) {
+            at = size_t(found - after.begin());
+            break;
+        }
+    if (v.stackPos == float(at) && !v.stackMoving)
+        return;
+    v.stackPos = float(at);
+    v.stackVel = 0;
+    v.stackGoal = -1;
+    v.stackMoving = false;
+    v.stackFollow = 0;
+}
+
+void Notifications::ShiftOut(Mode mode, uint64_t id)
+{
+    const auto shown = Shown(mode);
+    if (const auto at = std::ranges::find_if(shown, [&](const Notice* n) { return n->id == id; }); at != shown.end())
+        ShiftStack(mode, size_t(at - shown.begin()), -1);
 }
 
 bool Notifications::MarkMessengerRead(Messenger m, DWORD pid)
@@ -159,6 +218,8 @@ bool Notifications::MarkMessengerRead(Messenger m, DWORD pid)
             continue;
         if (pid != 0 && n.pid != 0 && n.pid != pid)
             continue;
+        if (CoveredByVisibleBadge(n, coverage_))
+            continue; // opening the app is not reading a card the centre never listed
         Read(n);
         n.unread = false;
         changed = true;
@@ -195,12 +256,41 @@ void Notifications::ResetView(View& v)
     v.stackPos = v.stackVel = 0;
     v.stackGoal = -1;
     v.stackMoving = false;
+    v.snap = false;
 }
 
-bool Notifications::BodyHidden() const
+bool Notifications::PresentationMode() const
 {
+    if (presentationQuery_)
+        return presentationQuery_();
     QUERY_USER_NOTIFICATION_STATE state = QUNS_ACCEPTS_NOTIFICATIONS;
-    return hideBody_ || (SUCCEEDED(SHQueryUserNotificationState(&state)) && state == QUNS_PRESENTATION_MODE);
+    return SUCCEEDED(SHQueryUserNotificationState(&state)) && state == QUNS_PRESENTATION_MODE;
+}
+
+void Notifications::RefreshPrivacy()
+{
+    presentation_ = PresentationMode();
+    const bool compact = hideBody_ || presentation_;
+    if (compact != compact_)
+        popup_.snap = center_.snap = true;
+    compact_ = compact;
+}
+
+void Notifications::OnPrivacyTimer()
+{
+    if (PresentationMode() == presentation_)
+        return;
+    RefreshPrivacy();
+    Reflow();
+}
+
+void Notifications::Reflow()
+{
+    popup_.snap = center_.snap = true;
+    if (popup_.surface->Visible())
+        Layout(Mode::Popup);
+    if (center_.surface->Visible())
+        Layout(Mode::Center);
 }
 
 void Notifications::ClearPreparedUpdate()
@@ -221,13 +311,16 @@ bool Notifications::MergeOrIgnoreDuplicate(Notice& n, bool& silent)
             // Keep an already-visible popup in place, or update the center if it has gone.
             n.id = it->id;
             silent |= !it->popupSuppressed;
-            ShiftStack(Mode::Center, size_t(it - notices_.begin()), -1);
+            ShiftOut(Mode::Center, it->id);
             notices_.erase(it);
             return true;
         }
-        const bool sameExternal = n.externalId && notification::HasExternalId(*it, n.externalId) && it->source == n.source;
+        // WPN can reuse an ID. A reused one stays a separate card, so a pending completion
+        // for the previous toast cannot act on the new one.
+        const bool sameExternal = SameNoticeSourceItem(*it, n);
         const bool burst = !n.toastCreated && !it->toastCreated && (!it->pid || !n.pid || it->pid == n.pid) && it->source == n.source &&
-                           FoldCase(it->appId) == FoldCase(n.appId) && it->app == n.app && it->title == n.title && n.time - it->time < kMergeMs;
+                           FoldCase(it->appId) == FoldCase(n.appId) && it->app == n.app && it->title == n.title && n.time - it->time < kMergeMs &&
+                           CanMergeNoticeConversations(*it, n);
         if (sameExternal && it->title == n.title && it->body == n.body) {
             if (!it->popupSuppressed) {
                 Read(n); // an ignored duplicate must not add a badge credit
@@ -237,16 +330,32 @@ bool Notifications::MergeOrIgnoreDuplicate(Notice& n, bool& silent)
         if (!sameExternal && !burst)
             continue;
         Notice merged = *it;
+        MergeNoticeCoverage(merged, n, sameExternal); // while `merged` still says whether it was read
+        if (!merged.unread)
+            merged.badgeCredits.clear(); // spent when it was read
         if (sameExternal) {
             merged.title = n.title;
             merged.toastCreated = n.toastCreated;
-            if (merged.badgeCredits.empty())
-                merged.badgeCredits = n.badgeCredits;
-            else
-                Read(n);
+            merged.sourceCreated = n.sourceCreated;
+            // The member keeps the credit it has; a second one for the same toast is consumed.
+            Notice duplicate;
+            for (const uint64_t credit : n.badgeCredits) {
+                const bool adopted = std::ranges::any_of(merged.coverage, [&](const auto& part) { return part.badgeCredit == credit; });
+                (adopted ? merged.badgeCredits : duplicate.badgeCredits).push_back(credit);
+            }
+            if (!duplicate.badgeCredits.empty())
+                Read(duplicate);
         } else {
             merged.count += 1;
             merged.badgeCredits.insert(merged.badgeCredits.end(), n.badgeCredits.begin(), n.badgeCredits.end());
+        }
+        // A card holding more than one conversation names none of them.
+        if (!sameExternal && (merged.conversationKey != n.conversationKey || (n.conversationKey.empty() && merged.conversationName != n.conversationName))) {
+            merged.conversationKey.clear();
+            merged.conversationName.clear();
+        } else {
+            merged.conversationKey = n.conversationKey;
+            merged.conversationName = n.conversationName;
         }
         notification::AddExternalId(merged, n.externalId);
         merged.body = n.body, merged.time = n.time, merged.unread = true;
@@ -259,7 +368,7 @@ bool Notifications::MergeOrIgnoreDuplicate(Notice& n, bool& silent)
             merged.action = n.action;
         if (merged.icon.Empty() && !n.icon.Empty())
             merged.icon = std::move(n.icon);
-        ShiftStack(Mode::Center, size_t(it - notices_.begin()), -1);
+        ShiftOut(Mode::Center, it->id);
         notices_.erase(it);
         n = std::move(merged);
         Log(sameExternal ? L"notify: %llu updated by its sender" : L"notify: merged into %llu (x%d)", n.id, n.count);
@@ -278,6 +387,7 @@ bool Notifications::Post(Notice n, bool silent)
     }
     n.time = GetTickCount64();
     notification::AddExternalId(n, n.externalId);
+    EnsureNoticeCoverage(n);
     if (!MergeOrIgnoreDuplicate(n, silent))
         return true;
     if (!n.id)
@@ -286,7 +396,8 @@ bool Notifications::Post(Notice n, bool silent)
         n.icon = resolveIcon(n);
     leaving_.erase(n.id); // a card closing just now that the new message continues stays
     notices_.insert(notices_.begin(), n);
-    ShiftStack(Mode::Center, 0, +1);
+    if (Listed(n))
+        ShiftStack(Mode::Center, 0, +1);
     if (notices_.size() > kMaxNotices) {
         for (size_t i = kMaxNotices; i < notices_.size(); ++i) {
             const std::wstring key = L"notice-icon|" + std::to_wstring(notices_[i].id);
@@ -428,44 +539,61 @@ void Notifications::ToggleCenter(bool expand)
     if (!handoffPending_)
         HidePopup(L"center opened");
     openedFromBell_ = !expand;
-    expanded_ = corner_ || expand || notices_.size() <= 1;
+    expanded_ = corner_ || expand || ListedIds().size() <= 1;
     center_.scroll = center_.scrollTarget = 0;
     Layout(Mode::Center);
-    // Opening the list marks everything as read.
+    MarkListedRead();
+    Changed();
+    Log(L"notify: center opened (%zu)", ListedIds().size());
+}
+
+// Opening the list marks what it lists as read; the rest keeps its badge credits.
+void Notifications::MarkListedRead()
+{
     for (auto& n : notices_) {
+        if (CoveredByVisibleBadge(n, coverage_))
+            continue;
         Read(n);
         n.unread = false;
         n.badgeCredits.clear();
     }
-    Changed();
-    Log(L"notify: center opened (%zu)", notices_.size());
 }
 
-void Notifications::Clear()
+void Notifications::Clear() { ClearFrom(Mode::Center); }
+
+// Takes what the centre lists and, from a popup's button, the cards that popup is showing.
+// Cards a badge accounts for stay in the inbox, unread, with their credits.
+void Notifications::ClearFrom(Mode mode)
 {
     pendingPresentedUpdateGen_ = 0;
-    size_t n = notices_.size();
+    std::vector<uint64_t> ids = ListedIds();
+    if (mode == Mode::Popup)
+        for (const uint64_t id : popupIds_)
+            if (std::ranges::find(ids, id) == ids.end())
+                ids.push_back(id);
     HidePopup(L"cleared");
     popupIds_.clear();
-    if (center_.surface->Visible() && n) {
+    if (center_.surface->Visible() && !ids.empty()) {
         // The cards fly out one after another, then go.
         double now = ClockMs();
         int i = 0;
-        for (const auto& notice : notices_)
-            leaving_.try_emplace(notice.id, now + 30.0 * std::min(i++, 8));
+        for (const uint64_t id : ids)
+            leaving_.try_emplace(id, now + 30.0 * std::min(i++, 8));
         SetTimer(center_.surface->Hwnd(), kSweepTimer, UINT(kLeaveMs + 30 * 8 + 20), nullptr);
         center_.surface->Invalidate();
     } else {
-        for (const auto& notice : notices_) {
-            const std::wstring key = L"notice-icon|" + std::to_wstring(notice.id);
+        for (const uint64_t id : ids) {
+            const std::wstring key = L"notice-icon|" + std::to_wstring(id);
             popup_.surface->ForgetImage(key);
             center_.surface->ForgetImage(key);
-            Read(notice);
+            for (const Notice& n : notices_)
+                if (n.id == id)
+                    Read(n);
+            std::erase_if(notices_, [id](const Notice& n) { return n.id == id; });
+            leaving_.erase(id);
         }
-        notices_.clear();
-        leaving_.clear();
     }
-    Log(L"notify: cleared %zu", n);
+    Log(L"notify: cleared %zu", ids.size());
     Changed();
 }
 
@@ -489,7 +617,7 @@ void Notifications::Remove(uint64_t id)
     std::erase(popupIds_, id);
     if (popupIds_.empty())
         HidePopup(L"last card closed");
-    if (center_.surface->Visible() && std::ranges::any_of(notices_, [&](const Notice& n) { return n.id == id; })) {
+    if (center_.surface->Visible() && std::ranges::any_of(notices_, [&](const Notice& n) { return n.id == id && Listed(n); })) {
         startLeave(center_); // slides out; the others close up
         return;
     }
@@ -510,11 +638,8 @@ void Notifications::Sweep()
     for (auto it = leaving_.begin(); it != leaving_.end();) {
         if (now - it->second >= kLeaveMs || (!center_.surface->Visible() && !popup_.surface->Visible())) {
             uint64_t id = it->first;
-            for (Mode mode : {Mode::Popup, Mode::Center}) {
-                auto shown = Shown(mode);
-                if (auto at = std::ranges::find_if(shown, [&](const Notice* n) { return n->id == id; }); at != shown.end())
-                    ShiftStack(mode, size_t(at - shown.begin()), -1);
-            }
+            for (Mode mode : {Mode::Popup, Mode::Center})
+                ShiftOut(mode, id);
             const std::wstring key = L"notice-icon|" + std::to_wstring(id);
             popup_.surface->ForgetImage(key);
             center_.surface->ForgetImage(key);
@@ -548,39 +673,44 @@ void Notifications::Sweep()
 void Notifications::Activate(uint64_t id)
 {
     auto it = std::ranges::find_if(notices_, [&](const Notice& n) { return n.id == id; });
-    if (it == notices_.end() || it->activationPending)
+    if (it == notices_.end() || it->activationPending || leaving_.contains(id))
+        return;
+    const auto request = it->toastCreated && tryToast ? tryToast(*it) : ToastActivationRequest::Unavailable;
+    if (request == ToastActivationRequest::Busy)
         return;
     it->activationPending = true;
-    const bool pending = it->toastCreated && tryToast && tryToast(*it);
     HidePopup(L"activated");
     if (center_.surface->Visible())
         CloseCenter();
-    if (!pending)
-        FinishActivation(id, false);
+    if (request == ToastActivationRequest::Unavailable)
+        FinishActivation(id, ToastActivationResult::Rejected);
 }
 
 void Notifications::CancelToastActivations()
 {
-    for (auto& notice : notices_)
-        if (notice.toastCreated)
-            notice.activationPending = false;
+    std::vector<uint64_t> pending;
+    for (const auto& notice : notices_)
+        if (notice.activationPending)
+            pending.push_back(notice.id);
+    for (uint64_t id : pending)
+        FinishActivation(id, ToastActivationResult::Indeterminate);
 }
 
-void Notifications::FinishActivation(uint64_t id, bool activated)
+void Notifications::FinishActivation(uint64_t id, ToastActivationResult result)
 {
     const auto it = std::ranges::find_if(notices_, [&](const Notice& n) { return n.id == id; });
     if (it == notices_.end() || !it->activationPending)
         return;
     it->activationPending = false;
-    if (activated) {
-        Log(L"notify: activated %llu action 'native toast' ok", id);
-    } else {
+    if (result == ToastActivationResult::Rejected) {
         Notice n = *it; // The fallback may re-enter the host and mutate the list.
         const bool ok = onActivate && onActivate(n);
         const std::wstring action = std::move(n.action);
         Log(L"notify: activated %llu action '%s' %s", id, action.c_str(), ok ? L"ok" : L"failed");
         if (!ok)
             return;
+    } else {
+        Log(L"notify: activated %llu action 'native toast' %s", id, result == ToastActivationResult::Activated ? L"ok" : L"unconfirmed");
     }
     Remove(id);
     Sweep();
@@ -608,7 +738,8 @@ std::vector<const Notice*> Notifications::Shown(Mode mode) const
     std::vector<const Notice*> out;
     if (mode == Mode::Center) {
         for (const auto& n : notices_)
-            out.push_back(&n);
+            if (Listed(n))
+                out.push_back(&n);
         return out;
     }
     for (uint64_t id : popupIds_)
@@ -620,6 +751,7 @@ std::vector<const Notice*> Notifications::Shown(Mode mode) const
 
 void Notifications::Layout(Mode mode)
 {
+    RefreshPrivacy();
     View& v = ViewOf(mode);
     auto shown = Shown(mode);
     if (mode == Mode::Popup && shown.empty()) {
@@ -643,19 +775,29 @@ void Notifications::Layout(Mode mode)
             quick_.surface->Hide();
         LayoutAnchored(mode, v, shown.size());
     }
+    if (v.surface->Visible())
+        SetTimer(v.surface->Hwnd(), kPrivacyTimer, kPrivacyMs, nullptr);
 }
 
 void Notifications::Click(Mode mode, const std::wstring& id)
 {
-    auto shown = Shown(mode);
-    auto index = [&](size_t prefix) { return size_t(std::stoul(id.substr(prefix))); };
+    const auto shown = Shown(mode);
+    // Hits name their notice; one that has left the view since it was painted does nothing.
+    auto target = [&](size_t prefix) {
+        const uint64_t notice = std::stoull(id.substr(prefix));
+        return std::ranges::any_of(shown, [&](const Notice* n) { return n->id == notice; }) ? notice : 0;
+    };
     if (id == L"clear") {
-        Clear();
+        ClearFrom(mode);
     } else if (id == L"collapse") {
         expanded_ = false;
         Layout(Mode::Center);
     } else if (id == L"stack") {
-        if (mode == Mode::Popup) {
+        // A badge accounts for the card in front: the list would not have the card just
+        // clicked, so the click opens it instead.
+        if (mode == Mode::Popup && std::ranges::any_of(shown, [&](const Notice* n) { return n->id == popup_.frontId && !Listed(*n); })) {
+            Activate(popup_.frontId);
+        } else if (mode == Mode::Popup) {
             // The stack becomes the list in place: the popup goes at once and
             // its cards carry on in the list from where they are.
             handoff_ = popup_.cards;
@@ -674,13 +816,13 @@ void Notifications::Click(Mode mode, const std::wstring& id)
         }
         Log(L"notify: expanded");
     } else if (id.starts_with(L"close:")) {
-        if (size_t i = index(6); i < shown.size()) {
-            Log(L"notify: closed %llu", shown[i]->id);
-            Remove(shown[i]->id);
+        if (const uint64_t notice = target(6)) {
+            Log(L"notify: closed %llu", notice);
+            Remove(notice);
         }
     } else if (id.starts_with(L"card:")) {
-        if (size_t i = index(5); i < shown.size())
-            Activate(shown[i]->id);
+        if (const uint64_t notice = target(5))
+            Activate(notice);
     }
 }
 
@@ -721,6 +863,13 @@ bool Notifications::HandleTimerMessage(Mode mode, View& v, WPARAM w)
         Sweep();
         return true;
     }
+    if (w == kPrivacyTimer) {
+        if (v.surface->Visible())
+            OnPrivacyTimer();
+        else
+            KillTimer(v.surface->Hwnd(), kPrivacyTimer);
+        return true;
+    }
     return false;
 }
 
@@ -735,7 +884,7 @@ void Notifications::HandleMouseMove(Mode mode, View& v, POINT pt)
     std::wstring h = HitAt(v, pt);
     // Hovering anywhere on a card shows its close button.
     if (h == L"stack")
-        h = L"card:" + std::to_wstring(v.front);
+        h = L"card:" + std::to_wstring(v.frontId);
     if (h != v.hover) {
         v.hover = h;
         v.surface->Invalidate();
@@ -755,10 +904,11 @@ void Notifications::HandleMouseLeave(Mode mode, View& v)
 void Notifications::HandleLButtonDown(View& v, POINT pt)
 {
     v.pressed = HitAt(v, pt);
+    v.pressedFront = v.frontId;
     if (!v.pressed.empty()) {
         // The glass under the card gives way, and a soft light spreads from the press.
         const float s = v.surface->Scale();
-        v.rippleId = v.pressed == L"stack" ? L"card:" + std::to_wstring(v.front) : v.pressed;
+        v.rippleId = v.pressed == L"stack" ? L"card:" + std::to_wstring(v.frontId) : v.pressed;
         v.rippleX = float(pt.x) / s;
         v.rippleY = float(pt.y) / s;
         v.rippleMs = ClockMs();
@@ -770,7 +920,9 @@ void Notifications::HandleLButtonDown(View& v, POINT pt)
 void Notifications::HandleLButtonUp(Mode mode, View& v, POINT pt)
 {
     const std::wstring h = HitAt(v, pt);
-    const bool same = !h.empty() && h == v.pressed;
+    // A stack is one hit for whichever card is in front: a wheel step or an arrival between
+    // press and release must not hand the click to another card.
+    const bool same = !h.empty() && h == v.pressed && (h != L"stack" || v.pressedFront == v.frontId);
     v.pressed.clear();
     if (same)
         Click(mode, h);
@@ -878,20 +1030,32 @@ bool Notifications::ShowControls(Mode mode) const { return mode == Mode::Center 
 
 bool Notifications::CanCollapse(Mode mode, bool column) const { return mode == Mode::Center && !column; }
 
-size_t Notifications::LiveCount(Mode mode, size_t shownCount) const
+size_t Notifications::LiveCount(Mode mode) const
 {
-    const size_t total = mode == Mode::Popup ? notices_.size() : shownCount;
-    return total - std::min(total, leaving_.size());
+    return size_t(std::ranges::count_if(notices_, [&](const Notice& n) {
+        return !leaving_.contains(n.id) &&
+               (!CoveredByVisibleBadge(n, coverage_) || (mode == Mode::Popup && std::ranges::find(popupIds_, n.id) != popupIds_.end()));
+    }));
 }
 
 void Notifications::Withdraw(const Notice& withdrawal)
 {
     std::vector<uint64_t> ids;
-    for (Notice& o : notices_)
-        if (notification::WithdrawNotice(o, withdrawal))
+    Notice retired; // carries the credits of the members that went
+    bool partly = false;
+    for (Notice& o : notices_) {
+        const size_t members = o.coverage.size();
+        if (WithdrawNoticeCoverage(o, withdrawal, retired.badgeCredits))
             ids.push_back(o.id);
+        else
+            partly |= o.coverage.size() != members;
+    }
+    if (!retired.badgeCredits.empty())
+        Read(retired);
     for (uint64_t id : ids)
         Remove(id);
+    if (partly)
+        Changed();
 }
 
 } // namespace atrium

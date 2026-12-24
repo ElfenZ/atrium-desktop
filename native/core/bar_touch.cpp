@@ -69,6 +69,16 @@ void Bar::HandleTouchMove(HWND h, uint32_t id, POINT pt, ULONGLONG now)
         UpdateDrag(pt);
         return;
     }
+    if (trayDrag_) {
+        MoveTrayDrag(ScreenPoint(pt));
+        return;
+    }
+    if (pressedLeft_ && TrayPinAt(pressed_)) {
+        const int slop = std::max(GetSystemMetrics(SM_CXDRAG), Px(14, scale_));
+        if (std::abs(pt.x - pressPt_.x) > slop || std::abs(pt.y - pressPt_.y) > slop)
+            BeginTrayDrag(pt);
+        return;
+    }
     if (pressedLeft_ && !pressed_.empty() && !IsEntry(pressed_) && std::abs(pt.y - pressPt_.y) < Px(18, scale_)) {
         const int baseDrag = std::max(4, GetSystemMetrics(Vertical(edge_) ? SM_CYDRAG : SM_CXDRAG));
         const int alongDrag = std::max(baseDrag, Px(28, scale_));
@@ -94,6 +104,18 @@ void Bar::HandleTouchUp(HWND h, uint32_t id, POINT pt, ULONGLONG now)
         return;
     }
     const TouchGesture gesture = touch_.Up(id, pt, now, std::max(36, Px(56, scale_)), std::max(8, Px(12, scale_)));
+    // As with the mouse: a lift away from the press on a tray icon is a drag, even if no move said so.
+    if (!trayDrag_ && TrayPinAt(touchPressed_)) {
+        const int slop = std::max(GetSystemMetrics(SM_CXDRAG), Px(14, scale_));
+        if (std::abs(pt.x - pressPt_.x) > slop || std::abs(pt.y - pressPt_.y) > slop) {
+            pressed_ = touchPressed_;
+            BeginTrayDrag(pt);
+        }
+    }
+    if (trayDrag_) {
+        EndTrayDrag(true, pt);
+        return;
+    }
     if (dragging_) {
         HandleButtonUp(WM_LBUTTONUP, MK_LBUTTON, pt);
         touchPressed_.clear();
@@ -126,6 +148,8 @@ void Bar::HandleTouchCancel(HWND h)
 {
     KillTimer(h, kTouchHoldTimer);
     touch_.Cancel();
+    if (trayDrag_)
+        EndTrayDrag(false, {});
     if (dragging_) {
         EndDrag(false);
         SetRegion(false);
@@ -163,7 +187,7 @@ void Bar::HandleTouch(HWND h, TouchPhase phase, uint32_t id, POINT screen, ULONG
 void Bar::HandleTouchHold(HWND h)
 {
     KillTimer(h, kTouchHoldTimer);
-    if (!settings_.touchGestures || dragging_ || !touch_.Active())
+    if (!settings_.touchGestures || dragging_ || trayDrag_ || !touch_.Active())
         return;
     const ULONGLONG now = GetTickCount64();
     if (!touch_.TriggerLongPress(now, std::max(10, Px(14, scale_)), kTouchHoldMs))
