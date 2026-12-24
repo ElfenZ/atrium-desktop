@@ -1,10 +1,12 @@
 #include "notice_actions.h"
+#include "notice_coverage.h"
 #include "shell/badge_apps.h"
 #include "shell/messengers.h"
 #include "shell/notice_badges.h"
 #include "shell/notification_listener.h"
 #include "shell/task_model.h"
 #include "shell/task_rules.h"
+#include "shell/toast_activation.h"
 #include "shell/tray_model.h"
 #include "shell/wechat_db.h"
 #include "shell/wechat_source.h"
@@ -1553,6 +1555,145 @@ TEST(MessengersTest, NoticeCreditsOnlyConsumeTheMatchingUnreadNotice)
     EXPECT_EQ(counts.CountFor(tray), 2);
     EXPECT_TRUE(counts.Prune([&](const auto& key) { return key == task; }));
     EXPECT_EQ(counts.CountFor(tray), 0);
+}
+
+TEST(MessengersTest, NoticeCoverageUsesOnlyPositiveExactBadgeCredits)
+{
+    using namespace notice_badges;
+    std::vector<TrayIcon> icons{
+        {.exe = L"C:\\Apps\\mail.exe", .hostKey = L"mail-a", .pid = 42, .hostedRegistration = {42, reinterpret_cast<HWND>(1), 5}},
+        {.exe = L"C:\\Apps\\mail.exe", .hostKey = L"mail-b", .pid = 43, .hostedRegistration = {43, reinterpret_cast<HWND>(2), 5}},
+    };
+    const Notice original{.source = L"windows", .appId = icons[0].exe, .pid = 42};
+    EXPECT_EQ(MatchNoticeExactBadgeTray(icons, original), &icons[0]);
+    EXPECT_EQ(MatchNoticeExactBadgeTray(icons, Notice{.source = L"windows", .appId = icons[0].exe}), nullptr);
+    EXPECT_EQ(MatchNoticeExactBadgeTray(icons, Notice{.source = L"windows", .app = L"Mail"}), nullptr);
+
+    NoticeBadgeCounts counts;
+    const auto trayCountKey = TrayBadgeKey(icons[0]);
+    const auto credit = counts.Credit(L"same-name task", trayCountKey, false, false, false, trayCountKey);
+    EXPECT_EQ(TrayBadgeCount(counts, icons[0]), 1);
+    EXPECT_EQ(TrayBadgeCount(counts, icons[1]), 0);
+    counts.Add(TrayKey(icons[0].exe), 2);
+    EXPECT_EQ(TrayBadgeCount(counts, icons[0]), 1) << "the exact registration takes precedence over the EXE estimate";
+    EXPECT_EQ(TrayBadgeCount(counts, icons[1]), 2);
+    EXPECT_FALSE(counts.Clear(TrayBadgeKey(icons[1])));
+    Notice notice = original;
+    notice.badgeCredits = {credit};
+    EnsureNoticeCoverage(notice);
+    NoticeBadgeCoverage shown;
+    counts.AddVisibleCredits(L"same-name task", TrayBadgeKey(icons[1]), 1, shown.windows);
+    counts.AddVisibleCredits({}, TrayBadgeKey(icons[0]), 0, shown.windows);
+    EXPECT_FALSE(CoveredByVisibleBadge(notice, shown));
+    counts.AddVisibleCredits({}, TrayBadgeKey(icons[0]), 1, shown.windows);
+    EXPECT_TRUE(CoveredByVisibleBadge(notice, shown));
+    EXPECT_TRUE(counts.Clear(trayCountKey));
+    shown.windows.clear();
+    counts.AddVisibleCredits(L"same-name task", TrayBadgeKey(icons[0]), 1, shown.windows);
+    EXPECT_FALSE(CoveredByVisibleBadge(notice, shown)) << "acknowledging a badge leaves the card unread";
+}
+
+TEST(MessengersTest, PartialCoverageAndSourceWithdrawalOperatePerMember)
+{
+    Notice first{.source = L"windows", .appId = L"test.mail", .body = L"first message", .externalId = 11, .badgeCredits = {101}, .sourceCreated = 20};
+    Notice second{.source = L"windows", .appId = L"test.mail", .body = L"second message", .externalId = 12, .sourceCreated = 21};
+    EnsureNoticeCoverage(first);
+    EnsureNoticeCoverage(second);
+    MergeNoticeCoverage(first, second, false);
+    first.externalIds = {11, 12};
+    first.body = second.body;
+    first.count = 2;
+    const NoticeBadgeCoverage visible{.windows = {101}};
+    EXPECT_FALSE(CoveredByVisibleBadge(first, visible));
+    std::vector<uint64_t> withdrawn;
+    EXPECT_FALSE(WithdrawNoticeCoverage(first, Notice{.source = L"windows", .externalId = 11, .unread = false, .sourceCreated = 19}, withdrawn));
+    EXPECT_EQ(first.count, 2) << "reused WPN ID must not withdraw its replacement";
+    second.unread = false;
+    EXPECT_FALSE(WithdrawNoticeCoverage(first, second, withdrawn));
+    EXPECT_TRUE(withdrawn.empty());
+    EXPECT_EQ(first.count, 1);
+    EXPECT_EQ(first.body, L"first message");
+    EXPECT_TRUE(CoveredByVisibleBadge(first, visible));
+    EXPECT_TRUE(WithdrawNoticeCoverage(first, Notice{.source = L"windows", .externalId = 11, .unread = false, .sourceCreated = 20}, withdrawn));
+    EXPECT_EQ(withdrawn, std::vector<uint64_t>{101});
+}
+
+TEST(MessengersTest, WeChatNoticeActionKeepsTheCardWithoutSourceWithdrawal)
+{
+    const NoticeActionEnv env;
+    Notice detail{.source = L"wechat", .title = L"Same name", .conversationKey = L"chat-a", .conversationName = L"Same name"};
+    EXPECT_FALSE(RunNoticeAction(env, detail)) << "no action means the card can be retried";
+    detail.action = LR"(app:C:\Apps\Weixin.exe)";
+    detail.pid = 42;
+    detail.wechatInstance = 9;
+    EXPECT_FALSE(RunNoticeAction(env, detail)) << "unavailable reader cannot open a conversation";
+    detail.flashFallback = true;
+    detail.pid = 0;
+    EXPECT_FALSE(RunNoticeAction(env, detail)) << "an ambiguous flash source cannot consume the card";
+    EXPECT_TRUE(RunNoticeAction(env, Notice{.source = L"feishu"}));
+    EXPECT_FALSE(RunNoticeAction(env, Notice{.source = L"windows"}));
+}
+
+TEST(MessengersTest, WeChatOpenRequiresMatchingConversationAndLiveProcessIdentity)
+{
+    const std::wstring name = L"Same name\n[1条] New message";
+    EXPECT_TRUE(MatchesWeChatOpenCell(name, L"chat-a", L"Same name", L"chat-a"));
+    EXPECT_FALSE(MatchesWeChatOpenCell(name, L"chat-b", L"Same name", L"chat-a"));
+    EXPECT_FALSE(MatchesWeChatOpenCell(name, L"session_item", L"Same name", L"session_item"));
+    EXPECT_FALSE(MatchesWeChatOpenCell(name, {}, L"Same name", {}));
+    EXPECT_FALSE(MatchesWeChatOpenCell(name, L"chat-a", L"Other name", L"chat-a"));
+
+    const WeChatOpenInstance current{9, 12345};
+    EXPECT_TRUE(current.Matches(9, 12345));
+    EXPECT_FALSE(current.Matches(8, 12345)) << "another reader/account on the same process";
+    EXPECT_FALSE(current.Matches(9, 12346)) << "reused PID";
+    EXPECT_FALSE(current.Matches(9, 0)) << "unverifiable process";
+}
+
+TEST(MessengersTest, WeChatDedupRequiresLiveInstanceAndMeasuredConversationDelta)
+{
+    using Row = std::pair<std::wstring, WeChatRow>;
+    const std::vector<Row> before{{L"person", {L"Same name", L"old", 0}}, {L"group", {L"Same name", L"another", 0}}};
+    std::map<std::wstring, WeChatChatState> states;
+    ASSERT_TRUE(DiffWeChatRows(before, false, false, states).empty());
+    const auto rose = DiffWeChatRows({{L"person", {L"Same name", L"hello", 2}}, before[1]}, true, false, states);
+    ASSERT_EQ(rose.size(), 1u);
+    EXPECT_EQ(rose[0].conversationName, L"Same name");
+    EXPECT_EQ(rose[0].conversationKey, L"person");
+    EXPECT_EQ(rose[0].wechatUnreadDelta, 2);
+    Notice person = rose[0];
+    person.pid = 42;
+    person.wechatInstance = 9;
+    person.wechatBadgeCredit = 1;
+    EnsureNoticeCoverage(person);
+    EXPECT_TRUE(CoveredByVisibleBadge(person, NoticeBadgeCoverage{.wechat = {1}}));
+
+    const auto flash = DiffWeChatRows({{L"group", {L"Same name", L"open chat got a flash", 0}}}, true, false, states);
+    ASSERT_EQ(flash.size(), 1u);
+    EXPECT_EQ(flash[0].wechatUnreadDelta, 0);
+    Notice group = flash[0];
+    group.pid = person.pid;
+    group.wechatInstance = person.wechatInstance;
+    EnsureNoticeCoverage(group);
+    EXPECT_FALSE(CoveredByVisibleBadge(group, NoticeBadgeCoverage{.wechat = {1}}));
+    EXPECT_FALSE(CanMergeNoticeConversations(person, group));
+    std::vector<uint64_t> withdrawn;
+    auto withdrawal = group;
+    withdrawal.unread = false;
+    EXPECT_FALSE(WithdrawNoticeCoverage(person, withdrawal, withdrawn));
+    withdrawal.conversationKey = person.conversationKey;
+    ++withdrawal.wechatInstance;
+    EXPECT_FALSE(WithdrawNoticeCoverage(person, withdrawal, withdrawn));
+    withdrawal.wechatInstance = person.wechatInstance;
+    EXPECT_TRUE(WithdrawNoticeCoverage(person, withdrawal, withdrawn));
+
+    std::vector<Row> ambiguous{{L"session_item", {L"Same name", L"one", 1}}, {L"session_item", {L"Same name", L"two", 2}}};
+    NormalizeWeChatRows(ambiguous);
+    states.clear();
+    const auto unknown = DiffWeChatRows(ambiguous, true, false, states);
+    ASSERT_EQ(unknown.size(), 1u);
+    EXPECT_TRUE(unknown[0].conversationKey.empty());
+    EXPECT_EQ(unknown[0].wechatUnreadDelta, 0);
 }
 
 TEST(MessengersTest, GenericNoticeBadgesCountEveryOtherAppsUnreadToast)

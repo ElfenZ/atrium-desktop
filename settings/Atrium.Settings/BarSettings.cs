@@ -8,7 +8,7 @@ namespace Atrium.Settings;
 // One pinned app of the bar lives in PinnedApp.cs.
 // What a piece of glass belongs to; MaterialSurface in native/core/settings.h. Each but Global may
 // have a material of its own; without one it takes the global material, as the other popups do.
-internal enum MaterialSurface { Global, Taskbar, Start, Launchpad, Spotlight, Widgets }
+internal enum MaterialSurface { Global, Taskbar, Start, Launchpad, Spotlight, Widgets, SecondTray }
 
 // One glass material: what a preset sets (Material in native/core/settings.h).
 internal sealed record GlassMaterial(string Preset, double Transparency, double Blur, double Refraction, double Edge, double Dispersion,
@@ -21,7 +21,7 @@ internal sealed partial class BarSettings
 
     // The surfaces' own materials in settings.json, by MaterialSurface (kMaterialKeys).
     public static readonly string?[] MaterialKeys =
-        [null, "materialTaskbar", "materialStart", "materialLaunchpad", "materialSpotlight", "materialWidgets"];
+        [null, "materialTaskbar", "materialStart", "materialLaunchpad", "materialSpotlight", "materialWidgets", "materialSecondTray"];
 
     public string Preset { get; set; } = "liquid";
     public double Transparency { get; set; } = 0.95;
@@ -56,6 +56,21 @@ internal sealed partial class BarSettings
     public bool TrayHost { get; set; } = true;         // Atrium receives the apps' tray icons itself
     public const int MaxTrayPins = 16;
     public List<PinnedApp> TrayPins { get; set; } = [];
+    public List<PinnedApp> TrayHiddenOrder { get; set; } = [];
+    public List<PinnedApp> SecondTrayPins { get; set; } = [];
+    public bool SecondTray { get; set; } = true;
+    public bool SecondTrayVertical { get; set; }
+    public string SecondTrayDisplay { get; set; } = "";
+    public int SecondTrayX { get; set; } = 500;
+    public int SecondTrayY { get; set; } = 850;
+
+    internal bool ExceedsTrayCapacityComparedWith(BarSettings previous)
+    {
+        static bool Exceeds(List<PinnedApp> next, List<PinnedApp> saved) =>
+            next.Count > MaxTrayPins && next.Count >= saved.Count && !next.SequenceEqual(saved);
+        return Exceeds(TrayPins, previous.TrayPins) || Exceeds(SecondTrayPins, previous.SecondTrayPins);
+    }
+
     public bool ShowStart { get; set; } = true;        // the start button at the left of the taskbar
     public bool StartTray { get; set; } = true;        // the tray's button in the start menu
     public bool StartStatus { get; set; } = true;      // its network, volume and battery buttons
@@ -377,6 +392,8 @@ internal sealed partial class BarSettings
         copy.MenuBarItems = [.. MenuBarItems];
         copy.MenuBarApps = [.. MenuBarApps];
         copy.TrayPins = [.. TrayPins];
+        copy.TrayHiddenOrder = [.. TrayHiddenOrder];
+        copy.SecondTrayPins = [.. SecondTrayPins];
         return copy;
     }
 
@@ -427,7 +444,9 @@ internal sealed partial class BarSettings
         MenuBarAutoHide == o.MenuBarAutoHide && MenuBarDodge == o.MenuBarDodge && MenuBarFullscreenHide == o.MenuBarFullscreenHide &&
         MenuBarMonochrome == o.MenuBarMonochrome && MenuBarItems.SequenceEqual(o.MenuBarItems) && MenuBarApps.SequenceEqual(o.MenuBarApps) &&
         MenuBarAppsRunningOnly == o.MenuBarAppsRunningOnly &&
-        TrayPins.SequenceEqual(o.TrayPins) &&
+        TrayPins.SequenceEqual(o.TrayPins) && TrayHiddenOrder.SequenceEqual(o.TrayHiddenOrder) && SecondTrayPins.SequenceEqual(o.SecondTrayPins) &&
+        SecondTray == o.SecondTray && SecondTrayVertical == o.SecondTrayVertical && SecondTrayDisplay == o.SecondTrayDisplay &&
+        SecondTrayX == o.SecondTrayX && SecondTrayY == o.SecondTrayY &&
         ControlRows.SequenceEqual(o.ControlRows) && ControlButtonSize == o.ControlButtonSize && NotifyTimeout == o.NotifyTimeout &&
         NotifyAlways == o.NotifyAlways &&
         NotifyHideBody == o.NotifyHideBody && NotifyShowIcon == o.NotifyShowIcon && NotifyFullscreen == o.NotifyFullscreen &&
@@ -576,7 +595,7 @@ internal static class SettingsPersistence
         WriteGate.Wait();
         try
         {
-            bool startupChanged = StartupDiffers(new BarSettings(), s);
+            var previous = new BarSettings();
             if (File.Exists(path))
             {
                 string text = File.ReadAllText(path, Encoding.UTF8);
@@ -606,14 +625,16 @@ internal static class SettingsPersistence
                                 "Could not save {0}: settings file uses a newer format version (v{1} > v{2}). Update Atrium before saving.",
                                 path, ver, BarSettings.CurrentVersion));
                         }
-                        startupChanged = StartupDiffers(BarSettings.FromJson(obj, new()), s);
+                        previous = BarSettings.FromJson(obj, previous);
                     }
                 }
             }
+            if (s.ExceedsTrayCapacityComparedWith(previous))
+                throw new IOException("tray zone capacity exceeded");
             string? dir = Path.GetDirectoryName(Path.GetFullPath(path));
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
             WriteAtomicText(path, s.ToJson().ToJsonString());
-            return startupChanged;
+            return StartupDiffers(previous, s);
         }
         finally
         {

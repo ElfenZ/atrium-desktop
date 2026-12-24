@@ -461,11 +461,6 @@ bool DropTrayIconOnMenuBar(const TrayIcon& icon, POINT at)
 
 void InitializeMenuBar(HINSTANCE instance)
 {
-    if (g_app.trayPanel) {
-        g_app.trayPanel->onMenuBarDrag = MoveTrayIconToMenuBar;
-        g_app.trayPanel->onMenuBarDragCancel = CancelTrayMenuBarDrag;
-        g_app.trayPanel->onMenuBarDrop = DropTrayIconOnMenuBar;
-    }
     g_app.menuBar = std::make_unique<MenuBar>(instance, std::wstring{}, true);
     ConfigureMenuBar(*g_app.menuBar);
     if (g_app.extras)

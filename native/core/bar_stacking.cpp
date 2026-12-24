@@ -458,6 +458,7 @@ void Bar::GuardStacking(const wchar_t* why)
     if (!visible_ || tucked_ || dragging_) {
         if (tucked_ && belowTray_) {
             belowTray_ = false;
+            onDropLayoutChanged();
             SetTimer(input_, kGuardTimer, kGuardMs, nullptr);
         }
         return;
@@ -468,8 +469,11 @@ void Bar::GuardStacking(const wchar_t* why)
     const bool trayOver = TrayOverlaps(tray, bar, trayRect);
     const bool allowFs = revealed_ || (settings_.autoHide == L"never" && !settings_.barFullscreenHide);
     const TopWindowScan top = ScanAboveVisual(bar, tray, allowFs);
+    const bool wasBelowTray = belowTray_;
     const TrayAction action =
         GuardTrayTaskbar(visual_, input_, tray, trayOver, top.trayAbove, trayRect, EdgeZone(), belowTray_, trayHeldUp_, raises_, kGuardTimer, kGuardMs);
+    if (belowTray_ != wasBelowTray)
+        onDropLayoutChanged(); // what this bar shows changed (the visible-number snapshot)
     if (action == TrayAction::Raise) {
         if (!top.ignoredCover)
             Raise(); // Up without the user (an app's button flashing): the bar stays in front.

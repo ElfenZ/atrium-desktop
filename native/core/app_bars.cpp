@@ -219,12 +219,6 @@ void ApplyDesktopIcons(const Settings& s, const std::vector<DisplayInfo>& displa
     g_app.desktopIcons->Set(std::move(blocked));
 }
 
-std::wstring PrimaryDisplayId(const std::vector<DisplayInfo>& displays)
-{
-    const auto it = std::ranges::find(displays, true, &DisplayInfo::primary);
-    return it != displays.end() ? it->id : displays.empty() ? std::wstring{} : displays.front().id;
-}
-
 std::vector<WidgetDisplay> BuildWidgetDisplays(const Settings& s, const std::vector<DisplayInfo>& displays)
 {
     std::vector<WidgetDisplay> out;
@@ -273,7 +267,7 @@ void ApplyDesktopAndSystemSettings(const Settings& s)
     Settings stageSettings = s;
     stageSettings.stageManager = g_app.userSettings.stageManager;
     g_app.stage->ApplySettings(stageSettings, displays, g_app.gamePause.paused);
-    g_app.widgets->SetDisplays(BuildWidgetDisplays(s, displays), PrimaryDisplayId(displays), true);
+    g_app.widgets->SetDisplays(BuildWidgetDisplays(s, displays), WidgetLayoutDisplayId(s, displays), true);
     const GenieTiming gt = GenieTimingForSpeed(s.genieSpeed);
     g_app.genie->SetTiming(gt.flightMs, gt.dissolveMs);
     g_app.genie->SetEnabled(s.genieMinimize && s.bar);
@@ -589,7 +583,7 @@ void SyncWidgetBars()
         return;
     const auto& s = g_app.displaySettings;
     const auto& displays = CachedDisplays();
-    g_app.widgets->SetDisplays(BuildWidgetDisplays(s, displays), PrimaryDisplayId(displays), true);
+    g_app.widgets->SetDisplays(BuildWidgetDisplays(s, displays), WidgetLayoutDisplayId(s, displays), true);
 }
 
 const std::vector<DisplayInfo>& CachedDisplays(bool refresh)
@@ -849,37 +843,16 @@ void ConfigureBar(Bar& bar)
     bar.onStartMenu = ShowStartMenu;
     bar.onNotifyClick = [](RECT) { g_app.notes->ToggleCenter(); };
     bar.onTrayClick = ToggleTray;
-    bar.resolveTrayPins = [saved = std::vector<PinnedApp>{},
-                           identities = std::vector<tray_detail::TrayPinIdentity>{}](const std::vector<PinnedApp>& pins) mutable {
-        std::vector<std::shared_ptr<const TrayIcon>> kept;
-        if (!g_app.tray || pins.empty())
-            return kept;
-        if (pins != saved) {
-            saved = pins;
-            identities.clear();
-            for (const auto& pin : pins)
-                identities.push_back(tray_detail::ResolveTrayPinIdentity(detail::ResolveTaskPin(pin)));
-        }
-        const auto icons = g_app.tray->Icons();
-        for (const auto* match : FindLiveDockTrayPins(icons, identities, GetCurrentProcessId())) {
-            auto pin = std::make_shared<TrayIcon>(*match);
-            pin->strictPinnedClick = true;
-            pin->flashing = g_app.trayPanel ? g_app.trayPanel->HasAttention(*match) : match->flashing;
-            kept.push_back(std::move(pin));
-        }
-        return kept;
+    bar.resolveTrayPins = [](const std::vector<PinnedApp>&) { return ResidentTrayIcons(); };
+    bar.trayBadge = [](const TrayIcon& icon) { return TrayIconBadge(icon); };
+    bar.onTrayPinDrag = DragTrayIcon;
+    bar.onTrayPinDrop = [](const TrayIcon& icon, POINT at) { DropTrayIcon(icon, at); };
+    bar.onTrayPinDragCancel = CancelTrayDrag;
+    bar.onTraySourcesChanged = [] {
+        QueueSecondTraySync();
+        QueueBadgeSnapshot();
     };
-    bar.trayBadge = [](const TrayIcon& icon) {
-        if (!icon.trustedIdentity)
-            return 0;
-        const DWORD pid = icon.OwnerPid();
-        const auto messenger = MessengerOfProgram(icon.exe);
-        const int messages = messenger == Messenger::WeChat && pid && g_app.wechat && g_app.wechat->ReadingPid(pid) ?
-                                 g_app.wechat->UnreadForPid(pid) :
-                                 g_app.messengerBadges.TrayCount(messenger, pid, HasOnlyMessengerTrayIcon(messenger));
-        const int general = g_app.noticeBadges.CountFor(notice_badges::TrayKey(icon.exe));
-        return messages + general + g_app.appBadges.Count(BadgeAppOfProgram(icon.exe));
-    };
+    bar.removeHeldByTray = RemoveHeldByTray;
     bar.onTrayPinClick = [](const TrayIcon& icon, RECT cell, bool right, HWND fallbackWindow) {
         if (g_app.menu)
             g_app.menu->Close(); // a pinned icon has no Atrium context-menu command
@@ -950,6 +923,7 @@ void ConfigureBar(Bar& bar)
         SyncDesktopDropBars();
         if (g_app.displaysReady)
             PostMessageW(g_app.host, WM_MONITOR_CAPSULE_REFRESH, 0, 0);
+        QueueBadgeSnapshot();
     };
 }
 
@@ -972,13 +946,20 @@ std::vector<DWORD> TaskItemPids(const TaskItem& t)
 
 bool ContainsPid(const std::vector<DWORD>& pids, DWORD pid) { return std::ranges::find(pids, pid) != pids.end(); }
 
-int WeChatBadgeForItem(const std::vector<DWORD>& pids, const std::vector<DWORD>& otherWeChatPids, bool claimUnclaimed, bool wechatLive, int wechatUnread)
+int WeChatBadgeForItem(const std::vector<DWORD>& pids, const std::vector<DWORD>& otherWeChatPids, bool claimUnclaimed, bool wechatLive, int wechatUnread,
+                       std::vector<DWORD>& readers)
 {
     int total = 0;
     std::set<DWORD> summed;
+    const auto read = [&](DWORD pid, int count) {
+        if (count > 0)
+            readers.push_back(pid);
+        return count;
+    };
     for (DWORD pid : pids) {
         summed.insert(pid);
-        total += (g_app.wechat && g_app.wechat->ReadingPid(pid)) ? g_app.wechat->UnreadForPid(pid) : g_app.messengerBadges.ExactCount(Messenger::WeChat, pid);
+        total += (g_app.wechat && g_app.wechat->ReadingPid(pid)) ? read(pid, g_app.wechat->UnreadForPid(pid)) :
+                                                                   g_app.messengerBadges.ExactCount(Messenger::WeChat, pid);
     }
     if (!claimUnclaimed)
         return total;
@@ -986,7 +967,7 @@ int WeChatBadgeForItem(const std::vector<DWORD>& pids, const std::vector<DWORD>&
     if (g_app.wechat) {
         for (const auto& [pid, cnt] : g_app.wechat->UnreadSnapshot())
             if (unclaimed(pid) && summed.insert(pid).second)
-                total += cnt;
+                total += read(pid, cnt);
     } else if (pids.empty() && wechatLive) {
         total += wechatUnread;
     }
@@ -1028,7 +1009,7 @@ bool FlashMatchesMessengerItem(const FlashingTrayIcon& f, Messenger messenger, c
 
 void ApplyBarItemStatus(TaskItem& t, Messenger messenger, const std::wstring& exe, const std::vector<DWORD>& itemPids,
                         const std::vector<FlashingTrayIcon>& flashing, bool badgesOn, bool wechatLive, int wechatUnread,
-                        const std::vector<DWORD>& allMessengerPids, bool claimUnclaimed)
+                        const std::vector<DWORD>& allMessengerPids, bool claimUnclaimed, std::vector<DWORD>& readers)
 {
     if (!t.attention && !flashing.empty()) {
         for (const FlashingTrayIcon& f : flashing)
@@ -1046,7 +1027,7 @@ void ApplyBarItemStatus(TaskItem& t, Messenger messenger, const std::wstring& ex
         std::vector<DWORD> otherPids = allMessengerPids;
         for (DWORD pid : itemPids)
             std::erase(otherPids, pid);
-        msgBadge = WeChatBadgeForItem(itemPids, otherPids, claimUnclaimed, wechatLive, wechatUnread);
+        msgBadge = WeChatBadgeForItem(itemPids, otherPids, claimUnclaimed, wechatLive, wechatUnread, readers);
     }
     if (msgBadge > 0)
         t.badge = std::max(t.badge, msgBadge);
@@ -1084,7 +1065,7 @@ std::vector<TaskItem> SelectBaseBarItems(const std::vector<TaskItem>* allTasks, 
 }
 
 void ApplyAllBarBadges(std::vector<TaskItem>& items, const std::vector<FlashingTrayIcon>& flashing, bool badgesOn, bool wechatLive, int wechatUnread,
-                       bool anyAppBadges)
+                       bool anyAppBadges, std::map<std::wstring, std::vector<DWORD>>& readers)
 {
     const bool anyNoticeBadges = badgesOn && !g_app.noticeBadges.Empty();
     std::map<Messenger, std::vector<DWORD>> messengerPids;
@@ -1121,8 +1102,11 @@ void ApplyAllBarBadges(std::vector<TaskItem>& items, const std::vector<FlashingT
         const auto pidsIt = messengerPids.find(m);
         const auto ownerIt = unclaimedOwner.find(m);
         const bool claimUnclaimed = (ownerIt != unclaimedOwner.end() && ownerIt->second == i);
+        std::vector<DWORD> read;
         ApplyBarItemStatus(items[i], m, itemMeta[i].exe, itemMeta[i].pids, flashing, badgesOn, wechatLive, wechatUnread,
-                           pidsIt != messengerPids.end() ? pidsIt->second : kNoPids, claimUnclaimed);
+                           pidsIt != messengerPids.end() ? pidsIt->second : kNoPids, claimUnclaimed, read);
+        if (!read.empty())
+            readers.emplace(items[i].key, std::move(read));
     }
 }
 
@@ -1145,10 +1129,34 @@ std::vector<TaskItem> SplitBarWindows(const std::vector<TaskItem>& items)
 
 // The bar's items, lit for attention also where an app's tray icon flashes (QQ and WeChat flash
 // theirs for a new message while they sit in the tray, with no window to flash).
-std::vector<TaskItem> BarItems(const std::vector<TaskItem>* allTasks)
+int TrayIconBadge(const TrayIcon& icon, std::vector<DWORD>* readers)
 {
+    if (!icon.trustedIdentity)
+        return 0;
+    const DWORD pid = icon.OwnerPid();
+    const auto messenger = MessengerOfProgram(icon.exe);
+    int messages = 0;
+    if (messenger == Messenger::WeChat && pid && g_app.wechat && g_app.wechat->ReadingPid(pid)) {
+        messages = g_app.wechat->UnreadForPid(pid);
+        if (readers && messages > 0)
+            readers->push_back(pid);
+    } else {
+        messages = g_app.messengerBadges.TrayCount(messenger, pid, HasOnlyMessengerTrayIcon(messenger));
+    }
+    return messages + notice_badges::TrayBadgeCount(g_app.noticeBadges, icon) + g_app.appBadges.Count(BadgeAppOfProgram(icon.exe));
+}
+
+// Attention also where an app's tray icon flashes (QQ and WeChat flash theirs for a new message
+// while they sit in the tray, with no window to flash), and the unread numbers.
+std::vector<TaskItem> BadgedTasks(const std::vector<TaskItem>& all, std::map<std::wstring, std::vector<DWORD>>& readers)
+{
+    std::vector<TaskItem> items = all;
     const bool badgesOn = g_app.displaySettings.barBadges;
-    std::vector<TaskItem> items = SelectBaseBarItems(allTasks, badgesOn);
+    if (!badgesOn) {
+        for (TaskItem& t : items)
+            t.badge = 0;
+    }
+    readers.clear();
     const std::vector<FlashingTrayIcon> flashing = g_app.tray && !IsDevelopmentBuild() ? g_app.tray->FlashingIcons() : std::vector<FlashingTrayIcon>{};
     const bool wechatLive = badgesOn && g_app.wechat && g_app.wechat->Reading();
     const int wechatUnread = wechatLive ? g_app.wechat->Unread() : 0;
@@ -1158,7 +1166,16 @@ std::vector<TaskItem> BarItems(const std::vector<TaskItem>* allTasks)
                                                  [](Messenger m) { return g_app.messengerBadges.Count(m) > 0; }));
     const bool anyAppBadges = badgesOn && g_app.appBadges.Any();
     if (!flashing.empty() || anyMessengerBadges || anyAppBadges || (badgesOn && !g_app.noticeBadges.Empty()))
-        ApplyAllBarBadges(items, flashing, badgesOn, wechatLive, wechatUnread, anyAppBadges);
+        ApplyAllBarBadges(items, flashing, badgesOn, wechatLive, wechatUnread, anyAppBadges, readers);
+    return items;
+}
+
+// The bar's items.
+std::vector<TaskItem> BarItems(const std::vector<TaskItem>* allTasks)
+{
+    const bool badgesOn = g_app.displaySettings.barBadges;
+    const std::vector<TaskItem> items = BadgedTasks(SelectBaseBarItems(allTasks, badgesOn), g_app.wechatReaders);
+    QueueBadgeSnapshot();
     if (g_app.displaySettings.barCombine)
         return items;
     return SplitBarWindows(items);
@@ -1248,6 +1265,7 @@ void SyncDisplayBars(const Settings& s, bool refresh, bool workAreaOnly)
     SyncWidgetBars();
     g_app.widgets->SetEnabled(settings.widgets);
     SyncMonitorCapsules();
+    SyncSecondTray();
     SyncWidgetBars();
     SyncDesktopBackdropPause();
     g_app.notes->PanelsChanged();
@@ -1270,6 +1288,7 @@ RECT CapsuleWorkArea(HMONITOR monitor, const MONITORINFO& info)
 
 void SyncMonitorCapsules()
 {
+    QueueSecondTraySync(); // it steps aside and comes back with the capsule (foreground, full screen)
     const Settings& s = g_app.displaySettings;
     if (!g_app.widgets)
         return;
@@ -1412,7 +1431,8 @@ void UpdateDesktopMonitor(bool notify)
 {
     const auto& displays = CachedDisplays();
     g_app.stage->SyncDisplays(displays, true);
-    g_app.widgets->SetDisplays(BuildWidgetDisplays(g_app.displaySettings, displays), PrimaryDisplayId(displays), true, true);
+    const auto& s = g_app.displaySettings;
+    g_app.widgets->SetDisplays(BuildWidgetDisplays(s, displays), WidgetLayoutDisplayId(s, displays), true, true);
     if (notify)
         g_app.notes->PanelsChanged();
 }

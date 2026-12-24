@@ -15,6 +15,8 @@
 #include <string>
 #include <string_view>
 
+namespace atrium { struct TrayIcon; }
+
 namespace atrium::notice_badges {
 
 // The count stops growing at kMaxCount (as the BadgeApp tracker stops at 999); the painters
@@ -30,6 +32,8 @@ inline bool CountsAsGenericBadge(std::wstring_view source, BadgeApp badgeApp, Me
 }
 
 inline std::wstring TrayKey(const std::wstring& exe) { return exe.empty() ? std::wstring{} : L"tray:" + FoldCase(exe); }
+// Registration identity, as opposed to the legacy executable-wide badge key.
+std::wstring TrayBadgeKey(const TrayIcon& icon);
 
 enum class FlashChannel { Window, Tray };
 
@@ -67,15 +71,46 @@ public:
         return value;
     }
 
-    uint64_t Credit(const std::wstring& task, const std::wstring& tray, bool foreground, bool ambiguous)
+    uint64_t Credit(const std::wstring& task, const std::wstring& tray, bool foreground, bool ambiguous, bool exactTask = true,
+                    const std::wstring& trayRegistration = {})
     {
-        if (foreground || ambiguous || (task.empty() && tray.empty()))
+        if (foreground || ambiguous)
             return 0;
-        auto& keys = credits_[++nextCredit_];
-        keys = {task, tray};
-        for (const auto& key : keys)
-            Add(key);
+        CreditEntry entry;
+        if (!task.empty() && counts_[task] < kMaxCount) {
+            Add(task);
+            entry.keys[0] = task;
+            entry.exactTask = exactTask;
+        }
+        if (!tray.empty() && tray != task && counts_[tray] < kMaxCount) {
+            Add(tray);
+            entry.keys[1] = tray;
+            entry.trayRegistration = trayRegistration;
+        }
+        if (entry.keys[0].empty() && entry.keys[1].empty())
+            return 0;
+        credits_.emplace(++nextCredit_, std::move(entry));
         return nextCredit_;
+    }
+
+    // A flash, a broad display-name match, and another icon of the same EXE
+    // may each draw a number without representing this particular toast.
+    template<class Output> void AddVisibleCredits(const std::wstring& task, const std::wstring& trayRegistration, int painted, Output& out) const
+    {
+        if (painted <= 0 || (task.empty() && trayRegistration.empty()))
+            return;
+        const auto showsCountedNotices = [&](const std::wstring& key) {
+            const auto counted = counts_.find(key);
+            return counted != counts_.end() && counted->second <= painted && counted->second == CountFor(key);
+        };
+        const bool taskCountShown = !task.empty() && showsCountedNotices(task);
+        for (const auto& [credit, entry] : credits_) {
+            const bool taskCovered = taskCountShown && entry.exactTask && task == entry.keys[0];
+            const bool trayCovered = !entry.keys[1].empty() && !trayRegistration.empty() && trayRegistration == entry.trayRegistration &&
+                                     showsCountedNotices(entry.keys[1]);
+            if (taskCovered || trayCovered)
+                out.insert(credit);
+        }
     }
 
     bool Forget(uint64_t credit)
@@ -84,7 +119,7 @@ public:
         if (found == credits_.end())
             return false;
         bool changed = false;
-        for (const auto& key : found->second) {
+        for (const auto& key : found->second.keys) {
             auto it = counts_.find(key);
             if (it == counts_.end())
                 continue;
@@ -113,10 +148,11 @@ public:
         const bool flashed = flashes_.erase(key) != 0;
         if (counts_.erase(key) == 0)
             return flashed;
-        for (auto& [_, keys] : credits_)
-            for (auto& credited : keys)
+        for (auto& [_, entry] : credits_)
+            for (auto& credited : entry.keys)
                 if (credited == key)
                     credited.clear();
+        std::erase_if(credits_, [](const auto& pair) { return pair.second.keys[0].empty() && pair.second.keys[1].empty(); });
         return true;
     }
 
@@ -159,7 +195,15 @@ public:
 private:
     std::map<std::wstring, int> counts_, flashes_;
     uint64_t nextCredit_ = 0;
-    std::map<uint64_t, std::array<std::wstring, 2>> credits_;
+    struct CreditEntry {
+        std::array<std::wstring, 2> keys;
+        bool exactTask = false;
+        std::wstring trayRegistration;
+    };
+    std::map<uint64_t, CreditEntry> credits_;
 };
+
+// Prefer the registration's own count; use the legacy executable estimate only when it has none.
+int TrayBadgeCount(const NoticeBadgeCounts& counts, const TrayIcon& icon);
 
 } // namespace atrium::notice_badges

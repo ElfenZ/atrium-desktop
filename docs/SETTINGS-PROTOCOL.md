@@ -4,7 +4,7 @@
 
 ## 设置文件
 
-`%LOCALAPPDATA%\Atrium\settings.json`，UTF-8，一个扁平 JSON 对象，原子替换写入。缺少的键取默认值，超出范围的值被截断，格式错误的文件整体回退到默认值（Core 日志会记录）。
+`%LOCALAPPDATA%\Atrium\settings.json`，UTF-8，一个扁平 JSON 对象，原子替换写入。缺少的键取默认值，超出范围的数值限制在允许范围内，格式错误的文件整体回退到默认值（Core 日志会记录）。
 
 | 键 | 类型 | 范围 | 默认（液态，参照 macOS Liquid Glass） | 说明 |
 | --- | --- | --- | --- | --- |
@@ -23,6 +23,7 @@
 | `materialLaunchpad` | object / null | 同 `materialTaskbar` | null | 启动台自己的材质，格式同 `materialTaskbar` |
 | `materialSpotlight` | object / null | 同 `materialTaskbar` | null | 聚焦搜索自己的材质，格式同 `materialTaskbar` |
 | `materialWidgets` | object / null | 同 `materialTaskbar` | null | 桌面小组件自己的材质，格式同 `materialTaskbar` |
+| `materialSecondTray` | object / null | 同 `materialTaskbar` | null | 第二托盘自己的材质，包含独立透明度；`null` 时跟随全局材质 |
 | `cornerRadius` | number | 0–200 DIP | 30 | 绘制时不超过高度的一半 |
 | `width` | number | 200–8000 DIP | 1200 | `autoWidth` 关闭时的固定宽度，不超过工作区 |
 | `height` | number | 32–160 DIP | 60 | |
@@ -32,6 +33,13 @@
 | `showTray` | bool | | true | 系统托盘入口；关闭时也隐藏底栏常驻托盘图标 |
 | `mergePinnedTrayTasks` | bool | | true | 底栏常驻托盘图标可见时，同一应用未固定到应用区的运行任务并入该托盘图标；已固定或无法确认身份的任务继续显示 |
 | `trayPins` | object[] | 与 `pins` 的项相同，可附加 `trayGuid`（带花括号、连字符和小写十六进制的非零 GUID），有有效 GUID 时可不填写路径或 AUMID；按显示顺序 | `[]` | 底栏常驻托盘，最多 16 个，与 `menuBarApps` 独立。有 `trayGuid` 时只认该注册，无效值会丢弃该项；缺少此字段时按程序完整路径或包族唯一匹配。点击只发送给选定的注册，宿主发送失败后不按程序唤起其他图标。浏览器网页应用和指定浏览器配置的快捷方式不继承浏览器的托盘身份。未匹配、存在歧义或空间不足时，现有图标仍可从托盘入口打开 |
+| `trayHiddenOrder` | object[] | 同 `trayPins`，按显示顺序 | `[]` | 隐藏面板自定义顺序。未记录的图标按原托盘顺序排在后面；离线条目保留位置 |
+| `secondTrayPins` | object[] | 同 `trayPins`，按显示顺序，最多 16 个 | `[]` | 全局唯一的第二托盘，只显示唯一匹配的在线图标。存放在这里的应用固定项不会被删除；窗口成功承接图标后才从原入口移除重复显示 |
+| `secondTray` | bool | | true | 启用第二托盘。没有在线图标时不显示；停用时保留顺序及位置，图标回到原有入口 |
+| `secondTrayVertical` | bool | | false | 第二托盘纵向排列；关闭时横向排列 |
+| `secondTrayDisplay` | string | 显示器设备接口 ID 或空字符串 | `""` | 第二托盘所在屏幕；空值跟随主屏。若屏幕断开，临时在可用屏幕显示，原 ID 保留 |
+| `secondTrayX` | number | 0–1000 | 500 | 第二托盘在显示器工作区内的横向位置，以千分位保存 |
+| `secondTrayY` | number | 0–1000 | 850 | 第二托盘在显示器工作区内的纵向位置，以千分位保存 |
 | `trayHost` | bool | | true | “接管托盘图标”：Atrium 用自己的 Shell_TrayWnd 窗口接收各应用的托盘图标（实时图片、回调消息），并原样转发给 Explorer；点击按系统托盘协议直接发给应用。关闭时从 Explorer 的托盘读取。切换后立即生效（见 docs/TRAY.md） |
 | `showStart` | bool | | true | 任务栏左侧的开始按钮 |
 | `startTray` | bool | | true | 开始菜单底部胶囊里的托盘按钮 |
@@ -161,7 +169,7 @@
 | `dockDisplayMode` | string | `primary` / `follow` / `fixed` / `all` | `follow` | `follow` 在各屏设置的边缘停留后唤出同一条 Dock，`all` 按各屏配置显示。旧版 `primary`、`fixed` 在首次启动时迁移。 |
 | `dockDisplayDelay` | number | 100–2000 ms | 450 | 跨屏唤出的连续停留时间；拖动图标、文件或使用弹出面板时不切屏 |
 | `dockDisplay` | string | 显示器设备接口 ID，或空字符串 | `""` | `fixed` 模式的目标；空值跟随系统主屏；断开后临时使用主屏，保留 ID 供重连恢复 |
-| `desktopDisplay` | string | 显示器设备接口 ID，或空字符串 | `""` | `widgetDisplayMode` 为 `desktop` 时小组件以及 `stageDisplayMode` 为 `desktop` 时台前调度使用的屏幕，独立于 Dock；空值跟随系统主屏；切换前恢复原屏幕中台前调度收起的窗口 |
+| `desktopDisplay` | string | 显示器设备接口 ID，或空字符串 | `""` | 旧版桌面屏幕。迁移后，各屏是否显示小组件及台前调度由 `displays` 决定；此字段仍指定没有屏幕 ID 的旧小组件及新屏幕复制布局的来源。来源未连接或未指定时使用系统主屏，不改写已保存的 ID |
 | `taskbarApps` | string | `all` / `primaryAndWindow` / `window` | `all` | 运行中的应用分别显示在所有任务栏、系统主屏和窗口所在屏、或仅窗口所在屏；固定应用保留，运行标记和预览只使用符合规则的窗口 |
 | `taskbarRightPrimaryOnly` | bool | | false | 仅在系统主屏显示任务栏右侧元素；副屏隐藏托盘、状态圆环、时钟日期、通知入口及分隔线，不保留占位；各元素原有的显示开关保持不变，也适用于跨屏唤出和固定显示器模式 |
 | `windowsContextMenu` | bool | | true | 图标右键菜单显示 Windows 风格的内容：程序自己的跳转列表（已固定、常用、最近使用的文件夹和工作区、任务），以及“以管理员身份运行”“属性”；关闭后恢复 Atrium 原来的菜单。旧配置没有这一项时为开启 |
@@ -264,7 +272,7 @@
 | --- | --- | --- |
 | `{"op":"get"}` | `{"op":"state","protocol":1,"instanceId":"…","revision":1,"elevated":false,"saved":{…},"current":{…},"path":"…"}` | 已保存值与当前生效值（可能含未保存预览）、核心实例标识 `instanceId`、单调修订号 `revision`（从 1 起，每次 Core 自身修改或 `commit` 成功落盘后递增）以及当前核心是否以管理员权限运行（`elevated`） |
 | `{"op":"quit"}` | `{"op":"ok"}` 或 `{"op":"error","message":…}` | 请核心退出（供普通权限设置窗口请求高权限核心退出时使用） |
-| `{"op":"preview","settings":{…}}` | `{"op":"ok"}` | 只改内存，立即重绘；可只发部分键 |
+| `{"op":"preview","settings":{…}}` | `{"op":"ok"}` | 只改内存，立即重绘；可只发部分键。常驻区或第二托盘超过 16 个位置时拒绝更新，离线条目计入上限；已超限的外部配置仍可原样保存或缩减，不截断列表 |
 | `{"op":"commit","instanceId":"…","expectedRevision":1,"settings":{…}}` | `{"op":"ok","instanceId":"…","revision":2,"warning":…}`（`warning` 可省）、`{"op":"conflict","instanceId":"…","revision":2,"saved":{…},"current":{…},"message":"settings changed since last read"}` 或 `{"op":"error","message":…}` | 仅当请求中的 `instanceId` 与 `expectedRevision`（若有）均与当前服务端一致时才写盘并递增 `revision`；否则拒绝覆盖并返回 `conflict` 与最新快照（旧客户端不带这两个字段时保持兼容）。文件已保存但自启修改失败时仍返回 `ok` 与 `warning`，界面接受保存快照并显示警告 |
 | `{"op":"cancel"}` | `{"op":"ok"}` | 恢复到已保存值 |
 | `{"op":"add-widget","kind":"clock","size":"small","options":{"display":"…"}}` | `{"op":"ok"}` 或 `{"op":"error","message":…}` | 在目标屏幕添加小组件并保存布局。可省略 options，省略时使用默认屏幕。 |
@@ -272,7 +280,7 @@
 | `{"op":"set-monitor-capsule","visible":true}` | `{"op":"ok"}` 或 `{"op":"error","message":…}` | 要求 `widgetsOn` 已开启。从图库立即保存显示开关，保留其他待保存设置 |
 | `{"op":"monitor-capsule-topmost"}` | `{"op":"ok","enabled":false}` 或 `{"op":"error","message":…}` | 读取胶囊自己的置顶状态。加布尔值 `enabled` 即时保存到 `widgets.json`，与右键菜单共用；回复值为当前状态 |
 | `{"op":"monitor-metrics","active":true}` | `{"op":"ok","metrics":{…}}` | 读取最近采样，键为读数 ID，值为数值；无读数的键省略，无可用采样时返回空对象。`active` 默认 `true`，检查器关闭时发送 `false` 停止该订阅 |
-| `{"op":"tray-apps"}` | `{"op":"ok","apps":[…]}` | 读取当前 TrayModel 中能安全固定的图标，不改设置、不打开窗口。每项沿用 `trayPins` 格式；可包含临时显示的 `label`（隐私模式省略），以及现有固定项中与同一图标匹配的 `matchingPins`（旧版读取首项 `matchingPin`）。判重时两项都有 GUID 就比 GUID，否则比较完整路径和 AUMID；指向同一当前图标的别名也只保留一项。未注册的应用仍可手工添加 |
+| `{"op":"tray-apps"}` | `{"op":"ok","apps":[…]}` | 读取可用稳定身份重新定位的在线图标，不改设置、不打开窗口。每项沿用 `trayPins` 格式，并返回配置归属 `zone`（`resident`、`hidden`、`second`）和区内在线序号 `zoneIndex`（从 0 起；不考虑窗口开关和空间溢出）。可包含 `label`（隐私模式省略）、与当前图标匹配的各区已存条目 `matchingPins`（常驻条目排在最前，旧版读取首项 `matchingPin`）。未注册的应用仍可手工固定到常驻区 |
 | `{"op":"pick-apps","for":"menubar"}` | `{"op":"ok","id":1}` 或 `{"op":"error","message":…}` | 在启动台里挑选应用（`for`：`menubar` 菜单栏应用，`stage` 台前调度不管理的应用，`dock` 任务栏应用，`tray` 底栏常驻托盘应用），复用给分区添加应用的选择界面；立即返回挑选的 `id`，结果用 `pick-result` 取。仅 `for=tray` 的结果可能附带 `trayGuid`；只有选中应用当前有唯一匹配、且图标带 GUID 时才返回。没有可用托盘身份的选择不加入返回列表 |
 | `{"op":"pick-result","id":1}` | `{"op":"pending"}`、`{"op":"ok","apps":[{"name","path","args","aumid","exe","stageEntry"}…]}`、`{"op":"cancelled","apps":[]}` 或 `{"op":"error","message":"unknown pick"}` | 挑选的结果：还在挑选时为 `pending`；点“完成”后返回所选应用（原本已选的在前，其余按勾选顺序），每项含固定用的字段、程序路径 `exe`，以及台前调度排除列表使用的 `stageEntry`（程序文件名，打包应用为包名前缀）；取消、按 Esc 或关闭启动台为 `cancelled`。结果只能取一次 |
 

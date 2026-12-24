@@ -310,6 +310,8 @@ void ReadPinsJson(const json::JsonObject& o, Settings& s)
         s.pins = std::move(pins);
     ReadPinArrayJson(o, L"menuBarApps", s.menuBarApps);
     ReadPinArrayJson(o, L"trayPins", s.trayPins, true);
+    ReadPinArrayJson(o, L"trayHiddenOrder", s.trayHiddenOrder, true);
+    ReadPinArrayJson(o, L"secondTrayPins", s.secondTrayPins, true);
 }
 
 void ReadExtrasSettingsJson(const json::JsonObject& o, Settings& s)
@@ -365,6 +367,11 @@ void ReadExtrasSettingsJson(const json::JsonObject& o, Settings& s)
     };
     place(L"desktopLyricsX", s.desktopLyricsX);
     place(L"desktopLyricsY", s.desktopLyricsY);
+    flag(L"secondTray", s.secondTray);
+    flag(L"secondTrayVertical", s.secondTrayVertical);
+    str(L"secondTrayDisplay", s.secondTrayDisplay);
+    place(L"secondTrayX", s.secondTrayX);
+    place(L"secondTrayY", s.secondTrayY);
     flag(L"showFolderStacks", s.showFolderStacks);
     str(L"folderStackLayout", s.folderStackLayout);
     if (o.HasKey(L"folderStackMax") && o.GetNamedValue(L"folderStackMax").ValueType() == json::JsonValueType::Number) {
@@ -554,6 +561,11 @@ void WriteExtrasJson(const json::JsonObject& o, const Settings& s)
     str(L"desktopLyricsDisplay", s.desktopLyricsDisplay);
     o.SetNamedValue(L"desktopLyricsX", json::JsonValue::CreateNumberValue(s.desktopLyricsX));
     o.SetNamedValue(L"desktopLyricsY", json::JsonValue::CreateNumberValue(s.desktopLyricsY));
+    flag(L"secondTray", s.secondTray);
+    flag(L"secondTrayVertical", s.secondTrayVertical);
+    str(L"secondTrayDisplay", s.secondTrayDisplay);
+    o.SetNamedValue(L"secondTrayX", json::JsonValue::CreateNumberValue(s.secondTrayX));
+    o.SetNamedValue(L"secondTrayY", json::JsonValue::CreateNumberValue(s.secondTrayY));
     flag(L"showFolderStacks", s.showFolderStacks);
     str(L"folderStackLayout", s.folderStackLayout);
     o.SetNamedValue(L"folderStackMax", json::JsonValue::CreateNumberValue(s.folderStackMax));
@@ -794,6 +806,8 @@ void WritePinsJson(const json::JsonObject& o, const Settings& s)
         WritePinArrayJson(o, L"pins", *s.pins);
     WritePinArrayJson(o, L"menuBarApps", s.menuBarApps);
     WritePinArrayJson(o, L"trayPins", s.trayPins, true);
+    WritePinArrayJson(o, L"trayHiddenOrder", s.trayHiddenOrder, true);
+    WritePinArrayJson(o, L"secondTrayPins", s.secondTrayPins, true);
 }
 
 // Launchpad's and Spotlight's choices: their looks and the shortcuts that open them.
@@ -1063,8 +1077,12 @@ void Settings::Clamp()
     controlButtonSize = std::clamp(controlButtonSize, 56, 72);
     NormalizeMenuBar(menuBarStyle, menuBarItems, menuBarApps);
     DeduplicateTrayPins(trayPins);
-    if (trayPins.size() > 16)
-        trayPins.resize(16);
+    DeduplicateTrayPins(trayHiddenOrder, SameStoredTrayIdentity);
+    DeduplicateTrayPins(secondTrayPins, SameStoredTrayIdentity);
+    // External edits may exceed capacity. Keep their order on disk; the live projection
+    // caps visible slots and edit operations reject additional entries.
+    secondTrayX = std::clamp(secondTrayX, 0, 1000);
+    secondTrayY = std::clamp(secondTrayY, 0, 1000);
     if (pins && pins->size() > 64)
         pins->resize(64);
     if (preset != L"liquid" && preset != L"frosted")

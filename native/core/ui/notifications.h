@@ -9,6 +9,7 @@
 
 #include "bar_edge.h"
 #include "notice.h"
+#include "notice_coverage.h"
 #include "shell/messengers.h"
 #include "ui/kit.h"
 #include "ui/surface.h"
@@ -35,8 +36,8 @@ public:
     // (a generic Windows-toast badge) is cleared.
     std::function<void(const Notice&)> onRead;
     std::function<bool(const Notice&)> onActivate; // runs the notice's action
-    std::function<bool(const Notice&)> tryToast; // true if the listener will report completion
-    void FinishActivation(uint64_t id, bool activated);
+    std::function<ToastActivationRequest(const Notice&)> tryToast;
+    void FinishActivation(uint64_t id, ToastActivationResult result);
     void CancelToastActivations();
     std::function<IconImage(const Notice&)> resolveIcon; // resolves the sender's app icon for the card
     // True while another of Atrium's panels is open: new cards wait for it to
@@ -49,6 +50,9 @@ public:
     bool Post(Notice n, bool silent = false); // Windows toasts always go straight to the center
     void ClearPreparedUpdate();
     void PanelsChanged(); // a panel opened: the cards on screen step aside
+    // The unread badges on screen now, replacing the last set. Cards they account for in full
+    // leave the centre and the bell's count; the inbox and popups keep them.
+    void SetVisibleNoticeBadges(NoticeBadgeCoverage coverage);
     void ToggleCenter(bool expand = false);
     bool CenterVisible() const { return center_.surface && center_.surface->Visible(); }
     void DismissPopup();
@@ -63,6 +67,7 @@ public:
     bool MarkMessengerRead(Messenger m, DWORD pid = 0);
 
 private:
+    friend struct NotificationsTestAccess; // native/tests/notification_stability.cpp
     enum class Mode { Popup, Center };
     struct Hit {
         D2D1_RECT_F rect;
@@ -81,6 +86,7 @@ private:
         std::unique_ptr<Surface> surface;
         std::vector<Hit> hits;
         std::wstring hover, pressed;
+        uint64_t pressedFront = 0; // the stack's front card when it was pressed
         bool tracking = false;
         float scroll = 0, scrollTarget = 0, contentH = 0, viewH = 0; // the wheel sets the target; the list glides there
         float contentTop = 0; // top-right centre: cards start below the control capsule
@@ -104,6 +110,8 @@ private:
         bool stacked = false;  // the cards are a stack (as last painted)
         size_t count = 0;      // cards shown (as last painted)
         int front = 0;         // the card in front (its text shows)
+        uint64_t frontId = 0;  // its notice
+        bool snap = false;     // the card size changed: places jump instead of gliding
     };
 
     struct PaintFrame;
@@ -115,7 +123,7 @@ private:
     void StepSingleCard(View& v, Canvas& c, size_t i, const Notice& n, PaintFrame& f);
     void PaintCardLayer(View& v, Canvas& c, const std::vector<const Notice*>& shown, PaintFrame& f);
     void PaintControlsPill(Mode mode, View& v, Canvas& c, size_t shownCount, PaintFrame& f);
-    void PaintCard(Canvas& c, const Notice& n, D2D1_RECT_F r, int index, View& v, bool full, float alpha, bool hideBody);
+    void PaintCard(Canvas& c, const Notice& n, D2D1_RECT_F r, int index, View& v, bool full, float alpha, bool compact, bool identity);
     void PushStack(View& v, size_t n, int wheelDelta); // the wheel over a stack
     bool StepStack(View& v, size_t n, float dtMs);     // true while the stack moves
     // A card at `index` of what `mode` shows was added (+1) or goes (-1):
@@ -144,8 +152,19 @@ private:
     float CardHeight() const;
     float CardRadius() const; // the bar's, as far as the card's height allows
     std::vector<const Notice*> Shown(Mode mode) const;
+    bool Listed(const Notice& n) const; // in the centre: not accounted for by a badge on screen
+    std::vector<uint64_t> ListedIds() const;
+    void KeepStackFront(const std::vector<uint64_t>& before);
+    void MarkListedRead(); // what opening the centre reads
+    void ShiftOut(Mode mode, uint64_t id); // the card is about to leave what `mode` shows
+    void ClearFrom(Mode mode);
     int QuietState() const;
-    bool BodyHidden() const;
+    bool PresentationMode() const;
+    void RefreshPrivacy(); // picks the card size: details off, or a presentation running
+    // Windows does not announce presentation mode, and a resting card paints nothing: while
+    // cards are on screen they ask.
+    void OnPrivacyTimer();
+    void Reflow();
     void HidePopup(const wchar_t* why);
     void ApplyAlways(bool notifyAlways);
     void ArmPopupTimer();
@@ -153,7 +172,7 @@ private:
     void OnPopupPresented();
     bool ShowControls(Mode mode) const;
     bool CanCollapse(Mode mode, bool column) const;
-    size_t LiveCount(Mode mode, size_t shownCount) const;
+    size_t LiveCount(Mode mode) const; // what "clear all" from `mode` would take
     void Withdraw(const Notice& withdrawal);
     void ResetView(View& v);
     View& ViewOf(Mode mode) { return mode == Mode::Popup ? popup_ : center_; }
@@ -165,11 +184,15 @@ private:
     std::vector<uint64_t> popupIds_; // shown by the popup, newest first
     bool expanded_ = false;
     uint64_t nextId_ = 1;
-    static constexpr UINT_PTR kPopupTimer = 1;
+    static constexpr UINT_PTR kPopupTimer = 1, kPrivacyTimer = 4;
+    static constexpr UINT kPrivacyMs = 500;
     static constexpr double kLeaveMs = 340;
     double timeout_ = 6;
     bool always_ = false;
     bool hideBody_ = false;
+    bool compact_ = false, presentation_ = false; // as laid out (RefreshPrivacy)
+    std::function<bool()> presentationQuery_;     // tests only; empty: Windows' notification state
+    NoticeBadgeCoverage coverage_;                // the badges on screen
     bool showIcon_ = true;
     bool notifyFullscreen_ = false;
     bool dnd_ = false;

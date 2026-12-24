@@ -46,6 +46,7 @@ struct TaskItem {
     std::vector<HWND> flashing; // those of `windows` that flash
     // True while the app has a visible window or a notification-area icon.
     bool running = false;
+    std::wstring pinLauncherExe; // resolved program of a non-specific pin, even when its key is an AUMID
 };
 
 bool AllowsMultipleWindows(const PinnedApp& app);

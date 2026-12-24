@@ -46,6 +46,7 @@
 #include "ui/menu_bar.h"
 #include "ui/monitor_capsule.h"
 #include "ui/notifications.h"
+#include "ui/second_tray.h"
 #include "ui/stage_host.h"
 #include "ui/start_menu.h"
 #include "ui/tray_panel.h"
@@ -80,6 +81,8 @@ template<class Panel, class OpenFn> void TogglePopup(Panel& panel, OpenFn open)
 
 std::optional<RECT> GenieIconTarget(HWND window)
 {
+    if (auto slot = SecondTraySlot(window)) // no taskbar has an entry for it: it flies to its icon there
+        return slot;
     std::vector<GenieBarCandidate> bars;
     ForBars([&](Bar& bar) {
         if (!bar.Visible())
@@ -135,6 +138,7 @@ void OnTasksChanged()
     if (g_app.trayPanel)
         g_app.trayPanel->SetAttention(all);
     ForMenuBars([](MenuBar& bar) { bar.TrayChanged(); }); // the kept apps' tray icons wait for attention as the tray's do
+    SyncSecondTray(&all);
     const double t1 = ClockMs();
     const auto items = BarItems(&all);
     const double t2 = ClockMs();
@@ -225,7 +229,7 @@ void BindNoteAndWidgetCallbacks()
     g_app.notes->bellRect = [] { return ActiveBar().EntryRect(L"#notify"); };
     g_app.notes->barRect = [] { return ActiveBar().BarRect(); };
     g_app.notes->onUnread = [](int n) { ForBars([&](Bar& bar) { bar.SetUnread(n); }); };
-    g_app.notes->tryToast = [](const Notice& n) { return g_app.listener && g_app.listener->Activate(n); };
+    g_app.notes->tryToast = [](const Notice& n) { return g_app.listener ? g_app.listener->Activate(n) : ToastActivationRequest::Unavailable; };
     g_app.notes->onActivate = [](const Notice& n) { return RunNoticeAction(NoticeEnv(), n); };
     g_app.notes->onRead = [](const Notice& n) { ForgetNoticeBadge(n); };
     g_app.notes->resolveIcon = [](const Notice& n) { return ResolveNoticeIcon(NoticeEnv(), n); };
@@ -679,6 +683,7 @@ void InitializeSubsystems(HINSTANCE instance, Settings& settings)
     g_app.start->onStatusRequest = UpdateStatus;
     g_app.calendar = std::make_unique<CalendarPanel>(instance);
     InitializeMenuBar(instance);
+    InitializeTrayRegions(instance);
     g_app.widgets = std::make_unique<DesktopWidgets>(instance);
     g_app.widgets->ReloadLanguage();
     g_app.stage = std::make_unique<StageHost>(instance, *g_app.tasks);
@@ -875,6 +880,7 @@ void ShutdownApp(HANDLE mutex, std::thread& startupThread)
     g_app.wechat.reset(), g_app.feishu.reset(), g_app.usb.reset();
     g_app.notes.reset(), g_app.widgets.reset(), g_app.calendar.reset(), g_app.control.reset();
     g_app.desktopIcons.reset();
+    ShutdownTrayRegions();
     g_app.trayPanel.reset(), g_app.tray.reset(), g_app.start.reset();
     StopAppMenuJumpWorker();
     g_app.menu.reset(), g_app.preview.reset();

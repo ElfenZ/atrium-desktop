@@ -1,6 +1,7 @@
 #include "shell/taskbar_visibility.h"
 #include "shell/tray_model.h"
 #include "shell/tray_pointer.h"
+#include "ui/second_tray.h"
 #include "ui/tray_panel.h"
 
 #include <gtest/gtest.h>
@@ -40,7 +41,80 @@ struct TrayPanelTestAccess {
 
 } // namespace atrium
 
+// The second tray on a window that is never shown, with its own pointer and buttons.
+namespace atrium {
+
+struct SecondTrayTestAccess {
+    struct Input {
+        POINT cursor{};
+        bool left = true, escape = false;
+    };
+    static void Configure(SecondTray& tray, std::vector<SecondTrayItem> items, Input& input)
+    {
+        tray.items_ = std::move(items);
+        tray.layout_ = LayoutSecondTray(tray.items_.size(), false, 1000);
+        tray.body_.Move(RECT{100, 100, 500, 200}, true);
+        tray.cursor_ = [&input](POINT& at) { return at = input.cursor, true; };
+        tray.keyDown_ = [&input](int vk) { return vk == VK_ESCAPE ? input.escape : input.left; };
+    }
+    static POINT Cell(const SecondTray& tray, size_t i)
+    {
+        const auto& r = tray.layout_.cells[i];
+        const float s = tray.body_.Scale();
+        return {LONG((r.left + r.right) / 2 * s), LONG((r.top + r.bottom) / 2 * s)};
+    }
+    static POINT Screen(const SecondTray& tray, POINT content) { return tray.body_.ContentToScreen(content); }
+    static RECT Rect(const SecondTray& tray) { return tray.body_.Rect(); }
+    static HWND Hwnd(const SecondTray& tray) { return tray.body_.Hwnd(); }
+    static void Send(SecondTray& tray, UINT message, WPARAM w, POINT content)
+    {
+        LRESULT result = 0;
+        EXPECT_TRUE(tray.Message(message, w, MAKELPARAM(content.x, content.y), result));
+    }
+    static void Poll(SecondTray& tray) { Send(tray, WM_TIMER, SecondTray::kDragTimer, {}); }
+    // The content surface, far off every screen, and its frame and device events as it reports them.
+    static void ShowOffScreen(SecondTray& tray) { tray.body_.Show(RECT{-8000, -8000, -7800, -7940}, false, POINT{-8000, -8000}, false, false); }
+    static void List(SecondTray& tray, std::vector<SecondTrayItem> items) { tray.items_ = std::move(items); }
+    static void Present(SecondTray& tray)
+    {
+        tray.painted_ = tray.items_;
+        tray.body_.onPresented();
+    }
+    static void LoseDevice(SecondTray& tray) { tray.body_.onLost(); }
+    static void Hide(SecondTray& tray) { tray.Hide(); }
+};
+
+} // namespace atrium
+
 namespace {
+
+SecondTrayItem TestItem(const wchar_t* exe, const wchar_t* host)
+{
+    auto icon = std::make_shared<TrayIcon>();
+    icon->exe = exe;
+    icon->hostKey = host;
+    SecondTrayItem item;
+    item.icon = std::move(icon);
+    return item;
+}
+
+struct SecondTrayEvents {
+    int clicks = 0, rightClicks = 0, drags = 0, drops = 0, cancels = 0;
+    std::wstring clicked, dropped;
+    POINT droppedAt{};
+    void Bind(SecondTray& tray)
+    {
+        tray.onClick = [this](const SecondTrayItem& item, RECT, bool right) {
+            ++(right ? rightClicks : clicks);
+            clicked = item.icon->exe;
+        };
+        tray.onIconDrag = [this](const TrayIcon&, POINT) { ++drags; };
+        tray.onIconDrop = [this](const TrayIcon& icon, POINT at) { ++drops, dropped = icon.exe, droppedAt = at; };
+        tray.onIconDragCancel = [this] { ++cancels; };
+    }
+};
+
+POINT Beyond(POINT from) { return {from.x + 40, from.y + 40}; }
 
 // No calls to SendInput/SetCursorPos or real shell windows: the production
 // interaction algorithm runs against a deterministic desktop and input queue.
@@ -239,9 +313,9 @@ TEST(TrayInteractionTest, TrayIconDragDropsLiveIconAtScreenPoint)
     std::wstring droppedExe;
     POINT droppedAt{};
     int drops = 0, dragMoves = 0, cancels = 0;
-    panel.onMenuBarDrag = [&](const TrayIcon&, POINT) { ++dragMoves; };
-    panel.onMenuBarDragCancel = [&] { ++cancels; };
-    panel.onMenuBarDrop = [&](const TrayIcon& dropped, POINT at) {
+    panel.onIconDrag = [&](const TrayIcon&, POINT) { ++dragMoves; };
+    panel.onIconDragCancel = [&] { ++cancels; };
+    panel.onIconDrop = [&](const TrayIcon& dropped, POINT at) {
         ++drops;
         droppedExe = dropped.exe;
         droppedAt = at;
@@ -273,8 +347,8 @@ TEST(TrayInteractionTest, TrayIconDragReportsMotionAndCancellation)
 
     std::vector<POINT> previewAt;
     int cancels = 0;
-    panel.onMenuBarDrag = [&](const TrayIcon&, POINT at) { previewAt.push_back(at); };
-    panel.onMenuBarDragCancel = [&] { ++cancels; };
+    panel.onIconDrag = [&](const TrayIcon&, POINT at) { previewAt.push_back(at); };
+    panel.onIconDragCancel = [&] { ++cancels; };
 
     TrayPanelTestAccess::Send(panel, WM_LBUTTONDOWN, MK_LBUTTON, {20, 20});
     const int dragX = 20 + GetSystemMetrics(SM_CXDRAG) + 1;
@@ -299,8 +373,8 @@ TEST(TrayInteractionTest, SecondButtonCancelsActiveIconDrag)
     icon.exe = L"C:\\Apps\\Chat.exe";
     TrayPanelTestAccess::ConfigureOneIcon(panel, icon);
     int cancels = 0, drops = 0;
-    panel.onMenuBarDragCancel = [&] { ++cancels; };
-    panel.onMenuBarDrop = [&](const TrayIcon&, POINT) {
+    panel.onIconDragCancel = [&] { ++cancels; };
+    panel.onIconDrop = [&](const TrayIcon&, POINT) {
         ++drops;
         return true;
     };
@@ -324,8 +398,8 @@ TEST(TrayInteractionTest, SourceIconExitCancelsActiveDragWithoutReorderingPanel)
     TrayPanelTestAccess::ConfigureOneIcon(panel, icon);
     TrayPanelTestAccess::Show(panel);
     int cancels = 0, drops = 0;
-    panel.onMenuBarDragCancel = [&] { ++cancels; };
-    panel.onMenuBarDrop = [&](const TrayIcon&, POINT) {
+    panel.onIconDragCancel = [&] { ++cancels; };
+    panel.onIconDrop = [&](const TrayIcon&, POINT) {
         ++drops;
         return true;
     };
@@ -349,7 +423,7 @@ TEST(TrayInteractionTest, TrayIconSmallMotionDoesNotDrop)
     TrayPanelTestAccess::ConfigureOneIcon(panel, icon);
 
     int drops = 0;
-    panel.onMenuBarDrop = [&](const TrayIcon&, POINT) {
+    panel.onIconDrop = [&](const TrayIcon&, POINT) {
         ++drops;
         return true;
     };
@@ -359,6 +433,222 @@ TEST(TrayInteractionTest, TrayIconSmallMotionDoesNotDrop)
 
     EXPECT_EQ(drops, 0) << "an ordinary click inside the drag threshold never pins an app";
     EXPECT_EQ(GetCapture(), nullptr);
+}
+
+TEST(TrayInteractionTest, SecondTrayClickAndDragAreDistinct)
+{
+    SecondTray tray(GetModuleHandleW(nullptr));
+    SecondTrayTestAccess::Input input;
+    SecondTrayTestAccess::Configure(tray, {TestItem(L"C:\\Apps\\Chat.exe", L"a"), TestItem(L"C:\\Apps\\Mail.exe", L"b")}, input);
+    SecondTrayEvents events;
+    events.Bind(tray);
+    const POINT first = SecondTrayTestAccess::Cell(tray, 0), second = SecondTrayTestAccess::Cell(tray, 1);
+
+    SecondTrayTestAccess::Send(tray, WM_LBUTTONDOWN, MK_LBUTTON, second);
+    EXPECT_EQ(GetCapture(), SecondTrayTestAccess::Hwnd(tray));
+    SecondTrayTestAccess::Send(tray, WM_MOUSEMOVE, MK_LBUTTON, {second.x + 1, second.y + 1});
+    SecondTrayTestAccess::Send(tray, WM_LBUTTONUP, 0, {second.x + 1, second.y + 1});
+    EXPECT_EQ(events.clicks, 1);
+    EXPECT_EQ(events.clicked, L"C:\\Apps\\Mail.exe");
+    EXPECT_EQ(events.drags, 0) << "a press inside the system drag threshold is a click";
+    EXPECT_EQ(GetCapture(), nullptr);
+
+    SecondTrayTestAccess::Send(tray, WM_LBUTTONDOWN, MK_LBUTTON, first);
+    SecondTrayTestAccess::Send(tray, WM_MOUSEMOVE, MK_LBUTTON, Beyond(first));
+    SecondTrayTestAccess::Send(tray, WM_LBUTTONUP, 0, Beyond(first));
+    EXPECT_EQ(events.drops, 1);
+    EXPECT_EQ(events.dropped, L"C:\\Apps\\Chat.exe");
+    EXPECT_EQ(events.droppedAt.x, SecondTrayTestAccess::Screen(tray, Beyond(first)).x);
+    EXPECT_EQ(events.clicks, 1) << "a drag never also clicks";
+    EXPECT_EQ(events.cancels, 0);
+
+    SecondTrayTestAccess::Send(tray, WM_RBUTTONDOWN, MK_RBUTTON, first);
+    SecondTrayTestAccess::Send(tray, WM_RBUTTONUP, 0, first);
+    EXPECT_EQ(events.rightClicks, 1) << "the app's own menu stays on the right button";
+}
+
+TEST(TrayInteractionTest, SecondTrayDragCancelsWithoutClickOrDrop)
+{
+    SecondTray tray(GetModuleHandleW(nullptr));
+    SecondTrayTestAccess::Input input;
+    SecondTrayTestAccess::Configure(tray, {TestItem(L"C:\\Apps\\Chat.exe", L"a")}, input);
+    SecondTrayEvents events;
+    events.Bind(tray);
+    const POINT cell = SecondTrayTestAccess::Cell(tray, 0);
+    const auto startDrag = [&] {
+        SecondTrayTestAccess::Send(tray, WM_LBUTTONDOWN, MK_LBUTTON, cell);
+        SecondTrayTestAccess::Send(tray, WM_MOUSEMOVE, MK_LBUTTON, Beyond(cell));
+    };
+
+    startDrag();
+    input.escape = true;
+    SecondTrayTestAccess::Poll(tray);
+    input.escape = false;
+    EXPECT_EQ(events.cancels, 1) << "Escape";
+
+    startDrag();
+    SecondTrayTestAccess::Send(tray, WM_CAPTURECHANGED, 0, {});
+    EXPECT_EQ(events.cancels, 2) << "capture taken away";
+
+    startDrag();
+    SecondTrayTestAccess::Send(tray, WM_RBUTTONDOWN, MK_LBUTTON | MK_RBUTTON, cell);
+    SecondTrayTestAccess::Send(tray, WM_RBUTTONUP, 0, cell);
+    EXPECT_EQ(events.cancels, 3) << "the other button";
+
+    startDrag();
+    tray.Update(Settings{}, {}, {}, false); // the app left the tray
+    EXPECT_EQ(events.cancels, 4) << "the dragged app exited";
+
+    EXPECT_EQ(events.drops, 0);
+    EXPECT_EQ(events.clicks, 0);
+    EXPECT_EQ(events.rightClicks, 0);
+    EXPECT_EQ(GetCapture(), nullptr);
+}
+
+TEST(TrayInteractionTest, SecondTrayPollDeliversAWithheldRelease)
+{
+    SecondTray tray(GetModuleHandleW(nullptr));
+    SecondTrayTestAccess::Input input;
+    SecondTrayTestAccess::Configure(tray, {TestItem(L"C:\\Apps\\Chat.exe", L"a")}, input);
+    SecondTrayEvents events;
+    events.Bind(tray);
+    const POINT cell = SecondTrayTestAccess::Cell(tray, 0);
+
+    SecondTrayTestAccess::Send(tray, WM_LBUTTONDOWN, MK_LBUTTON, cell);
+    input.cursor = SecondTrayTestAccess::Screen(tray, Beyond(cell));
+    SecondTrayTestAccess::Poll(tray);
+    input.left = false; // released off the window: no button-up reaches a non-activating window
+    SecondTrayTestAccess::Poll(tray);
+    EXPECT_EQ(events.drops, 1);
+    EXPECT_EQ(GetCapture(), nullptr);
+}
+
+TEST(TrayInteractionTest, SecondTrayWindowDragSavesItsPlaceOrGoesBack)
+{
+    SecondTray tray(GetModuleHandleW(nullptr));
+    SecondTrayTestAccess::Input input;
+    SecondTrayTestAccess::Configure(tray, {TestItem(L"C:\\Apps\\Chat.exe", L"a")}, input);
+    SecondTrayEvents events;
+    events.Bind(tray);
+    bool save = false;
+    int places = 0;
+    tray.onPlace = [&](const std::wstring&, int x, int y) {
+        ++places;
+        EXPECT_GE(x, 0);
+        EXPECT_LE(x, 1000);
+        EXPECT_GE(y, 0);
+        EXPECT_LE(y, 1000);
+        return save;
+    };
+    const POINT grip{2, 2}; // the glass beside the icons
+    const RECT home = SecondTrayTestAccess::Rect(tray);
+    const auto drag = [&] {
+        input.left = true;
+        input.cursor = SecondTrayTestAccess::Screen(tray, grip);
+        SecondTrayTestAccess::Send(tray, WM_LBUTTONDOWN, MK_LBUTTON, grip);
+        input.cursor = {input.cursor.x + 200, input.cursor.y + 150};
+        SecondTrayTestAccess::Poll(tray);
+    };
+
+    drag();
+    const RECT moved = SecondTrayTestAccess::Rect(tray);
+    EXPECT_NE(moved.left, home.left);
+    input.left = false;
+    SecondTrayTestAccess::Poll(tray);
+    EXPECT_EQ(places, 1);
+    const RECT back = SecondTrayTestAccess::Rect(tray);
+    EXPECT_TRUE(EqualRect(&back, &home)) << "a place that could not be saved is undone";
+
+    save = true;
+    drag();
+    input.left = false;
+    SecondTrayTestAccess::Poll(tray);
+    const RECT kept = SecondTrayTestAccess::Rect(tray);
+    EXPECT_EQ(places, 2);
+    EXPECT_FALSE(EqualRect(&kept, &home));
+    EXPECT_EQ(events.clicks + events.drags + events.drops, 0) << "moving the window moves no icon";
+}
+
+TEST(TrayInteractionTest, PanelDropInsertsBesideTheNearestCell)
+{
+    TrayModel model(nullptr, WM_APP);
+    TrayPanel panel(GetModuleHandleW(nullptr), model);
+    TrayIcon icon;
+    icon.exe = L"C:\\Apps\\Chat.exe";
+    TrayPanelTestAccess::ConfigureOneIcon(panel, icon);
+    EXPECT_FALSE(panel.DropAt({150, 150})) << "a closed panel takes no drop";
+    TrayPanelTestAccess::Show(panel);
+    const RECT bounds = panel.Bounds();
+    const auto before = panel.DropAt({bounds.left + 1, bounds.top + 1});
+    const auto after = panel.DropAt({bounds.right - 1, bounds.top + 1});
+    ASSERT_TRUE(before);
+    ASSERT_TRUE(after);
+    EXPECT_EQ(before->index, 0u);
+    EXPECT_EQ(after->index, 1u);
+    EXPECT_LT(before->line.left, after->line.left);
+    EXPECT_FALSE(panel.DropAt({bounds.right + 20, bounds.top + 1}));
+    panel.Close();
+}
+
+TEST(TrayInteractionTest, SecondTrayTakesAnIconOverOnlyOnceItsFrameIsPresented)
+{
+    SecondTray tray(GetModuleHandleW(nullptr));
+    const auto chat = TestItem(L"C:\\Apps\\Chat.exe", L"a"), mail = TestItem(L"C:\\Apps\\Mail.exe", L"b");
+    int changes = 0;
+    tray.onPresentedChanged = [&] { ++changes; };
+    SecondTrayTestAccess::List(tray, {chat});
+    SecondTrayTestAccess::ShowOffScreen(tray);
+    EXPECT_FALSE(tray.Holds(*chat.icon)) << "a window on screen with no presented frame holds nothing";
+
+    SecondTrayTestAccess::Present(tray);
+    EXPECT_TRUE(tray.Holds(*chat.icon));
+    EXPECT_EQ(changes, 1);
+    SecondTrayTestAccess::Present(tray);
+    EXPECT_EQ(changes, 1) << "an unchanged frame reports nothing";
+
+    SecondTrayTestAccess::List(tray, {chat, mail});
+    EXPECT_TRUE(tray.Holds(*chat.icon));
+    EXPECT_FALSE(tray.Holds(*mail.icon)) << "a new item keeps its normal entry until it is painted";
+    SecondTrayTestAccess::Present(tray);
+    EXPECT_TRUE(tray.Holds(*mail.icon));
+
+    SecondTrayTestAccess::List(tray, {mail});
+    EXPECT_FALSE(tray.Holds(*chat.icon)) << "a removed item is given back at once";
+
+    SecondTrayTestAccess::LoseDevice(tray);
+    EXPECT_TRUE(tray.PresentedItems().empty()) << "a lost device restores the normal entries";
+    SecondTrayTestAccess::Present(tray);
+    EXPECT_TRUE(tray.Holds(*mail.icon));
+    SecondTrayTestAccess::Hide(tray);
+    EXPECT_TRUE(tray.PresentedItems().empty()) << "so does stepping aside";
+}
+
+TEST(TrayInteractionTest, ReleaseBeyondTheThresholdIsADragEvenWithoutAMove)
+{
+    TrayModel model(nullptr, WM_APP);
+    TrayPanel panel(GetModuleHandleW(nullptr), model);
+    TrayIcon icon;
+    icon.exe = L"C:\\Apps\\Chat.exe";
+    TrayPanelTestAccess::ConfigureOneIcon(panel, icon);
+    int drops = 0, activations = 0;
+    panel.onIconDrop = [&](const TrayIcon&, POINT) { return ++drops, false; };
+    panel.onIconActivate = [&](const TrayIcon&) { ++activations; };
+    TrayPanelTestAccess::Send(panel, WM_LBUTTONDOWN, MK_LBUTTON, {20, 20});
+    TrayPanelTestAccess::Send(panel, WM_LBUTTONUP, 0, {180, 5});
+    EXPECT_EQ(drops, 1);
+    EXPECT_EQ(activations, 0) << "a quick drag never also clicks";
+    EXPECT_EQ(GetCapture(), nullptr);
+
+    SecondTray tray(GetModuleHandleW(nullptr));
+    SecondTrayTestAccess::Input input;
+    SecondTrayTestAccess::Configure(tray, {TestItem(L"C:\\Apps\\Chat.exe", L"a")}, input);
+    SecondTrayEvents events;
+    events.Bind(tray);
+    const POINT cell = SecondTrayTestAccess::Cell(tray, 0);
+    SecondTrayTestAccess::Send(tray, WM_LBUTTONDOWN, MK_LBUTTON, cell);
+    SecondTrayTestAccess::Send(tray, WM_LBUTTONUP, 0, Beyond(cell));
+    EXPECT_EQ(events.drops, 1);
+    EXPECT_EQ(events.clicks, 0);
 }
 
 TEST(TrayInteractionTest, TaskbarVisibilityAndExitRestore)

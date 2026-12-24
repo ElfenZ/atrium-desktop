@@ -112,20 +112,25 @@
                     <TextBlock x:Name="PageTitle" Style="{StaticResource LargeTitleStyle}" Margin="2,2,0,-4" />
                     <!-- Material: whose glass the page adjusts (MainWindow.MaterialTargets.cs) -->
                     <StackPanel x:Name="MaterialTargetBar" Spacing="12" Visibility="Collapsed">
-                        <local:SegmentTrack x:Name="MaterialTargets" HorizontalAlignment="Left">
-                            <RadioButton GroupName="materialtarget" Content="Global" Tag="Global" Style="{StaticResource SegmentStyle}"
-                                         Checked="OnMaterialTargetChecked" IsChecked="True" />
-                            <RadioButton GroupName="materialtarget" Content="Taskbar" Tag="Taskbar" Style="{StaticResource SegmentStyle}"
-                                         Checked="OnMaterialTargetChecked" />
-                            <RadioButton GroupName="materialtarget" Content="Start menu" Tag="Start" Style="{StaticResource SegmentStyle}"
-                                         Checked="OnMaterialTargetChecked" />
-                            <RadioButton GroupName="materialtarget" Content="Launchpad" Tag="Launchpad" Style="{StaticResource SegmentStyle}"
-                                         Checked="OnMaterialTargetChecked" />
-                            <RadioButton GroupName="materialtarget" Content="Spotlight" Tag="Spotlight" Style="{StaticResource SegmentStyle}"
-                                         Checked="OnMaterialTargetChecked" />
-                            <RadioButton GroupName="materialtarget" Content="Widgets" Tag="Widgets" Style="{StaticResource SegmentStyle}"
-                                         Checked="OnMaterialTargetChecked" />
-                        </local:SegmentTrack>
+                        <ScrollViewer HorizontalScrollBarVisibility="Auto" HorizontalScrollMode="Auto"
+                                      VerticalScrollBarVisibility="Disabled" VerticalScrollMode="Disabled">
+                            <local:SegmentTrack x:Name="MaterialTargets" HorizontalAlignment="Left">
+                                <RadioButton GroupName="materialtarget" Content="Global" Tag="Global" Style="{StaticResource SegmentStyle}"
+                                             Checked="OnMaterialTargetChecked" IsChecked="True" />
+                                <RadioButton GroupName="materialtarget" Content="Taskbar" Tag="Taskbar" Style="{StaticResource SegmentStyle}"
+                                             Checked="OnMaterialTargetChecked" />
+                                <RadioButton GroupName="materialtarget" Content="Start menu" Tag="Start" Style="{StaticResource SegmentStyle}"
+                                             Checked="OnMaterialTargetChecked" />
+                                <RadioButton GroupName="materialtarget" Content="Launchpad" Tag="Launchpad" Style="{StaticResource SegmentStyle}"
+                                             Checked="OnMaterialTargetChecked" />
+                                <RadioButton GroupName="materialtarget" Content="Spotlight" Tag="Spotlight" Style="{StaticResource SegmentStyle}"
+                                             Checked="OnMaterialTargetChecked" />
+                                <RadioButton GroupName="materialtarget" Content="Widgets" Tag="Widgets" Style="{StaticResource SegmentStyle}"
+                                             Checked="OnMaterialTargetChecked" />
+                                <RadioButton x:Name="MaterialSecondTrayTarget" GroupName="materialtarget" Content="Second tray" Tag="SecondTray"
+                                             Style="{StaticResource SegmentStyle}" Checked="OnMaterialTargetChecked" />
+                            </local:SegmentTrack>
+                        </ScrollViewer>
                         <TextBlock x:Name="MaterialGlobalNote" Style="{StaticResource FootnoteStyle}" Margin="4,0,0,0" TextWrapping="Wrap"
                                    Text="The global material is for every surface that uses it, and for the popups not listed here: notifications, the Control centre, the tray, the calendar and menus." />
                         <local:ToggleTile x:Name="FollowGlobalSwitch" Title="Use the global material" SwitchName="Use the global material"
@@ -287,23 +292,20 @@
                                     <Border x:Name="NotifyBackCard">
                                         <Grid>
                                             <Image x:Name="NotifyBackImage" Stretch="Fill" />
-                                            <Canvas x:Name="NotifyBackText" Width="384" Height="86" IsHitTestVisible="False" Visibility="Collapsed">
-                                                <Border x:Name="NotifyBackIcon" Canvas.Left="16" Canvas.Top="25" Width="36" Height="36"
+                                            <Canvas x:Name="NotifyBackText" Width="320" Height="88" IsHitTestVisible="False" Visibility="Collapsed">
+                                                <Border x:Name="NotifyBackIcon" Canvas.Left="14" Canvas.Top="28" Width="32" Height="32"
                                                         CornerRadius="8" Background="#FFFF3B30">
                                                     <local:IconView Icon="Calendar" Size="Md" Foreground="#FFFFFFFF"
                                                                     HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                 </Border>
-                                                <Ellipse x:Name="NotifyBackDot" Canvas.Left="64" Canvas.Top="21" Width="6" Height="6"
+                                                <Ellipse x:Name="NotifyBackDot" Canvas.Left="4" Canvas.Top="19" Width="6" Height="6"
                                                          Fill="{StaticResource AccentBrush}" />
-                                                <TextBlock x:Name="NotifyBackApp" Text="Calendar" Canvas.Left="32" Canvas.Top="15" Width="182" FontSize="12"
-                                                           FontFamily="{StaticResource TitleFont}" IsTextScaleFactorEnabled="False"
-                                                           TextTrimming="CharacterEllipsis" Visibility="Collapsed" />
-                                                <TextBlock x:Name="NotifyBackTime" Text="Just now" Canvas.Left="228" Canvas.Top="16" Width="114" FontSize="12"
+                                                <TextBlock x:Name="NotifyBackTime" Text="Just now" Canvas.Left="200" Canvas.Top="13.5" FontSize="13"
                                                            FontFamily="{StaticResource EmphasisFont}" IsTextScaleFactorEnabled="False" TextAlignment="Right" />
-                                                <TextBlock x:Name="NotifyBackTitle" Text="Calendar reminder" Canvas.Left="75" Canvas.Top="14" Width="150"
+                                                <TextBlock x:Name="NotifyBackTitle" Text="Calendar reminder" Canvas.Left="56" Canvas.Top="12"
                                                            FontSize="15" FontFamily="{StaticResource TitleFont}" IsTextScaleFactorEnabled="False"
                                                            TextTrimming="CharacterEllipsis" />
-                                                <TextBlock x:Name="NotifyBackBody" Canvas.Left="64" Canvas.Top="37" Width="302" FontSize="13"
+                                                <TextBlock x:Name="NotifyBackBody" Canvas.Left="56" Canvas.Top="36" Width="250" FontSize="14"
                                                            FontFamily="{StaticResource TextFont}" IsTextScaleFactorEnabled="False" TextWrapping="Wrap"
                                                            MaxLines="2" TextTrimming="CharacterEllipsis" />
                                             </Canvas>
@@ -312,23 +314,20 @@
                                     <Border x:Name="NotifyFrontCard">
                                         <Grid>
                                             <Image x:Name="NotifyFrontImage" Stretch="Fill" />
-                                            <Canvas x:Name="NotifyFrontText" Width="384" Height="86" IsHitTestVisible="False">
-                                                <Border x:Name="NotifyFrontIcon" Canvas.Left="16" Canvas.Top="25" Width="36" Height="36"
+                                            <Canvas x:Name="NotifyFrontText" Width="320" Height="88" IsHitTestVisible="False">
+                                                <Border x:Name="NotifyFrontIcon" Canvas.Left="14" Canvas.Top="28" Width="32" Height="32"
                                                         CornerRadius="8" Background="#FF07C160">
                                                     <local:IconView Icon="Message" Size="Md" Foreground="#FFFFFFFF"
                                                                     HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                 </Border>
-                                                <Ellipse x:Name="NotifyFrontDot" Canvas.Left="64" Canvas.Top="21" Width="6" Height="6"
+                                                <Ellipse x:Name="NotifyFrontDot" Canvas.Left="4" Canvas.Top="19" Width="6" Height="6"
                                                          Fill="{StaticResource AccentBrush}" />
-                                                <TextBlock x:Name="NotifyFrontApp" Text="WeChat" Canvas.Left="32" Canvas.Top="15" Width="182" FontSize="12"
-                                                           FontFamily="{StaticResource TitleFont}" IsTextScaleFactorEnabled="False"
-                                                           TextTrimming="CharacterEllipsis" Visibility="Collapsed" />
-                                                <TextBlock x:Name="NotifyFrontTime" Text="Just now" Canvas.Left="228" Canvas.Top="16" Width="114" FontSize="12"
+                                                <TextBlock x:Name="NotifyFrontTime" Text="Just now" Canvas.Left="200" Canvas.Top="13.5" FontSize="13"
                                                            FontFamily="{StaticResource EmphasisFont}" IsTextScaleFactorEnabled="False" TextAlignment="Right" />
-                                                <TextBlock x:Name="NotifyFrontTitle" Text="Lin Chen" Canvas.Left="75" Canvas.Top="14" Width="150" FontSize="15"
+                                                <TextBlock x:Name="NotifyFrontTitle" Text="Lin Chen" Canvas.Left="56" Canvas.Top="12" FontSize="15"
                                                            FontFamily="{StaticResource TitleFont}" IsTextScaleFactorEnabled="False"
                                                            TextTrimming="CharacterEllipsis" />
-                                                <TextBlock x:Name="NotifyFrontBody" Canvas.Left="64" Canvas.Top="37" Width="302" FontSize="13"
+                                                <TextBlock x:Name="NotifyFrontBody" Canvas.Left="56" Canvas.Top="36" Width="250" FontSize="14"
                                                            FontFamily="{StaticResource TextFont}" IsTextScaleFactorEnabled="False" TextWrapping="Wrap"
                                                            MaxLines="2" TextTrimming="CharacterEllipsis" />
                                             </Canvas>
@@ -439,14 +438,18 @@
                             </Grid>
                         </Border>
                     </StackPanel>
-                    <StackPanel x:Name="MainTray" Visibility="Collapsed" Spacing="8">
-                        <Border x:Name="TrayStage" Height="520" CornerRadius="24"
+                    <StackPanel x:Name="MainTray" Visibility="Collapsed" Spacing="24">
+                        <Border x:Name="TrayStage" Height="360" CornerRadius="24"
                                 Background="{StaticResource StagePlaceholderBrush}" SizeChanged="OnModuleStageSizeChanged">
                             <Grid>
                                 <Canvas x:Name="TrayCanvas" HorizontalAlignment="Left" VerticalAlignment="Top" />
                                 <Border CornerRadius="24" BorderThickness="1" BorderBrush="#1F000000" IsHitTestVisible="False" />
                             </Grid>
                         </Border>
+                        <!-- Where each tray icon is shown, and in what order (MainWindow.Tray.cs) -->
+                        <local:TrayZoneCard x:Name="TraySecondCard" />
+                        <local:TrayZoneCard x:Name="TrayResidentCard" />
+                        <local:TrayZoneCard x:Name="TrayHiddenCard" />
                     </StackPanel>
                     <StackPanel x:Name="MainIme" Visibility="Collapsed" Spacing="8">
                         <Border x:Name="ImeStage" Height="520" CornerRadius="24"
@@ -819,24 +822,45 @@
                                                   Flat="True"
                                                   Note="Apps hand their tray icons to Atrium: the pictures stay live, and clicks, double clicks and right clicks work as in the Windows tray. When off, Atrium reads the icons back from the Windows tray." />
                                 <StackPanel Spacing="8" Margin="0,16,0,0">
-                                    <TextBlock Text="Pinned apps" Style="{StaticResource SectionStyle}" />
+                                    <TextBlock Text="Running icons" Style="{StaticResource SectionStyle}" />
                                     <local:ToggleTile x:Name="MergePinnedTrayTasksSwitch" Title="Hide duplicate taskbar buttons for tray pins"
                                                       SwitchName="Hide duplicate taskbar buttons for tray pins"
                                                       Toggled="OnMergePinnedTrayTasksToggled" Flat="True" />
-                                    <TextBlock Text="Check the apps to show on the taskbar. Select a checked row to move it." TextWrapping="Wrap" />
-                                    <TextBlock x:Name="TrayAppsStatus" TextWrapping="Wrap" />
-                                    <ListView x:Name="TrayPinsList" MaxHeight="320" HorizontalAlignment="Stretch" AutomationProperties.Name="Tray apps"
-                                              SelectionChanged="OnTrayPinSelectionChanged" />
-                                    <StackPanel Orientation="Horizontal" Spacing="4">
-                                        <Button x:Name="TrayPinUp" Content="Move up" Click="OnMoveTrayPinUp" />
-                                        <Button x:Name="TrayPinDown" Content="Move down" Click="OnMoveTrayPinDown" />
-                                        <Button x:Name="RefreshTrayAppsButton" Content="Refresh" Click="OnRefreshTrayApps" />
-                                    </StackPanel>
-                                    <StackPanel Orientation="Horizontal" Spacing="4">
-                                        <Button x:Name="AddTrayAppsButton" Content="Add app…" Click="OnAddTrayApps" />
-                                        <Button Content="Browse…" Click="OnBrowseTrayApp" />
-                                    </StackPanel>
+                                    <TextBlock x:Name="TrayAppsStatus" Style="{StaticResource FootnoteStyle}" TextWrapping="Wrap" Margin="4,0,0,0" />
+                                    <Button x:Name="RefreshTrayAppsButton" Content="Refresh" Click="OnRefreshTrayApps" />
                                 </StackPanel>
+                            </StackPanel>
+                            <!-- The second tray: MainWindow.SecondTray.cs -->
+                            <StackPanel Spacing="8">
+                                <TextBlock Text="Second tray" Style="{StaticResource SectionStyle}" />
+                                <local:ToggleTile x:Name="SecondTraySwitch" Title="Show the second tray" SwitchName="Show the second tray"
+                                                  Toggled="OnSecondTrayToggled" Flat="True"
+                                                  Note="A floating tray that stays on top, with the icons you choose. It is hidden while none of them are running." />
+                                <StackPanel x:Name="SecondTrayOptions" Spacing="8">
+                                    <StackPanel Style="{StaticResource FlatRowStyle}">
+                                        <TextBlock Text="Direction" Style="{StaticResource RowTitleStyle}" />
+                                        <local:SegmentTrack>
+                                            <RadioButton x:Name="SecondTrayFlat" GroupName="secondtraydirection" Content="Horizontal" Tag="horizontal"
+                                                         Style="{StaticResource SegmentStyle}" Checked="OnSecondTrayDirectionChecked" />
+                                            <RadioButton x:Name="SecondTrayUpright" GroupName="secondtraydirection" Content="Vertical" Tag="vertical"
+                                                         Style="{StaticResource SegmentStyle}" Checked="OnSecondTrayDirectionChecked" />
+                                        </local:SegmentTrack>
+                                    </StackPanel>
+                                    <ComboBox x:Name="SecondTrayDisplayBox" Header="Monitor display" HorizontalAlignment="Stretch"
+                                              SelectionChanged="OnSecondTrayDisplayChanged" />
+                                    <StackPanel x:Name="SecondTrayPreviewBlock" Spacing="8">
+                                        <Border x:Name="SecondTrayStage" Height="162" CornerRadius="16" Background="{StaticResource StagePlaceholderBrush}"
+                                                SizeChanged="OnSecondTrayStageSizeChanged" AutomationProperties.Name="Second tray preview">
+                                            <Canvas x:Name="SecondTrayCanvas" />
+                                        </Border>
+                                        <TextBlock x:Name="SecondTrayPreviewNote" Style="{StaticResource FootnoteStyle}" TextWrapping="Wrap" Margin="4,0,0,0" />
+                                    </StackPanel>
+                                    <StackPanel x:Name="SecondTrayPositionRows" />
+                                    <Button x:Name="SecondTrayResetButton" Content="Reset position" Click="OnResetSecondTrayPosition" />
+                                    <TextBlock Text="You can also drag the second tray’s edge on the desktop to move it."
+                                               Style="{StaticResource FootnoteStyle}" TextWrapping="Wrap" Margin="4,0,0,0" />
+                                </StackPanel>
+                                <Button Content="Adjust its material" Click="OnAdjustSecondTrayMaterial" />
                             </StackPanel>
                         </StackPanel>
                         <!-- The input method -->
@@ -992,7 +1016,7 @@
                                                       Note="Show the app's icon on the left side of notification cards." />
                                     <local:ToggleTile x:Name="HideBodySwitch" Title="Hide notification content" SwitchName="Hide notification content"
                                                       Toggled="OnHideBodyToggled" Flat="True"
-                                                      Note="Cards show only the app and the title; the notification window is also excluded from screen capture and sharing." />
+                                                      Note="Only the app name and, when it can be identified, the conversation name are shown. The notification window does not appear in screenshots or screen sharing." />
                                     <local:ToggleTile x:Name="NotifyFullscreenSwitch" Title="Over full-screen apps"
                                                       SwitchName="Show notifications over full-screen apps"
                                                       Toggled="OnNotifyFullscreenToggled" Flat="True"

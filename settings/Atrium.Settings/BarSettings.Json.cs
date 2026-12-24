@@ -242,6 +242,13 @@ internal sealed partial class BarSettings
         o["menuBarApps"] = PinsJson(MenuBarApps);
         o["menuBarAppsRunningOnly"] = MenuBarAppsRunningOnly;
         o["trayPins"] = PinsJson(TrayPins, trayPins: true);
+        o["trayHiddenOrder"] = PinsJson(TrayHiddenOrder, trayPins: true);
+        o["secondTrayPins"] = PinsJson(SecondTrayPins, trayPins: true);
+        o["secondTray"] = SecondTray;
+        o["secondTrayVertical"] = SecondTrayVertical;
+        o["secondTrayDisplay"] = SecondTrayDisplay;
+        o["secondTrayX"] = (double)SecondTrayX;
+        o["secondTrayY"] = (double)SecondTrayY;
         // Every surface's key, null while it takes the global material (a patch then says so too).
         for (int i = 1; i < MaterialKeys.Length; i++)
             o[MaterialKeys[i]!] = Materials[i] is { } m ? MaterialJson(m) : null;
@@ -629,7 +636,10 @@ internal sealed partial class BarSettings
         if (s.MenuBarApps.Count > MaxMenuBarApps) s.MenuBarApps.RemoveRange(MaxMenuBarApps, s.MenuBarApps.Count - MaxMenuBarApps);
         s.MenuBarAppsRunningOnly = Flag("menuBarAppsRunningOnly", f.MenuBarAppsRunningOnly);
         s.TrayPins = PinnedApp.DeduplicateTrayPins(o?["trayPins"] is JsonArray trayPins ? ReadPins(trayPins, trayPins: true) : f.TrayPins);
-        if (s.TrayPins.Count > MaxTrayPins) s.TrayPins.RemoveRange(MaxTrayPins, s.TrayPins.Count - MaxTrayPins);
+        s.TrayHiddenOrder = PinnedApp.DeduplicateTrayPins(
+            o?["trayHiddenOrder"] is JsonArray hiddenOrder ? ReadPins(hiddenOrder, trayPins: true) : f.TrayHiddenOrder, PinnedApp.SameStoredTrayIdentity);
+        s.SecondTrayPins = PinnedApp.DeduplicateTrayPins(
+            o?["secondTrayPins"] is JsonArray secondPins ? ReadPins(secondPins, trayPins: true) : f.SecondTrayPins, PinnedApp.SameStoredTrayIdentity);
         s.Clamp();
         return s;
     }
@@ -765,6 +775,11 @@ internal sealed partial class BarSettings
             o?[key] is JsonValue v && v.TryGetValue(out double at) && double.IsFinite(at) ? (int)Math.Clamp(at, 0, 1000) : fallback;
         s.DesktopLyricsX = Place("desktopLyricsX", f.DesktopLyricsX);
         s.DesktopLyricsY = Place("desktopLyricsY", f.DesktopLyricsY);
+        s.SecondTray = Flag("secondTray", f.SecondTray);
+        s.SecondTrayVertical = Flag("secondTrayVertical", f.SecondTrayVertical);
+        s.SecondTrayDisplay = Str("secondTrayDisplay", f.SecondTrayDisplay);
+        s.SecondTrayX = Place("secondTrayX", f.SecondTrayX);
+        s.SecondTrayY = Place("secondTrayY", f.SecondTrayY);
         s.ShowFolderStacks = Flag("showFolderStacks", f.ShowFolderStacks);
         string stackLayout = Str("folderStackLayout", f.FolderStackLayout);
         s.FolderStackLayout = stackLayout == "column" ? "column" : "fan";

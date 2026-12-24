@@ -86,6 +86,16 @@ inline std::vector<DisplayInfo> DisplaysShowing(const Settings& s, const std::ve
     return out;
 }
 
+// The layout source survives conversion to per-display visibility. In particular,
+// the legacy "all" mode still copied new layouts from the chosen desktop display.
+inline std::wstring WidgetLayoutDisplayId(const Settings& s, const std::vector<DisplayInfo>& displays)
+{
+    if (!s.desktopDisplay.empty() && std::ranges::find(displays, s.desktopDisplay, &DisplayInfo::id) != displays.end())
+        return s.desktopDisplay;
+    const auto primary = std::ranges::find(displays, true, &DisplayInfo::primary);
+    return primary != displays.end() ? primary->id : displays.empty() ? s.desktopDisplay : displays.front().id;
+}
+
 // The settings from before each display had its own (modes for the taskbar, the widgets and Stage
 // Manager), read into the connected displays' choices. Once: `displays` is there from then on.
 inline void ConvertDisplaySettings(Settings& s, const std::vector<DisplayInfo>& displays)

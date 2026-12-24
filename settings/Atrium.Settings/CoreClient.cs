@@ -37,9 +37,9 @@ internal sealed record PickedApp(string Name, string Path, string Args, string A
     public PinnedApp Pin => new(Name, Path, Args, Aumid);
 }
 
-internal sealed record TrayApp(PinnedApp Pin, string Label, IReadOnlyList<PinnedApp> MatchingPins)
+internal sealed record TrayApp(PinnedApp Pin, string Label, IReadOnlyList<PinnedApp> MatchingPins, string Zone = "hidden", int ZoneIndex = -1)
 {
-    internal bool Matches(PinnedApp pin) => PinnedApp.SameTrayPin(pin, Pin) || MatchingPins.Any(match => PinnedApp.SameTrayPin(pin, match));
+    internal bool Matches(PinnedApp pin) => PinnedApp.SameStoredTrayIdentity(pin, Pin) || MatchingPins.Any(match => PinnedApp.SameStoredTrayIdentity(pin, match));
 }
 
 // Client of the Atrium.Core settings pipe (docs/SETTINGS-PROTOCOL.md). When the
@@ -638,7 +638,15 @@ internal sealed partial class CoreClient : IDisposable
         static PinnedApp Pin(JsonObject a) => new(Text(a, "name"), Text(a, "path"), Text(a, "args"), Text(a, "aumid"), TrayGuid: Text(a, "trayGuid"));
         return [.. apps.OfType<JsonObject>().Select(a => new TrayApp(Pin(a), Text(a, "label"),
             a["matchingPins"] is JsonArray matches ? [.. matches.OfType<JsonObject>().Select(Pin)] :
-            a["matchingPin"] is JsonObject p ? [Pin(p)] : []))];
+            a["matchingPin"] is JsonObject p ? [Pin(p)] : [],
+            Text(a, "zone") switch
+            {
+                "resident" => "resident",
+                "second" => "second",
+                "" when a["matchingPin"] is JsonObject => "resident", // core before zone support
+                _ => "hidden",
+            },
+            a["zoneIndex"] is JsonValue index && index.TryGetValue(out int at) ? at : -1))];
     }
 
     // Launchpad chooses apps for one of the settings' lists (pick-apps: "menubar", "stage", "dock", or "tray"); the choice

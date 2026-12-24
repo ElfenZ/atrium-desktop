@@ -10,6 +10,7 @@
 #include "localization.h"
 #include "log.h"
 #include "notice_actions.h"
+#include "notice_coverage.h"
 #include "posted.h"
 #include "settings_server.h"
 #include "shell/displays.h"
@@ -47,6 +48,23 @@
 namespace atrium {
 
 namespace {
+
+std::vector<VisibleNoticeBadge> visibleNoticeBadges;
+
+void RefreshNoticeBadgeCoverage()
+{
+    if (!g_app.notes)
+        return;
+    NoticeBadgeCoverage coverage;
+    if (!g_app.gamePause.paused && g_app.barOn.value_or(true) && g_app.displaySettings.barBadges) {
+        for (const auto& badge : visibleNoticeBadges) {
+            g_app.noticeBadges.AddVisibleCredits(badge.taskKey, badge.trayKey, badge.count, coverage.windows);
+            if (g_app.wechat && !badge.wechatPids.empty())
+                g_app.wechat->AddVisibleBadgeCredits(badge.wechatPids, badge.count, coverage.wechat);
+        }
+    }
+    g_app.notes->SetVisibleNoticeBadges(std::move(coverage));
+}
 
 // A settled change shows in the bottom bubble while the taskbar on that display is hidden,
 // or whenever imeBubbleWithBar is on. With Atrium's taskbar off, Windows' taskbar already
@@ -99,12 +117,11 @@ void OnImeSample(ImeWatcher::Sample& sample)
 
 void HandleBadgesMessage()
 {
-    if (g_app.gamePause.paused)
-        return;
-    if (g_app.displaySettings.barBadges && g_app.tasks && g_app.bar) {
+    if (!g_app.gamePause.paused && g_app.displaySettings.barBadges && g_app.tasks && g_app.bar) {
         const std::vector<TaskItem> items = BarItems();
         ForBars([&](Bar& bar) { bar.SetItems(items, true); });
     }
+    RefreshNoticeBadgeCoverage();
 }
 
 bool MessengerMainInForeground(Messenger m, DWORD pid)
@@ -474,12 +491,20 @@ void RecordNoticeAppBadge(Notice& n, bool kiki)
         return;
     const std::vector<TaskItem> snapshot = g_app.tasks->Snapshot(true);
     const auto icons = g_app.tray ? g_app.tray->Icons() : std::vector<TrayIcon>{};
-    const auto tray = MatchNoticeBadgeTray(icons, n);
-    const auto key = MatchNoticeTaskKey(snapshot, *g_app.tasks, n, tray.icon);
-    const auto trayKey = tray.icon ? notice_badges::TrayKey(tray.icon->exe) : std::wstring{};
-    const bool inFront = std::ranges::any_of(snapshot, [&](const TaskItem& t) { return t.key == key && t.active; }) ||
-                         (!trayKey.empty() && trayKey == notice_badges::TrayKey(ProgramOf(GetForegroundWindow())));
-    const auto credit = g_app.noticeBadges.Credit(key, trayKey, inFront, tray.ambiguous);
+    const auto* exactTray = MatchNoticeExactBadgeTray(icons, n);
+    const auto tray = exactTray ? NoticeTrayBadgeMatch{exactTray} : MatchNoticeBadgeTray(icons, n);
+    const auto exactTask = MatchNoticeExactBadgeTask(snapshot, *g_app.tasks, n);
+    const auto key = exactTask.empty() ? MatchNoticeTaskKey(snapshot, *g_app.tasks, n, tray.icon) : exactTask;
+    const auto trayRegistration = exactTray ? notice_badges::TrayBadgeKey(*exactTray) : std::wstring{};
+    const auto trayKey = !trayRegistration.empty() ? trayRegistration : tray.icon ? notice_badges::TrayKey(tray.icon->exe) : std::wstring{};
+    const HWND foreground = GetForegroundWindow();
+    DWORD foregroundPid = 0;
+    if (foreground)
+        GetWindowThreadProcessId(foreground, &foregroundPid);
+    const DWORD trayPid = exactTray ? exactTray->OwnerPid() : 0;
+    const bool trayInFront = trayPid ? trayPid == foregroundPid : (tray.icon && notice_badges::TrayKey(tray.icon->exe) == notice_badges::TrayKey(ProgramOf(foreground)));
+    const bool inFront = trayInFront || std::ranges::any_of(snapshot, [&](const TaskItem& t) { return t.key == key && t.active; });
+    const auto credit = g_app.noticeBadges.Credit(key, trayKey, inFront, tray.ambiguous && exactTask.empty(), !exactTask.empty(), trayRegistration);
     if (credit)
         n.badgeCredits.push_back(credit);
     const int count = credit ? std::max(g_app.noticeBadges.CountFor(key), g_app.noticeBadges.CountFor(trayKey)) : 0;
@@ -999,7 +1024,7 @@ void GenericAppFlashed(HWND window, const std::wstring& program, DWORD pid)
     DWORD foregroundPid = 0;
     if (fg)
         GetWindowThreadProcessId(fg, &foregroundPid);
-    const bool front = (pid && foregroundPid == pid) || (fg && NoticeMatchesExecutable(FoldCase(program), ProgramOf(fg)));
+    const bool front = pid ? foregroundPid == pid : fg && NoticeMatchesExecutable(FoldCase(program), ProgramOf(fg));
     const auto icons = g_app.tray ? g_app.tray->Icons() : std::vector<TrayIcon>{};
     const auto tray = std::ranges::find_if(
         icons, [&](const TrayIcon& icon) { return icon.trustedIdentity && pid != 0 && icon.OwnerPid() == pid && FoldCase(icon.exe) == FoldCase(program); });
@@ -1021,8 +1046,10 @@ void GenericAppFlashed(HWND window, const std::wstring& program, DWORD pid)
     if (pid && !pairs.StartsCount(pid, window ? notice_badges::FlashChannel::Window : notice_badges::FlashChannel::Tray, GetTickCount64()))
         return;
     bool changed = task != items.end() && g_app.noticeBadges.AddFlash(task->key, badgeApp, messenger, true, front);
-    if (tray != icons.end())
-        changed |= g_app.noticeBadges.AddFlash(notice_badges::TrayKey(tray->exe), badgeApp, messenger, true, front);
+    if (tray != icons.end()) {
+        const auto registration = notice_badges::TrayBadgeKey(*tray);
+        changed |= g_app.noticeBadges.AddFlash(registration.empty() ? notice_badges::TrayKey(tray->exe) : registration, badgeApp, messenger, true, front);
+    }
     if (changed) {
         Log(L"badge: flash-generic exe=%s pid=%lu", program.substr(program.find_last_of(LR"(\/)") + 1).c_str(), pid);
         HandleBadgesMessage();
@@ -1048,6 +1075,12 @@ bool WithdrawForegroundNoticeBadges()
     if (!root)
         return false;
     bool cleared = g_app.noticeBadges.Clear(notice_badges::TrayKey(ProgramOf(root)));
+    DWORD rootPid = 0;
+    GetWindowThreadProcessId(root, &rootPid);
+    if (rootPid && g_app.tray)
+        for (const auto& icon : g_app.tray->Icons())
+            if (icon.OwnerPid() == rootPid)
+                cleared |= g_app.noticeBadges.Clear(notice_badges::TrayBadgeKey(icon));
     for (const TaskItem& t : g_app.tasks->Snapshot(true)) {
         const bool inFront = std::ranges::any_of(t.windows, [&](HWND h) { return h == root || GetAncestor(h, GA_ROOTOWNER) == root; });
         if (inFront && g_app.noticeBadges.Clear(t.key))
@@ -1103,9 +1136,17 @@ bool PruneNoticeBadges(const std::vector<TaskItem>& all)
     return g_app.noticeBadges.Prune([&](const std::wstring& key) {
         if (key.starts_with(L"tray:"))
             return std::ranges::any_of(icons, [&](const auto& icon) { return icon.trustedIdentity && notice_badges::TrayKey(icon.exe) == key; });
+        if (key.starts_with(L"tray-icon:"))
+            return std::ranges::any_of(icons, [&](const auto& icon) { return notice_badges::TrayBadgeKey(icon) == key; });
         const auto it = std::ranges::find(all, key, &TaskItem::key);
         return it != all.end() && (it->pinned || !it->windows.empty());
     });
+}
+
+void ApplyVisibleNoticeBadges(std::vector<VisibleNoticeBadge> badges)
+{
+    visibleNoticeBadges = std::move(badges);
+    RefreshNoticeBadgeCoverage();
 }
 
 void ForgetNoticeBadge(const Notice& n)
@@ -1129,11 +1170,12 @@ void ClearTrayBadges(const TrayIcon& icon)
     bool cleared = g_app.messengerBadges.ClearTray(m, pid, HasOnlyMessengerTrayIcon(m));
     if (m == Messenger::WeChat && pid && g_app.wechat && g_app.wechat->ReadingPid(pid))
         g_app.wechat->AcknowledgePid(pid);
+    cleared |= g_app.noticeBadges.Clear(notice_badges::TrayBadgeKey(icon));
     cleared |= g_app.noticeBadges.Clear(notice_badges::TrayKey(exe));
     cleared |= g_app.appBadges.ClearOnForeground(BadgeAppOfProgram(exe));
     if (g_app.tasks && !exe.empty() && !g_app.noticeBadges.Empty())
         for (const auto& task : g_app.tasks->Snapshot(true))
-            if (NoticeMatchesExecutable(exe, g_app.tasks->FileLocation(task.key)))
+            if ((!pid || !task.pid || task.pid == pid) && NoticeMatchesExecutable(exe, g_app.tasks->FileLocation(task.key)))
                 cleared |= g_app.noticeBadges.Clear(task.key);
     if (cleared && g_app.host)
         PostMessageW(g_app.host, WM_BADGES, 0, 0);
@@ -1200,7 +1242,7 @@ bool HandleUiAndStatusMessage(HWND h, UINT m, WPARAM w, LPARAM l, LRESULT& resul
     case WM_NOTICE: HandleNoticeMessage(l); return true;
     case WM_TOAST_ACTIVATED:
         if (g_app.notes)
-            g_app.notes->FinishActivation(w, l != 0);
+            g_app.notes->FinishActivation(w, static_cast<ToastActivationResult>(l));
         return true;
     case WM_BADGES: HandleBadgesMessage(); return true;
     case WM_CATALOG: HandleCatalogMessage(w == 0); return true;

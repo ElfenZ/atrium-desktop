@@ -109,6 +109,22 @@ class Surface;
 // Every Atrium window's capture exclusion again (remote-control mode changed). UI thread.
 void RefreshCaptureExclusion();
 
+// A positive unread number on screen: a task's icon, or a resident tray slot with the tasks merged into it.
+struct BarPaintedBadge {
+    int count = 0;
+    std::wstring task;
+    std::shared_ptr<const TrayIcon> tray;
+    std::vector<std::pair<std::wstring, int>> merged; // the tasks in the slot, each with its own number
+};
+
+// Where a dragged tray icon would go on this taskbar. The chevron holds the hidden icons; `before`
+// null: at the end of the resident ones. sideBar: a side taskbar, which keeps no resident icons.
+struct BarTrayDrop {
+    bool chevron = false, sideBar = false;
+    std::shared_ptr<const TrayIcon> before;
+    RECT line{}; // screen px
+};
+
 class Bar : public GenieHost {
 public:
     // debugCapturable: development only. Leaves the bar visible to screen capture
@@ -225,6 +241,14 @@ public:
     std::function<std::vector<std::shared_ptr<const TrayIcon>>(const std::vector<PinnedApp>&)> resolveTrayPins;
     std::function<void(const TrayIcon&, RECT cell, bool right, HWND fallbackWindow)> onTrayPinClick;
     std::function<int(const TrayIcon&)> trayBadge;
+    // A resident tray icon dragged off its slot: every pointer move, the release (screen px), a cancel.
+    std::function<void(const TrayIcon&, POINT)> onTrayPinDrag;
+    std::function<void(const TrayIcon&, POINT)> onTrayPinDrop;
+    std::function<void()> onTrayPinDragCancel;
+    std::function<void()> onTraySourcesChanged; // the tray was read again, or the items came with new numbers
+    std::function<void(std::vector<TaskItem>&)> removeHeldByTray; // apps the second tray shows: no entry for them here
+    std::optional<BarTrayDrop> TrayDropAt(POINT screen) const;
+    std::vector<BarPaintedBadge> PaintedBadges() const; // none while the bar is off, tucked away or yielding
     std::function<void()> onDesktopClick;           // the Show Desktop slot at the bar's right end
     std::function<void(RECT anchor)> onStatusClick; // the status icon (Wi-Fi, battery: the control centre)
     std::function<void()> onImeClick;               // the input method entry: Chinese/English, or the next language
@@ -272,7 +296,7 @@ private:
     static constexpr UINT_PTR kAudioFeedbackTimer = 9;
     static constexpr UINT WM_BAR_LAYOUT = WM_APP + 0x71; // defer DPI relayout until SetWindowPos returns
     static constexpr UINT_PTR kTooltipTimer = 1, kFileHoverTimer = 2, kGuardTimer = 3, kSlideTimer = 4, kPointerTimer = 5, kDisplayTimer = 6, kCoverTimer = 7,
-                              kNearTimer = 8, kRenderWatchTimer = 10, kAppBarRemoveTimer = 11, kTouchHoldTimer = 12, kTrayTaskTimer = 13;
+                              kNearTimer = 8, kRenderWatchTimer = 10, kAppBarRemoveTimer = 11, kTouchHoldTimer = 12, kTrayTaskTimer = 13, kTrayDragTimer = 14;
     static constexpr UINT kGuardMs = 1000, kPointerMs = 50, kNearMs = 16, kNearIdleMs = 80, kCoverMs = 50, kRenderWatchMs = 1000, kTouchHoldMs = 550;
     static constexpr ULONGLONG kRenderHangMs = 3000; // a pass this late: the render thread is stuck (#364, #367's 5 s present)
     static constexpr UINT kTooltipDelayMs = UINT(design::kControlTooltipDelay), kPreviewSwapMs = 60, kFileHoverDelayMs = 600;
@@ -379,6 +403,9 @@ private:
     void BeginDrag(POINT pt);
     void UpdateDrag(POINT pt);
     void EndDrag(bool commit);
+    void BeginTrayDrag(POINT pt);
+    void EndTrayDrag(bool commit, POINT pt);
+    POINT ScreenPoint(POINT layout) const;
     friend struct BarDropTarget;
     friend struct BarRender;
     std::wstring FileDragOver(POINT screen); // returns the app under the point
@@ -443,6 +470,9 @@ private:
     std::vector<Hit> hits_;
     std::vector<std::shared_ptr<const TrayIcon>> trayPins_;
     std::map<std::wstring, std::shared_ptr<const TrayIcon>> visibleTrayPins_;
+    std::shared_ptr<const TrayIcon> trayDrag_; // the resident icon being dragged
+    POINT trayDragAt_{};                        // and the screen point it was last reported at
+    void MoveTrayDrag(POINT screen);
     std::map<std::wstring, HWND> visibleTrayTaskWindows_;
     std::map<std::wstring, std::wstring> visibleTrayTaskEntries_;
     std::map<std::wstring, ULONGLONG> mergedTrayTasks_;

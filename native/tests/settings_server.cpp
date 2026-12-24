@@ -7,6 +7,7 @@
 #include <aclapi.h>
 
 #include <winrt/Windows.Data.Json.h>
+#include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.Foundation.h>
 
 #include <filesystem>
@@ -236,6 +237,31 @@ TEST(SettingsServerTest, Lifecycle)
         << "commit returns ok and advances revision to 2";
     EXPECT_EQ(atrium::LoadSettingsFrom(cfgPath.wstring()).height, 72) << "commit persisted height 72 to temp file";
     const std::string savedBytes = ReadBytes(cfgPath);
+
+    for (const wchar_t* key : {L"trayPins", L"secondTrayPins"}) {
+        json::JsonArray list;
+        for (size_t i = 0; i <= atrium::Settings::kMaxTrayPins; ++i) {
+            json::JsonObject pin;
+            pin.SetNamedValue(L"path", json::JsonValue::CreateStringValue(L"C:\\Offline\\app" + std::to_wstring(i) + L".exe"));
+            list.Append(pin);
+        }
+        json::JsonObject patch;
+        patch.SetNamedValue(key, list);
+        for (const wchar_t* op : {L"preview", L"commit"}) {
+            json::JsonObject request;
+            request.SetNamedValue(L"op", json::JsonValue::CreateStringValue(op));
+            request.SetNamedValue(L"instanceId", json::JsonValue::CreateStringValue(instanceId));
+            request.SetNamedValue(L"expectedRevision", json::JsonValue::CreateNumberValue(2));
+            request.SetNamedValue(L"settings", patch);
+            json::JsonObject response{nullptr};
+            ASSERT_TRUE(Transact(client.handle, request, response));
+            EXPECT_EQ(response.GetNamedString(L"op", L""), L"error");
+            EXPECT_EQ(response.GetNamedString(L"message", L""), L"tray zone capacity exceeded");
+        }
+    }
+    EXPECT_TRUE(server.Current().trayPins.empty());
+    EXPECT_TRUE(server.Current().secondTrayPins.empty());
+    EXPECT_EQ(ReadBytes(cfgPath), savedBytes);
 
     json::JsonObject stalePatch;
     stalePatch.SetNamedValue(L"height", json::JsonValue::CreateNumberValue(88));

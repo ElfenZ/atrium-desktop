@@ -5,6 +5,8 @@
 #include "settings.h"
 #include "shell/tray_model.h"
 #include "tray_pin_identity.h"
+#include "tray_zones.h"
+#include "ui/display_setup.h"
 #include "ui/tray_tooltip.h"
 #include "ui/menu_input.h"
 
@@ -325,6 +327,166 @@ TEST(TrayPinIdentity, DockShowsOnlyLivePinsAndRestoresSavedOrder)
     EXPECT_EQ(owners({second, first}), (std::vector<DWORD>{44, 43})); // restarted with a different PID
 }
 
+TEST(TrayPinIdentity, ThreeZonesAreExclusiveAndFallBackWithoutLosingOfflineOrder)
+{
+    const PinnedApp a{.trayGuid = L"{aaaaaaaa-0000-0000-0000-000000000001}"};
+    const PinnedApp b{.trayGuid = L"{bbbbbbbb-0000-0000-0000-000000000002}"};
+    const PinnedApp c{.trayGuid = L"{cccccccc-0000-0000-0000-000000000003}"};
+    const PinnedApp offline{.trayGuid = L"{dddddddd-0000-0000-0000-000000000004}"};
+    const std::vector<TrayIcon> icons{
+        {.hostKey = L"guid:" + a.trayGuid, .pid = 42}, {.hostKey = L"guid:" + b.trayGuid, .pid = 43}, {.hostKey = L"guid:" + c.trayGuid, .pid = 44}};
+    Settings settings;
+    settings.trayPins = {b};
+    settings.trayHiddenOrder = {offline, c};
+    settings.secondTrayPins = {offline, a};
+    auto zones = tray::ResolveZones(settings, icons, 99);
+    EXPECT_EQ(zones.resident, (std::vector<const TrayIcon*>{&icons[1]}));
+    EXPECT_EQ(zones.hidden, (std::vector<const TrayIcon*>{&icons[2]}));
+    EXPECT_EQ(zones.second, (std::vector<const TrayIcon*>{&icons[0]}));
+
+    zones = tray::ResolveZones(settings, icons, 99, false);
+    EXPECT_TRUE(zones.second.empty());
+    EXPECT_EQ(zones.hidden, (std::vector<const TrayIcon*>{&icons[2], &icons[0]}));
+    settings.secondTray = false;
+    EXPECT_TRUE(tray::ResolveZones(settings, icons, 99).second.empty());
+    EXPECT_EQ(settings.secondTrayPins, (std::vector<PinnedApp>{offline, a}));
+}
+
+TEST(TrayPinIdentity, ReorderingHiddenPreservesOfflineSlotsAndRevalidatesTheDrag)
+{
+    const PinnedApp offline{.trayGuid = L"{dddddddd-0000-0000-0000-000000000004}"};
+    const std::wstring first = L"{aaaaaaaa-0000-0000-0000-000000000001}";
+    const std::wstring second = L"{bbbbbbbb-0000-0000-0000-000000000002}";
+    const auto window = reinterpret_cast<HWND>(uintptr_t{100});
+    const std::vector<TrayIcon> icons{
+        {.hostKey = L"guid:" + first, .pid = 42, .hostedRegistration = {42, window, 7}},
+        {.hostKey = L"guid:" + second, .pid = 43, .hostedRegistration = {43, window, 8}}};
+    Settings settings;
+    settings.trayHiddenOrder = {offline};
+    auto stale = icons[1];
+    stale.hostedRegistration.uid = 9;
+    EXPECT_FALSE(tray::MoveIcon(settings, icons, stale, tray::Zone::Hidden, &icons[0], 99));
+    EXPECT_FALSE(tray::MoveIcon(settings, icons, icons[0], tray::Zone::Hidden, &stale, 99));
+    EXPECT_EQ(settings.trayHiddenOrder, (std::vector<PinnedApp>{offline}));
+
+    ASSERT_TRUE(tray::MoveIcon(settings, icons, icons[1], tray::Zone::Hidden, &icons[0], 99));
+    ASSERT_EQ(settings.trayHiddenOrder.size(), 3u);
+    EXPECT_EQ(settings.trayHiddenOrder[0], offline);
+    EXPECT_EQ(settings.trayHiddenOrder[1].trayGuid, second);
+    EXPECT_EQ(settings.trayHiddenOrder[2].trayGuid, first);
+    ASSERT_TRUE(tray::MoveIcon(settings, icons, icons[1], tray::Zone::Resident, nullptr, 99));
+    ASSERT_TRUE(tray::MoveIcon(settings, icons, icons[1], tray::Zone::Second, nullptr, 99));
+    EXPECT_TRUE(settings.trayPins.empty());
+    ASSERT_EQ(settings.secondTrayPins.size(), 1u);
+    EXPECT_EQ(settings.secondTrayPins[0].trayGuid, second);
+    ASSERT_EQ(settings.trayHiddenOrder.size(), 2u);
+    EXPECT_EQ(settings.trayHiddenOrder[0], offline);
+    EXPECT_EQ(settings.trayHiddenOrder[1].trayGuid, first);
+}
+
+TEST(TrayPinIdentity, AUniqueSavedPackageAliasCanMoveWithoutAnExecutableOrGuid)
+{
+    const PinnedApp saved{.name = L"Packaged App", .aumid = L"example_publisher!App"};
+    const auto window = reinterpret_cast<HWND>(uintptr_t{100});
+    const std::vector<TrayIcon> icons{
+        {.hostKey = L"hwnd:100:1", .pid = 42, .packageFamily = L"example_publisher", .hostedRegistration = {42, window, 1}}};
+    Settings settings;
+    settings.trayPins = {saved};
+    ASSERT_TRUE(tray::MoveIcon(settings, icons, icons[0], tray::Zone::Second, nullptr, 99));
+    EXPECT_TRUE(settings.trayPins.empty());
+    EXPECT_EQ(settings.secondTrayPins, (std::vector<PinnedApp>{saved}));
+    ASSERT_TRUE(tray::MoveIcon(settings, icons, icons[0], tray::Zone::Hidden, nullptr, 99));
+    EXPECT_TRUE(settings.secondTrayPins.empty());
+    EXPECT_EQ(settings.trayHiddenOrder, (std::vector<PinnedApp>{saved}));
+}
+
+TEST(TrayPinIdentity, FullZonesCountOfflineSlotsAndNeverConsumeTheSource)
+{
+    const std::wstring guid = L"{aaaaaaaa-0000-0000-0000-000000000001}";
+    const auto window = reinterpret_cast<HWND>(uintptr_t{100});
+    const std::vector<TrayIcon> icons{{.hostKey = L"guid:" + guid, .pid = 42, .hostedRegistration = {42, window, 7}}};
+    for (auto zone : {tray::Zone::Resident, tray::Zone::Second}) {
+        Settings settings;
+        settings.trayHiddenOrder = {{.trayGuid = guid}};
+        auto& full = zone == tray::Zone::Resident ? settings.trayPins : settings.secondTrayPins;
+        for (size_t i = 0; i < Settings::kMaxTrayPins; ++i)
+            full.push_back(PinnedApp{.path = L"C:\\Offline\\app" + std::to_wstring(i) + L".exe"});
+        const auto before = full;
+        EXPECT_FALSE(tray::MoveIcon(settings, icons, icons[0], zone, nullptr, 99));
+        EXPECT_EQ(full, before);
+        ASSERT_EQ(settings.trayHiddenOrder.size(), 1u);
+        EXPECT_EQ(settings.trayHiddenOrder[0].trayGuid, guid);
+    }
+}
+
+TEST(TrayPinIdentity, SecondTrayMatchesPinnedAndRunningTasksWithoutConsumingOtherInstances)
+{
+    const auto window = reinterpret_cast<HWND>(uintptr_t{100});
+    const std::wstring exe = L"C:\\Apps\\Weixin.exe";
+    const std::vector<TrayIcon> icons{{.exe = exe, .pid = 42}, {.exe = exe, .pid = 43}};
+    const TrayIcon* second[] = {&icons[0]};
+    const std::vector<TaskItem> tasks{
+        {.key = exe, .pinned = true, .windows = {window}, .active = true, .badge = 2, .pid = 42, .running = true},
+        {.key = WindowItemKey(exe + L"#pid:43", window), .windows = {window}, .pid = 43},
+        {.key = exe, .pinned = true},
+        {.key = exe + L"#pid:42", .windows = {window}, .badge = 2, .pid = 42}};
+    EXPECT_EQ(FindSecondTrayTask(tasks[0], second, tasks, icons), 0);
+    EXPECT_EQ(FindSecondTrayTask(tasks[1], second, tasks, icons), -1);
+    EXPECT_EQ(FindSecondTrayTask(tasks[2], second, {}, icons), -1);
+    EXPECT_EQ(FindSecondTrayTask(tasks[2], second, {}, std::span(icons).first(1)), 0);
+    EXPECT_EQ(FindSecondTrayTask(tasks[3], second, tasks, icons), 0);
+    EXPECT_EQ(FindSecondTrayTask(tasks[0], {}, tasks, icons), -1);
+    const TaskItem pwa{.key = L"Chrome._crx_abc", .pinned = true, .pid = 42};
+    EXPECT_EQ(FindSecondTrayTask(pwa, second, {}, icons), -1);
+
+    const TrayIcon packaged{.packageFamily = L"example_publisher"};
+    const TrayIcon* packageTray[] = {&packaged};
+    const TaskItem packageTasks[] = {{.key = L"example_publisher!A", .pinned = true}, {.key = L"example_publisher!B", .pinned = true}};
+    EXPECT_EQ(FindSecondTrayTask(packageTasks[0], packageTray, packageTasks), -1);
+
+    TrayTaskState state;
+    state.Add(tasks[2]);
+    EXPECT_EQ(state.window, nullptr);
+    state.Add(tasks[0]);
+    state.Add(tasks[3]);
+    EXPECT_EQ(state.window, window);
+    EXPECT_EQ(state.badge, 2);
+}
+
+TEST(TrayPinIdentity, SecondTrayMatchesUnboundVersionedPinsOnlyWithUnambiguousLauncherEvidence)
+{
+    const TaskItem pin{.key = L"com.squirrel.discord.discord", .pinned = true, .pinLauncherExe = L"C:\\Apps\\Discord\\app-1.0.1\\Discord.exe"};
+    const std::vector<TrayIcon> icons{
+        {.exe = L"C:\\Apps\\Discord\\app-1.0.2\\Discord.exe", .pid = 42},
+        {.exe = L"D:\\Apps\\Discord\\app-1.0.2\\Discord.exe", .pid = 43},
+        {.exe = L"C:\\Apps\\Discord\\app-1.0.2\\helper.exe", .pid = 44},
+        {.exe = L"C:\\Apps\\Discord\\app-1.0.3\\Discord.exe", .pid = 45}};
+    const TrayIcon* held[] = {&icons[0]};
+    EXPECT_EQ(FindSecondTrayTask(pin, held, {}, std::span(icons).first(3)), 0);
+    EXPECT_EQ(FindSecondTrayTask(pin, held, {}, icons), -1); // second registration outside the component
+    for (const auto& icon : std::span(icons).subspan(1, 2)) {
+        const TrayIcon* unrelated[] = {&icon};
+        EXPECT_EQ(FindSecondTrayTask(pin, unrelated, {}, icons), -1);
+    }
+    auto borrowed = icons[0];
+    borrowed.trustedIdentity = false;
+    const TrayIcon* displayOnly[] = {&borrowed};
+    EXPECT_EQ(FindSecondTrayTask(pin, displayOnly, {}, std::span(icons).first(3)), -1);
+
+    const TaskItem otherInstance{.key = icons[3].exe, .pid = 45};
+    const TaskItem otherPin{.key = L"com.squirrel.discord.second", .pinned = true, .pid = 45, .pinLauncherExe = icons[3].exe};
+    const TaskItem sameInstance{.key = icons[0].exe, .pid = 42};
+    EXPECT_EQ(FindSecondTrayTask(pin, held, std::span(&otherInstance, 1), std::span(icons).first(3)), -1);
+    EXPECT_EQ(FindSecondTrayTask(pin, held, std::span(&otherPin, 1), std::span(icons).first(3)), -1);
+    EXPECT_EQ(FindSecondTrayTask(pin, held, std::span(&sameInstance, 1), std::span(icons).first(3)), 0);
+    auto pathKey = pin;
+    pathKey.key = pin.pinLauncherExe;
+    EXPECT_EQ(FindSecondTrayTask(pathKey, held, {}, std::span(icons).first(3)), 0);
+    auto bound = pin;
+    bound.pid = 45;
+    EXPECT_EQ(FindSecondTrayTask(bound, held, {}, std::span(icons).first(3)), -1);
+}
+
 TEST(TrayPinIdentity, RunningTaskMatchesPidThenTrustedExeThenExactPackageFamily)
 {
     const auto window = reinterpret_cast<HWND>(uintptr_t{100});
@@ -349,6 +511,42 @@ TEST(TrayPinIdentity, RunningTaskMatchesPidThenTrustedExeThenExactPackageFamily)
     EXPECT_EQ(FindTrayTaskPin(task, std::span(pins).first(2)), -1);
     const std::vector<std::shared_ptr<const TrayIcon>> ambiguous{owner, std::make_shared<TrayIcon>(*owner)};
     EXPECT_EQ(FindTrayTaskPin(task, ambiguous), -1);
+}
+
+TEST(TrayPinIdentity, ResidentTrayFollowsTheDisplaysActualEdgeAndRightSideSwitch)
+{
+    Settings settings;
+    settings.barEdge = L"top";
+    settings.displays = std::vector<DisplaySetup>{{.id = L"secondary", .taskbar = true, .barEdge = L"bottom"}};
+    const auto visible = [&](std::wstring_view id, bool primary) {
+        const auto view = DisplayViewFor(settings, id, primary);
+        return ShowsResidentTray(view.edge, view.right && settings.showTray);
+    };
+    EXPECT_FALSE(visible(L"primary", true));
+    EXPECT_TRUE(visible(L"secondary", false));
+
+    settings.barEdge = L"bottom";
+    settings.displays->front().barEdge = L"left";
+    EXPECT_TRUE(visible(L"primary", true));
+    EXPECT_FALSE(visible(L"secondary", false));
+    settings.displays->front().barEdge = L"bottom";
+    settings.displays->front().right = false;
+    EXPECT_FALSE(visible(L"secondary", false));
+}
+
+TEST(TrayPinIdentity, SplitWindowKeysMatchTrustedAppsWithoutLosingInstanceIsolation)
+{
+    const auto window = reinterpret_cast<HWND>(uintptr_t{200});
+    const std::wstring exe = L"C:\\Apps\\Example.exe";
+    TaskItem task{.key = WindowItemKey(exe, window), .windows = {window}, .pid = 42};
+    const auto other = std::make_shared<TrayIcon>(TrayIcon{.exe = L"c:\\apps\\example.exe", .pid = 43});
+    EXPECT_EQ(FindTrayTaskPin(task, std::vector<std::shared_ptr<const TrayIcon>>{other}), 0);
+
+    task.key = WindowItemKey(exe + L"#pid:42", window);
+    const auto unknown = std::make_shared<TrayIcon>(TrayIcon{.exe = other->exe});
+    const auto same = std::make_shared<TrayIcon>(TrayIcon{.pid = 42});
+    EXPECT_EQ(FindTrayTaskPin(task, std::vector<std::shared_ptr<const TrayIcon>>{other, unknown}), -1);
+    EXPECT_EQ(FindTrayTaskPin(task, std::vector<std::shared_ptr<const TrayIcon>>{other, unknown, same}), 2);
 }
 
 TEST(TrayPinIdentity, DockTaskSuppressionUsesOnlyVisiblePinsAndDebouncesDisappearance)

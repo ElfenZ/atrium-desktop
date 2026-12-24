@@ -6,6 +6,7 @@
 #include "shell/process_integrity.h"
 #include "shell/logon_task.h"
 #include "shell/tray_model.h"
+#include "tray_zones.h"
 #include "ui/desktop_widgets.h"
 #include "ui/tray_tooltip.h"
 #include "utf8_util.h"
@@ -138,6 +139,35 @@ std::wstring SettingsServer::EffectiveSettingsPath() const { return settingsPath
 
 bool SettingsServer::Modify(const std::function<void(Settings&)>& change)
 {
+    return ModifyChecked([&](Settings& settings) {
+        change(settings);
+        return true;
+    });
+}
+
+bool SettingsServer::MoveTrayIcon(const TrayIcon& source, tray::Zone to, const TrayIcon* before)
+{
+    if (!tray_)
+        return false;
+    std::optional<std::vector<TrayIcon>> icons;
+    return ModifyChecked([&](Settings& settings) {
+        if (!icons) {
+            for (const auto* icon : {&source, before}) {
+                if (!icon || icon->hostKey.empty())
+                    continue;
+                DWORD pid = 0;
+                GetWindowThreadProcessId(icon->hostedRegistration.hwnd, &pid);
+                if (!pid || pid != icon->hostedRegistration.pid)
+                    return false;
+            }
+            icons = tray_->Icons();
+        }
+        return tray::MoveIcon(settings, *icons, source, to, before, GetCurrentProcessId());
+    });
+}
+
+bool SettingsServer::ModifyChecked(const std::function<bool(Settings&)>& change)
+{
     std::lock_guard t(txn_);
     Settings saved, current;
     {
@@ -145,14 +175,14 @@ bool SettingsServer::Modify(const std::function<void(Settings&)>& change)
         saved = saved_;
         current = current_;
     }
-    change(saved);
+    if (!change(saved) || !change(current))
+        return false;
     saved.Clamp();
+    current.Clamp();
     if (!Save(saved)) {
         Log(L"settings: could not save %s", EffectiveSettingsPath().c_str());
         return false;
     }
-    change(current);
-    current.Clamp();
     std::function<void(bool)> onAutoUpdateCommitted;
     {
         std::lock_guard g(lock_);
@@ -353,7 +383,9 @@ std::string SettingsServer::TrayApps()
         const auto icons = tray_->Icons();
         const auto ownPid = GetCurrentProcessId();
         const bool privacy = TrayPrivacyEnabled();
-        const auto pins = Current().trayPins;
+        auto settings = Current();
+        settings.secondTray = true; // settings edits the configured groups even when the component is off
+        const auto zones = tray::ResolveZones(settings, icons, ownPid);
         auto pinJson = [](const PinnedApp& pin) {
             json::JsonObject item;
             item.SetNamedValue(L"name", json::JsonValue::CreateStringValue(pin.name));
@@ -365,17 +397,28 @@ std::string SettingsServer::TrayApps()
             return item;
         };
         std::map<const TrayIcon*, std::vector<const PinnedApp*>> pinned;
-        for (const auto& pin : pins)
-            if (const auto* icon = tray_detail::SelectTrayPin(icons, tray_detail::ResolveTrayPinIdentity(detail::ResolveTaskPin(pin)), ownPid))
-                pinned[icon].push_back(&pin);
+        for (const auto* group : {&settings.trayPins, &settings.secondTrayPins, &settings.trayHiddenOrder})
+            for (const auto& pin : *group)
+                if (const auto* icon = tray::ResolveZonePin(icons, pin, ownPid))
+                    pinned[icon].push_back(&pin);
         for (const auto& icon : icons) {
             const auto pin = tray_detail::TrayPinForIcon(icons, icon, ownPid);
-            if (!pin)
+            const auto match = pinned.find(&icon);
+            if (!pin && match == pinned.end())
                 continue;
-            auto item = pinJson(*pin);
+            auto item = pinJson(pin ? *pin : *match->second.front());
+            const auto setZone = [&](tray::Zone zone, const std::vector<const TrayIcon*>& ordered) {
+                if (const auto at = std::ranges::find(ordered, &icon); at != ordered.end()) {
+                    item.SetNamedValue(L"zone", json::JsonValue::CreateStringValue(tray::ZoneName(zone)));
+                    item.SetNamedValue(L"zoneIndex", json::JsonValue::CreateNumberValue(double(at - ordered.begin())));
+                }
+            };
+            setZone(tray::Zone::Resident, zones.resident);
+            setZone(tray::Zone::Hidden, zones.hidden);
+            setZone(tray::Zone::Second, zones.second);
             if (!privacy && !icon.tip.empty())
                 item.SetNamedValue(L"label", json::JsonValue::CreateStringValue(TrayModel::Title(icon.tip)));
-            if (const auto match = pinned.find(&icon); match != pinned.end()) {
+            if (match != pinned.end()) {
                 json::JsonArray matching;
                 for (const auto* alias : match->second)
                     matching.Append(pinJson(*alias));
@@ -510,21 +553,25 @@ std::string SettingsServer::Handle(const std::string& request)
         Settings next;
         if (!Settings::FromJson(std::wstring(o.GetNamedObject(L"settings").Stringify()), current, next))
             return Reply(L"error", L"invalid settings");
-        if (tray_ && next.trayPins.size() > 1) {
+        const bool commit = op == L"commit";
+        if (commit && !MatchesExpected(o, instanceId_, revision))
+            return ConflictReply(instanceId_, revision, saved, current);
+        const Settings& base = commit ? saved : current;
+        if (tray_ && (next.trayPins != base.trayPins || next.trayHiddenOrder != base.trayHiddenOrder || next.secondTrayPins != base.secondTrayPins)) {
             const auto icons = tray_->Icons();
-            const auto resolve = [&](const PinnedApp& pin) {
-                return tray_detail::SelectTrayPin(icons, tray_detail::ResolveTrayPinIdentity(detail::ResolveTaskPin(pin)), GetCurrentProcessId());
+            const auto sameLive = [&](const PinnedApp& a, const PinnedApp& b) {
+                const auto* target = tray::ResolveZonePin(icons, a, GetCurrentProcessId());
+                return target && target == tray::ResolveZonePin(icons, b, GetCurrentProcessId());
             };
-            DeduplicateTrayPins(next.trayPins, [&](const PinnedApp& a, const PinnedApp& b) {
-                if (SameTrayPin(a, b))
-                    return true;
-                const auto* target = resolve(a);
-                return target && target == resolve(b);
-            });
+            for (auto* group : {&next.trayPins, &next.secondTrayPins, &next.trayHiddenOrder})
+                DeduplicateTrayPins(*group, [&](const PinnedApp& a, const PinnedApp& b) { return SameStoredTrayIdentity(a, b) || sameLive(a, b); });
         }
-        if (op == L"commit") {
-            if (!MatchesExpected(o, instanceId_, revision))
-                return ConflictReply(instanceId_, revision, saved, current);
+        const auto exceedsCapacity = [](const auto& list, const auto& previous) {
+            return list.size() > Settings::kMaxTrayPins && list.size() >= previous.size() && list != previous;
+        };
+        if (exceedsCapacity(next.trayPins, base.trayPins) || exceedsCapacity(next.secondTrayPins, base.secondTrayPins))
+            return Reply(L"error", L"tray zone capacity exceeded");
+        if (commit) {
             std::wstring warning, error;
             if (!Save(next, &warning, &error)) {
                 Log(L"pipe: could not save settings (%s)", EffectiveSettingsPath().c_str());

@@ -53,10 +53,10 @@ struct Material {
 // What a piece of glass belongs to. Each but Global may have a material of its own
 // (Settings::materials, under kMaterialKeys); without one it takes the global material,
 // as do the popups not named here (notifications, control centre, tray, menus).
-enum class MaterialSurface : uint8_t { Global, Taskbar, Start, Launchpad, Spotlight, Widgets, MonitorCapsule = Widgets };
-inline constexpr size_t kMaterialSurfaces = 6;
+enum class MaterialSurface : uint8_t { Global, Taskbar, Start, Launchpad, Spotlight, Widgets, SecondTray, MonitorCapsule = Widgets };
+inline constexpr size_t kMaterialSurfaces = 7;
 inline constexpr const wchar_t* kMaterialKeys[kMaterialSurfaces] = {
-    nullptr, L"materialTaskbar", L"materialStart", L"materialLaunchpad", L"materialSpotlight", L"materialWidgets"};
+    nullptr, L"materialTaskbar", L"materialStart", L"materialLaunchpad", L"materialSpotlight", L"materialWidgets", L"materialSecondTray"};
 
 struct Settings {
     static constexpr int kVersion = 2; // 2: Windows notifications on by default (v1 files are migrated)
@@ -186,7 +186,14 @@ struct Settings {
     std::vector<std::wstring> menuBarItems{std::begin(kMenuBarDefaultItems), std::end(kMenuBarDefaultItems)}; // shown on its right (kMenuBarItems)
     std::vector<PinnedApp> menuBarApps; // apps kept on the menu bar, left of its entries (max 16)
     bool menuBarAppsRunningOnly = false; // true: a kept app's slot only while it has a live tray icon; false: always shows it as a shortcut
-    std::vector<PinnedApp> trayPins;    // apps whose unique tray icon is kept beside the Dock tray entry (max 16)
+    static constexpr size_t kMaxTrayPins = 16; // per visible tray region; includes saved offline slots
+    std::vector<PinnedApp> trayPins;        // resident Dock tray slots, in display order
+    std::vector<PinnedApp> trayHiddenOrder; // hidden panel order; unlisted icons follow Windows order
+    std::vector<PinnedApp> secondTrayPins;  // one global second tray, in display order
+    bool secondTray = true;                // only shown with at least one live registration
+    bool secondTrayVertical = false;
+    std::wstring secondTrayDisplay;        // display device ID; empty: primary
+    int secondTrayX = 500, secondTrayY = 850; // position within the work area, in thousandths
     std::vector<std::wstring> controlRows{L"wide:stage"}; // the control centre's optional modules in rows (control_rows.h)
     int controlButtonSize = 56; // a round button's diameter there, DIP (56, 64 or 72; its row is 72 tall)
     // One Dock, summoned at another display's bottom edge, as on macOS.

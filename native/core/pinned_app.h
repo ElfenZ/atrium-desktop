@@ -16,7 +16,7 @@ struct PinnedApp {
     std::wstring args;  // extra arguments when `path` is an .exe
     std::wstring aumid; // AppUserModelID, empty when unknown
     std::optional<bool> multipleWindows; // absent: browsers and Explorer allow new windows; others reuse
-    std::wstring trayGuid; // trayPins only: GUID of a uniquely identified tray registration
+    std::wstring trayGuid; // tray region lists only: GUID of a uniquely identified registration
     bool operator==(const PinnedApp&) const = default;
 };
 
@@ -25,6 +25,11 @@ inline bool SameTrayPin(const PinnedApp& a, const PinnedApp& b)
     if (!a.trayGuid.empty() && !b.trayGuid.empty())
         return a.trayGuid == b.trayGuid;
     return (!a.path.empty() || !a.aumid.empty()) && _wcsicmp(a.path.c_str(), b.path.c_str()) == 0 && _wcsicmp(a.aumid.c_str(), b.aumid.c_str()) == 0;
+}
+
+inline bool SameStoredTrayIdentity(const PinnedApp& a, const PinnedApp& b)
+{
+    return !a.trayGuid.empty() || !b.trayGuid.empty() ? a.trayGuid == b.trayGuid : SameTrayPin(a, b);
 }
 
 template<class Same = decltype(&SameTrayPin)> void DeduplicateTrayPins(std::vector<PinnedApp>& pins, Same same = &SameTrayPin)
