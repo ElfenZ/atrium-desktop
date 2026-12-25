@@ -372,6 +372,15 @@ void ReadExtrasSettingsJson(const json::JsonObject& o, Settings& s)
     str(L"secondTrayDisplay", s.secondTrayDisplay);
     place(L"secondTrayX", s.secondTrayX);
     place(L"secondTrayY", s.secondTrayY);
+    const auto num = [&](const wchar_t* k, double& v) {
+        if (o.HasKey(k) && o.GetNamedValue(k).ValueType() == json::JsonValueType::Number)
+            v = o.GetNamedNumber(k);
+    };
+    num(L"secondTrayLength", s.secondTrayLength);
+    num(L"secondTrayBreadth", s.secondTrayBreadth);
+    num(L"secondTrayIconSize", s.secondTrayIconSize);
+    num(L"secondTrayIconSpacing", s.secondTrayIconSpacing);
+    num(L"secondTrayCornerRadius", s.secondTrayCornerRadius);
     flag(L"showFolderStacks", s.showFolderStacks);
     str(L"folderStackLayout", s.folderStackLayout);
     if (o.HasKey(L"folderStackMax") && o.GetNamedValue(L"folderStackMax").ValueType() == json::JsonValueType::Number) {
@@ -566,6 +575,11 @@ void WriteExtrasJson(const json::JsonObject& o, const Settings& s)
     str(L"secondTrayDisplay", s.secondTrayDisplay);
     o.SetNamedValue(L"secondTrayX", json::JsonValue::CreateNumberValue(s.secondTrayX));
     o.SetNamedValue(L"secondTrayY", json::JsonValue::CreateNumberValue(s.secondTrayY));
+    o.SetNamedValue(L"secondTrayLength", json::JsonValue::CreateNumberValue(s.secondTrayLength));
+    o.SetNamedValue(L"secondTrayBreadth", json::JsonValue::CreateNumberValue(s.secondTrayBreadth));
+    o.SetNamedValue(L"secondTrayIconSize", json::JsonValue::CreateNumberValue(s.secondTrayIconSize));
+    o.SetNamedValue(L"secondTrayIconSpacing", json::JsonValue::CreateNumberValue(s.secondTrayIconSpacing));
+    o.SetNamedValue(L"secondTrayCornerRadius", json::JsonValue::CreateNumberValue(s.secondTrayCornerRadius));
     flag(L"showFolderStacks", s.showFolderStacks);
     str(L"folderStackLayout", s.folderStackLayout);
     o.SetNamedValue(L"folderStackMax", json::JsonValue::CreateNumberValue(s.folderStackMax));
@@ -1083,6 +1097,11 @@ void Settings::Clamp()
     // caps visible slots and edit operations reject additional entries.
     secondTrayX = std::clamp(secondTrayX, 0, 1000);
     secondTrayY = std::clamp(secondTrayY, 0, 1000);
+    c(secondTrayLength, 0, 4000, d.secondTrayLength);
+    c(secondTrayBreadth, 0, 4000, d.secondTrayBreadth);
+    c(secondTrayIconSize, 16, 64, d.secondTrayIconSize);
+    c(secondTrayIconSpacing, 2, 40, d.secondTrayIconSpacing);
+    c(secondTrayCornerRadius, 0, 80, d.secondTrayCornerRadius);
     if (pins && pins->size() > 64)
         pins->resize(64);
     if (preset != L"liquid" && preset != L"frosted")

@@ -555,6 +555,8 @@ void SyncSecondTray(const std::vector<TaskItem>* allTasks)
     const bool covered = !items.empty() && SecondTrayCovered();
     g_regions.covered = covered;
     g_app.secondTray->Update(s, std::move(items), CachedDisplays(), covered);
+    if (g_app.notes)
+        g_app.notes->TrayChanged();
 
     TrayArrangement now{s.trayPins, s.trayHiddenOrder, s.secondTrayPins, {}};
     for (const SecondTrayItem& item : g_app.secondTray->PresentedItems())
@@ -638,6 +640,10 @@ void InitializeTrayRegions(HINSTANCE instance)
         });
     };
     second.onPresentedChanged = QueueSecondTraySync;
+    second.onMoved = [] {
+        if (g_app.notes)
+            g_app.notes->TrayChanged();
+    };
     second.onRefresh = [] {
         if (!g_app.secondTray->Items().empty() && SecondTrayCovered() != g_regions.covered)
             SyncSecondTray();

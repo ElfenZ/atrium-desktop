@@ -3,6 +3,7 @@
 #include "ui/desktop_widgets.h"
 #include "ui/display_setup.h"
 #include "render/ui_font.h"
+#include "ui/notification_layout.h"
 #include "ui/now_playing_card.h"
 #include "ui/second_tray.h"
 #include "ui/widget_faces.h"
@@ -884,22 +885,59 @@ TEST(WidgetFreePlacementTest, HandlesOneHundredObstaclesInTheUnobstructedPreview
     EXPECT_TRUE(EqualRect(&wanted, &*result));
 }
 
-TEST(SecondTrayLayoutTest, RowsAndColumnsShareCellsAndShrinkToFitAShortScreen)
-{
-    const auto row = LayoutSecondTray(3, false, 1000);
-    const auto column = LayoutSecondTray(3, true, 1000);
-    ASSERT_EQ(row.cells.size(), 3u);
-    EXPECT_FLOAT_EQ(row.size.width, column.size.height);
-    EXPECT_FLOAT_EQ(row.size.height, column.size.width);
-    EXPECT_FLOAT_EQ(row.cells[1].left, row.cells[0].right);
-    EXPECT_FLOAT_EQ(column.cells[1].top, column.cells[0].bottom);
-    EXPECT_GT(row.cells[0].left, 0) << "glass is left around the icons to move the window by";
-    EXPECT_GT(row.cells[0].top, 0);
+namespace {
 
-    const auto crowded = LayoutSecondTray(16, true, 500);
-    EXPECT_LE(crowded.size.height, 500);
-    EXPECT_GE(crowded.cells[0].bottom - crowded.cells[0].top, kSecondTrayMinCell);
-    EXPECT_TRUE(LayoutSecondTray(0, false, 1000).cells.empty());
+SecondTrayLayout Tray(size_t count, bool vertical, const SecondTraySize& size = {}, float along = 2000, float across = 1200)
+{
+    return LayoutSecondTray(count, vertical, size, along, across);
+}
+
+} // namespace
+
+TEST(SecondTrayLayoutTest, DefaultsKeepTheFirstSizeAndTheUsersSizeIsTheLeastItTakes)
+{
+    for (const bool vertical : {false, true}) {
+        const auto plain = Tray(4, vertical);
+        EXPECT_FLOAT_EQ(vertical ? plain.size.width : plain.size.height, 48);
+        EXPECT_FLOAT_EQ(vertical ? plain.size.height : plain.size.width, 164);
+        EXPECT_FLOAT_EQ(plain.radius, 24) << "the radius stays within half the short side";
+    }
+    const SecondTraySize chosen{0, 64, 32, 16, 16};
+    const auto column = Tray(4, true, chosen);
+    EXPECT_FLOAT_EQ(column.size.width, 64);
+    EXPECT_FLOAT_EQ(column.size.height, 212);
+    EXPECT_FLOAT_EQ(column.radius, 16);
+    EXPECT_FLOAT_EQ(column.icons[0].right - column.icons[0].left, 32);
+    EXPECT_FLOAT_EQ(column.icons[1].top - column.icons[0].bottom, 16);
+
+    const SecondTraySize longer{400, 0, 20, 16, 30};
+    EXPECT_FLOAT_EQ(Tray(1, false, longer).size.width, 400);
+    EXPECT_NEAR((Tray(1, false, longer).icons[0].left + Tray(1, false, longer).icons[0].right) / 2, 200, 0.01f) << "the icons stay centred";
+    EXPECT_FLOAT_EQ(Tray(16, false, longer).size.width, 20 + 16 * 36) << "more icons grow it past the chosen length";
+    EXPECT_FLOAT_EQ(Tray(4, false, longer).size.width, 400) << "and fewer bring it back";
+    EXPECT_FLOAT_EQ(Tray(4, false, {0, 20, 20, 16, 30}).size.height, 36) << "a grip stays around the icons however thin it is asked";
+    EXPECT_TRUE(Tray(0, false, longer).cells.empty()) << "empty: hidden";
+}
+
+TEST(SecondTrayLayoutTest, AShortScreenTightensTheSpacingThenTheIconsThenLeavesOut)
+{
+    const SecondTraySize big{0, 0, 64, 40, 80};
+    const auto tight = Tray(4, true, {0, 0, 32, 40, 30}, 200);
+    EXPECT_FLOAT_EQ(tight.icon, 32) << "spacing first";
+    EXPECT_LT(tight.spacing, 40);
+    EXPECT_LE(tight.size.height, 200);
+    const auto shrunk = Tray(16, true, big, 600);
+    EXPECT_EQ(shrunk.cells.size(), 16u);
+    EXPECT_LT(shrunk.icon, 64);
+    EXPECT_GE(shrunk.icon, kSecondTrayMinIcon);
+    EXPECT_LE(shrunk.size.height, 600);
+    const auto cut = Tray(16, false, big, 200);
+    EXPECT_EQ(cut.cells.size(), 5u) << "what does not fit is not taken over";
+    EXPECT_LE(cut.size.width, 200);
+    EXPECT_TRUE(Tray(16, false, big, 40).cells.empty());
+    const auto thin = Tray(2, false, big, 2000, 60);
+    EXPECT_LE(thin.size.height, 60);
+    EXPECT_LT(thin.icon, 64);
 }
 
 TEST(SecondTrayLayoutTest, SavedPlaceSurvivesAnotherResolutionAndStaysInTheWorkArea)
@@ -923,8 +961,8 @@ TEST(SecondTrayLayoutTest, SavedPlaceSurvivesAnotherResolutionAndStaysInTheWorkA
 
 TEST(SecondTrayLayoutTest, InsertionFollowsTheRowOrColumn)
 {
-    const auto row = LayoutSecondTray(3, false, 1000);
-    const auto column = LayoutSecondTray(3, true, 1000);
+    const auto row = Tray(3, false);
+    const auto column = Tray(3, true);
     const auto middle = [](const D2D1_RECT_F& r) { return D2D1::Point2F((r.left + r.right) / 2, (r.top + r.bottom) / 2); };
     for (const auto* layout : {&row, &column}) {
         const bool vertical = layout == &column;
@@ -962,39 +1000,158 @@ TEST(SecondTrayLayoutTest, OneNumberOnAnIconVouchesThroughOneSourceOnly)
     EXPECT_FALSE(WinningBadgeSource(0, {{0, true}}));
 }
 
-TEST(SecondTrayLayoutTest, ShrunkCellsGiveTheNumberItsOwnRoom)
+TEST(SecondTrayLayoutTest, NumbersStayInsideTheGlassApartAndOffTheirNeighbours)
 {
     winrt::com_ptr<IDWriteFactory> dw;
     ASSERT_TRUE(SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(dw.put()))));
     const float widest = MeasureUiText(dw.get(), L"99+", design::kTypeCaption, DWRITE_FONT_WEIGHT_SEMI_BOLD) + 2 * design::kControlBadgePadX;
     ASSERT_LE(widest, kSecondTrayBadgeMaxW) << "the room is reserved for the widest number";
+    const auto overlap = [](const D2D1_RECT_F& a, const D2D1_RECT_F& b) {
+        return std::pair{std::max(0.f, std::min(a.right, b.right) - std::max(a.left, b.left)),
+                         std::max(0.f, std::min(a.bottom, b.bottom) - std::max(a.top, b.top))};
+    };
+    const std::pair<float, float> sizes[]{{16.f, 2.f}, {20.f, 2.f}, {20.f, 16.f}, {32.f, 16.f}, {64.f, 2.f}, {64.f, 40.f}};
+    for (const bool vertical : {false, true})
+        for (const auto& [icon, spacing] : sizes)
+            for (const size_t count : {size_t(1), size_t(4), size_t(16)}) {
+                SCOPED_TRACE(testing::Message() << vertical << " " << icon << " " << spacing << " " << count);
+                const auto layout = Tray(count, vertical, {0, 0, icon, spacing, 80});
+                ASSERT_EQ(layout.cells.size(), count);
+                for (size_t i = 0; i < count; ++i) {
+                    for (const float width : {design::kControlBadgeHeight, widest}) {
+                        const auto badge = SecondTrayBadgeRect(layout, i, vertical, width);
+                        EXPECT_GE(badge.left, 0);
+                        EXPECT_LE(badge.right, layout.size.width);
+                        EXPECT_GE(badge.top, 0);
+                        EXPECT_LE(badge.bottom, layout.size.height);
+                        const auto own = overlap(badge, layout.icons[i]);
+                        EXPECT_LE(own.first * own.second, 0.4f * layout.icon * layout.icon) << "its icon stays readable";
+                        for (size_t j = 0; j < count; ++j) {
+                            if (j == i)
+                                continue;
+                            const auto other = overlap(badge, layout.icons[j]);
+                            EXPECT_EQ(other.first * other.second, 0.f) << "never on a neighbour";
+                        }
+                    }
+                    if (i) {
+                        const auto before = SecondTrayBadgeRect(layout, i - 1, vertical, widest), badge = SecondTrayBadgeRect(layout, i, vertical, widest);
+                        EXPECT_GE(vertical ? badge.top - before.bottom : badge.left - before.right, 2.f) << "neighbouring numbers read apart";
+                        EXPECT_GE(vertical ? layout.icons[i].top - layout.icons[i - 1].bottom : layout.icons[i].left - layout.icons[i - 1].right,
+                                  spacing - 0.01f)
+                            << "never closer than asked";
+                    }
+                }
+            }
+}
 
-    for (const bool vertical : {false, true}) {
-        const auto layout = LayoutSecondTray(16, vertical, 420);
-        ASSERT_TRUE(layout.compact);
-        for (size_t i = 0; i < layout.cells.size(); ++i) {
-            const auto &cell = layout.cells[i], &icon = layout.icons[i];
-            EXPECT_FLOAT_EQ(icon.right - icon.left, kSecondTrayIcon) << "the icon is not shrunk";
-            for (const float width : {design::kControlBadgeHeight, widest}) {
-                const auto badge = SecondTrayBadgeRect(layout, i, vertical, width);
-                EXPECT_GE(badge.left, cell.left) << "inside its own cell, so no neighbour is covered";
-                EXPECT_LE(badge.right, cell.right);
-                EXPECT_GE(badge.top, cell.top);
-                EXPECT_LE(badge.bottom, cell.bottom);
-                const float across = std::max(0.f, std::min(badge.right, icon.right) - std::max(badge.left, icon.left));
-                const float down = std::max(0.f, std::min(badge.bottom, icon.bottom) - std::max(badge.top, icon.top));
-                EXPECT_LE(std::min(across, down), kSecondTrayBadgeOverlap) << "only the icon's edge is covered";
-                EXPECT_LE(across * down, 0.2f * kSecondTrayIcon * kSecondTrayIcon);
-            }
-            if (i) {
-                const auto& previous = layout.cells[i - 1];
-                EXPECT_LE(vertical ? previous.bottom : previous.right, vertical ? cell.top : cell.left);
-                const auto before = SecondTrayBadgeRect(layout, i - 1, vertical, widest), badge = SecondTrayBadgeRect(layout, i, vertical, widest);
-                EXPECT_GE(vertical ? badge.top - before.bottom : badge.left - before.right, 2.f) << "neighbouring numbers read apart";
-            }
+namespace {
+
+// A popup stack and a corner column beside a tray at `at`, on a 1920 x 1040 work area.
+std::optional<notification::BesideLayout> Beside(RECT at, bool vertical, bool column = false, float scale = 1, RECT work = {0, 0, 1920, 1040},
+                                                 float controls = 0)
+{
+    return notification::BesideTray({at, vertical}, work, scale, 320, 88, 40, controls, column, 8);
+}
+
+void ExpectClear(const notification::BesideLayout& l, const RECT& tray, const RECT& work)
+{
+    RECT hit{};
+    EXPECT_FALSE(IntersectRect(&hit, &l.rect, &tray)) << "the cards never cover the tray";
+    EXPECT_GE(l.rect.left, work.left);
+    EXPECT_GE(l.rect.top, work.top);
+    EXPECT_LE(l.rect.right, work.right);
+    EXPECT_LE(l.rect.bottom, work.bottom);
+}
+
+} // namespace
+
+TEST(SecondTrayLayoutTest, CardsStandBesideTheTrayOnTheSideFacingTheScreen)
+{
+    using notification::Side;
+    const RECT work{0, 0, 1920, 1040};
+    const struct {
+        RECT tray;
+        bool vertical;
+        Side side;
+        bool up;
+    } cases[]{
+        {{878, 984, 1042, 1032}, false, Side::Above, true},   // a row at the bottom
+        {{878, 8, 1042, 56}, false, Side::Below, false},      // at the top
+        {{8, 468, 56, 572}, true, Side::Right, true},         // a column at the left
+        {{1864, 200, 1912, 304}, true, Side::Left, false},    // at the right, high: further cards go down
+        {{1864, 800, 1912, 904}, true, Side::Left, true},     // low: up
+        {{8, 984, 172, 1032}, false, Side::Above, true},      // corners
+        {{1748, 8, 1912, 56}, false, Side::Below, false},   {{8, 8, 56, 172}, true, Side::Right, false}, {{1864, 868, 1912, 1032}, true, Side::Left, true},
+    };
+    for (const auto& c : cases)
+        for (const bool column : {false, true}) {
+            SCOPED_TRACE(testing::Message() << c.tray.left << "," << c.tray.top << " column " << column);
+            const auto l = Beside(c.tray, c.vertical, column);
+            ASSERT_TRUE(l);
+            EXPECT_EQ(l->flow.side, c.side);
+            EXPECT_EQ(l->flow.up, c.up);
+            ExpectClear(*l, c.tray, work);
+            EXPECT_EQ(l->rect.right - l->rect.left, 320);
+            const LONG gap = c.side == Side::Above ? c.tray.top - l->rect.bottom :
+                             c.side == Side::Below ? l->rect.top - c.tray.bottom :
+                             c.side == Side::Left  ? c.tray.left - l->rect.right :
+                                                     l->rect.left - c.tray.right;
+            EXPECT_EQ(gap, 8);
         }
-        EXPECT_GE(layout.size.width, layout.cells.back().right);
-        EXPECT_GE(layout.size.height, layout.cells.back().bottom);
-    }
-    EXPECT_FALSE(LayoutSecondTray(4, true, 1000).compact) << "full-size cells keep the badge on the corner";
+}
+
+TEST(SecondTrayLayoutTest, CardsCentreOnTheTrayAndStayOnItsScreen)
+{
+    const auto row = Beside({878, 984, 1042, 1032}, false);
+    ASSERT_TRUE(row);
+    EXPECT_EQ(row->rect.left + 160, 960);
+    EXPECT_EQ(row->rect.bottom - row->rect.top, 128) << "one card and the stack's edges";
+    const auto corner = Beside({1748, 984, 1912, 1032}, false);
+    ASSERT_TRUE(corner);
+    EXPECT_EQ(corner->rect.right, 1912) << "held inside the margin instead of centred";
+
+    // Beside a column the front card is level with the tray, whichever way the stack grows.
+    const auto high = Beside({1864, 200, 1912, 304}, true), low = Beside({1864, 800, 1912, 904}, true);
+    ASSERT_TRUE(high);
+    ASSERT_TRUE(low);
+    EXPECT_EQ(high->rect.top, 252 - 44);
+    EXPECT_EQ(low->rect.bottom, 852 + 44);
+
+    // A full column grows away from the tray to the far end of the screen.
+    const auto column = Beside({878, 984, 1042, 1032}, false, true, 1, {0, 0, 1920, 1040}, 48);
+    ASSERT_TRUE(column);
+    EXPECT_EQ(column->rect.top, 8);
+    EXPECT_EQ(column->rect.bottom, 976);
+    EXPECT_EQ(column->contentTop, 0) << "the capsule stands above the cards";
+    EXPECT_FLOAT_EQ(column->viewHeight, 968 - 48);
+}
+
+TEST(SecondTrayLayoutTest, CardsScaleWithTheTraysScreenAndGiveUpWhereNothingFits)
+{
+    // A second display to the left, at 150 %.
+    const RECT work{-2560, -200, 0, 1200}, tray{-90, 300, -18, 546};
+    const auto l = Beside(tray, true, false, 1.5f, work);
+    ASSERT_TRUE(l);
+    EXPECT_EQ(l->flow.side, notification::Side::Left);
+    EXPECT_EQ(l->rect.right - l->rect.left, 480);
+    EXPECT_EQ(tray.left - l->rect.right, 12);
+    ExpectClear(*l, tray, work);
+
+    // Too narrow beside a column: above or below it instead.
+    const auto narrow = Beside({320, 100, 368, 204}, true, false, 1, {0, 0, 400, 800});
+    ASSERT_TRUE(narrow);
+    EXPECT_EQ(narrow->flow.side, notification::Side::Below);
+    ExpectClear(*narrow, {320, 100, 368, 204}, {0, 0, 400, 800});
+    // A tray that fills the screen leaves no side; a screen narrower than a card neither.
+    EXPECT_FALSE(Beside({20, 20, 420, 180}, false, false, 1, {0, 0, 440, 200}));
+    EXPECT_FALSE(Beside({10, 10, 60, 60}, true, false, 1, {0, 0, 300, 800}));
+}
+
+TEST(SecondTrayLayoutTest, CardsArriveFromTheTraysSide)
+{
+    using notification::Side;
+    EXPECT_GT(notification::EnterFrom(Side::Left, 18).x, 0) << "cards left of the tray start to their right";
+    EXPECT_LT(notification::EnterFrom(Side::Right, 18).x, 0);
+    EXPECT_GT(notification::EnterFrom(Side::Above, 18).y, 0);
+    EXPECT_LT(notification::EnterFrom(Side::Below, 18).y, 0);
 }

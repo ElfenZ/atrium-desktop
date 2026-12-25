@@ -40,6 +40,11 @@
 | `secondTrayDisplay` | string | 显示器设备接口 ID 或空字符串 | `""` | 第二托盘所在屏幕；空值跟随主屏。若屏幕断开，临时在可用屏幕显示，原 ID 保留 |
 | `secondTrayX` | number | 0–1000 | 500 | 第二托盘在显示器工作区内的横向位置，以千分位保存 |
 | `secondTrayY` | number | 0–1000 | 850 | 第二托盘在显示器工作区内的纵向位置，以千分位保存 |
+| `secondTrayLength` | number | 0–4000（DIP） | 0 | 第二托盘沿排列方向的最小长度（横排为宽，竖排为高）；0 为自动。图标放不下时自动撑开，减少后收回到此值 |
+| `secondTrayBreadth` | number | 0–4000（DIP） | 0 | 垂直于排列方向的最小尺寸（横排为高，竖排为宽）；0 为自动（48，且不小于图标加 16）。横竖切换时与长度随方向互换 |
+| `secondTrayIconSize` | number | 16–64（DIP） | 20 | 第二托盘图标大小；工作区放不下时先压缩间距，再缩小图标 |
+| `secondTrayIconSpacing` | number | 2–40（DIP） | 16 | 第二托盘图标间距；为让相邻的 “99+” 角标分开，实际间距可能更大 |
+| `secondTrayCornerRadius` | number | 0–80（DIP） | 30 | 第二托盘圆角，实际不超过短边一半。旧设置文件缺少此项时取当时的 `cornerRadius` |
 | `trayHost` | bool | | true | “接管托盘图标”：Atrium 用自己的 Shell_TrayWnd 窗口接收各应用的托盘图标（实时图片、回调消息），并原样转发给 Explorer；点击按系统托盘协议直接发给应用。关闭时从 Explorer 的托盘读取。切换后立即生效（见 docs/TRAY.md） |
 | `showStart` | bool | | true | 任务栏左侧的开始按钮 |
 | `startTray` | bool | | true | 开始菜单底部胶囊里的托盘按钮 |
@@ -179,7 +184,7 @@
 | `touchGestures` | bool | | true | 触屏输入与手势：任务栏响应 `WM_POINTER*`（以及 `WM_TOUCH` 回退），触摸时短暂扩大命中区、抑制兼容鼠标误触发并可唤出自动隐藏的任务栏；轻点等效左键点击，向内滑动打开开始菜单、向外滑动打开通知中心；弹出面板（开始菜单、通知中心、控制中心、日历等）纵向拖动转为滚轮滚动，启动台触摸横向拖动翻页而不误拎起图标重排。关闭后沿用系统兼容鼠标事件 |
 | `notifyTimeout` | number | 3–30 s | 6 | 通知弹出后停留的时间（指针停在卡片上时不计时；`notifyAlways` 开启时忽略） |
 | `notifyAlways` | bool | | false | 通知弹出后一直显示，直到手动关闭或全部清除（开启后忽略 `notifyTimeout`） |
-| `notifyPlacement` | string | `dock` / `topLeft` / `topRight` / `bottomLeft` / `bottomRight` | `dock` | 默认在任务栏上方堆叠；角落模式下，弹窗和铃铛打开的通知中心均固定在系统主屏工作区的该角，最新的一条贴着角落，新通知从所在一侧的屏幕边缘淡入，已有通知平滑让位（上方的角向下、下方的角向上）；通知中心的操作区在靠角的一端（上方的角在列表上方，下方的角在列表下方），超出屏幕高度可滚动 |
+| `notifyPlacement` | string | `dock` / `topLeft` / `topRight` / `bottomLeft` / `bottomRight` | `dock` | 默认在任务栏上方堆叠；角落模式下，弹窗和铃铛打开的通知中心均固定在系统主屏工作区的该角，最新的一条贴着角落，新通知从所在一侧的屏幕边缘淡入，已有通知平滑让位（上方的角向下、下方的角向上）；通知中心的操作区在靠角的一端（上方的角在列表上方，下方的角在列表下方），超出屏幕高度可滚动。第二托盘实际显示时，横幅改从托盘旁弹出（横排在上下方、竖排在左右侧，保持叠放或角落列的形态）；托盘为空、停用、让位或呈现失败时回到本设置。通知中心的打开位置不受影响 |
 | `notifyHideBody` | bool | | false | 隐藏通知正文；同时把通知窗口排除在截图和屏幕共享之外 |
 | `notifyShowIcon` | bool | | true | 在通知卡片左侧显示来源应用图标并采用紧凑横幅排版（取不到图标时显示柔和铃铛徽章；关闭后恢复纯文字三行卡片） |
 | `notifyFullscreen` | bool | | false | 全屏应用在前（例如全屏视频、浏览器 F11）时也弹出通知卡片；游戏在前时不弹出 |

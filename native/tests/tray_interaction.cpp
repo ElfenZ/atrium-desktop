@@ -52,7 +52,7 @@ struct SecondTrayTestAccess {
     static void Configure(SecondTray& tray, std::vector<SecondTrayItem> items, Input& input)
     {
         tray.items_ = std::move(items);
-        tray.layout_ = LayoutSecondTray(tray.items_.size(), false, 1000);
+        tray.layout_ = LayoutSecondTray(tray.items_.size(), false, {}, 1000, 1000);
         tray.body_.Move(RECT{100, 100, 500, 200}, true);
         tray.cursor_ = [&input](POINT& at) { return at = input.cursor, true; };
         tray.keyDown_ = [&input](int vk) { return vk == VK_ESCAPE ? input.escape : input.left; };
@@ -82,6 +82,27 @@ struct SecondTrayTestAccess {
     }
     static void LoseDevice(SecondTray& tray) { tray.body_.onLost(); }
     static void Hide(SecondTray& tray) { tray.Hide(); }
+    // Two made-up screens off every real one: `narrow` from x rightwards, `wide` left of it.
+    static void Screens(SecondTray& tray, LONG x, RECT wide, RECT narrow)
+    {
+        tray.monitorAt_ = [x](POINT at) { return reinterpret_cast<HMONITOR>(at.x < x ? INT_PTR(1) : INT_PTR(2)); };
+        tray.screenOf_ = [wide, narrow](HMONITOR monitor, SecondTray::Screen& out) {
+            out = {monitor == reinterpret_cast<HMONITOR>(INT_PTR(1)) ? wide : narrow, 1.f};
+            return true;
+        };
+    }
+    static const SecondTrayLayout& Layout(const SecondTray& tray) { return tray.layout_; }
+    static std::optional<size_t> Hovered(const SecondTray& tray) { return tray.hover_; }
+    static void Hover(SecondTray& tray, size_t i) { tray.Hover(i); }
+    static bool Tip(SecondTray& tray, size_t i) // whether a tooltip comes up for a hover left at `i`
+    {
+        tray.hover_ = i;
+        tray.ShowTip();
+        const bool shown = tray.tip_.Visible();
+        tray.HideTip();
+        tray.hover_.reset();
+        return shown;
+    }
 };
 
 } // namespace atrium
@@ -684,3 +705,76 @@ TEST(TrayInteractionTest, TaskbarVisibilityAndExitRestore)
 }
 
 } // namespace
+
+TEST(TrayInteractionTest, SecondTrayDropsAHoverTheShorterLayoutNoLongerHas)
+{
+    SecondTray tray(GetModuleHandleW(nullptr));
+    std::vector<SecondTrayItem> items;
+    for (int i = 0; i < 8; ++i) {
+        auto item = TestItem((L"C:\\Apps\\" + std::to_wstring(i) + L".exe").c_str(), std::to_wstring(i).c_str());
+        const_cast<TrayIcon&>(*item.icon).tip = L"tip";
+        items.push_back(std::move(item));
+    }
+    RECT work{-9000, -9000, -7000, -7900};
+    const std::vector<DisplayInfo> displays{{reinterpret_cast<HMONITOR>(INT_PTR(1)), L"only", work, work, true}};
+    SecondTrayTestAccess::Screens(tray, 0, work, work);
+    tray.Update(Settings{}, items, displays, false);
+    ASSERT_EQ(SecondTrayTestAccess::Layout(tray).cells.size(), 8u);
+    SecondTrayTestAccess::Hover(tray, 7);
+
+    work.right = work.left + 200; // the work area shrank under the resting pointer
+    SecondTrayTestAccess::Screens(tray, 0, work, work);
+    tray.Update(Settings{}, items, displays, false);
+    ASSERT_LT(SecondTrayTestAccess::Layout(tray).cells.size(), 8u);
+    EXPECT_FALSE(SecondTrayTestAccess::Hovered(tray));
+    EXPECT_FALSE(SecondTrayTestAccess::Tip(tray, 7)) << "an index past the cells names no tooltip";
+    SecondTrayTestAccess::Hide(tray);
+}
+
+TEST(TrayInteractionTest, SecondTrayDraggedToASmallerScreenTakesItsSizeAndStaysThere)
+{
+    SecondTray tray(GetModuleHandleW(nullptr));
+    const std::vector<SecondTrayItem> items{TestItem(L"C:\\Apps\\Chat.exe", L"a"), TestItem(L"C:\\Apps\\Mail.exe", L"b")};
+    const RECT wide{-12000, -9000, -9000, -7900}, narrow{-9000, -9000, -8200, -8400};
+    const std::vector<DisplayInfo> displays{{reinterpret_cast<HMONITOR>(INT_PTR(1)), L"wide", wide, wide, true},
+                                            {reinterpret_cast<HMONITOR>(INT_PTR(2)), L"narrow", narrow, narrow, false}};
+    SecondTrayTestAccess::Screens(tray, narrow.left, wide, narrow);
+    SecondTrayTestAccess::Input input;
+    SecondTrayTestAccess::Configure(tray, {}, input);
+    Settings settings;
+    settings.secondTrayLength = 1600; // wider than the narrow screen
+    tray.Update(settings, items, displays, false);
+    ASSERT_EQ(SecondTrayTestAccess::Layout(tray).size.width, 1600.f);
+    const RECT home = SecondTrayTestAccess::Rect(tray);
+
+    std::wstring saved;
+    bool save = false;
+    tray.onPlace = [&](const std::wstring& id, int, int) { return saved = id, save; };
+    const POINT grip{2, 2};
+    const auto drag = [&] {
+        input.left = true;
+        input.cursor = SecondTrayTestAccess::Screen(tray, grip);
+        SecondTrayTestAccess::Send(tray, WM_LBUTTONDOWN, MK_LBUTTON, grip);
+        input.cursor = {narrow.left + 40, narrow.top + 200};
+        SecondTrayTestAccess::Poll(tray);
+        const RECT at = SecondTrayTestAccess::Rect(tray);
+        EXPECT_GE(at.left, narrow.left);
+        EXPECT_LE(at.right, narrow.right) << "laid out for the screen under the pointer";
+        input.left = false;
+        SecondTrayTestAccess::Poll(tray);
+    };
+
+    drag();
+    EXPECT_EQ(saved, L"narrow");
+    const RECT back = SecondTrayTestAccess::Rect(tray);
+    EXPECT_TRUE(EqualRect(&back, &home));
+    EXPECT_EQ(SecondTrayTestAccess::Layout(tray).size.width, 1600.f) << "a refused move gets its size back";
+
+    save = true;
+    drag();
+    EXPECT_EQ(saved, L"narrow") << "letting go there keeps that screen";
+    const RECT kept = SecondTrayTestAccess::Rect(tray);
+    EXPECT_GE(kept.left, narrow.left);
+    EXPECT_LE(kept.right, narrow.right);
+    SecondTrayTestAccess::Hide(tray);
+}

@@ -87,6 +87,31 @@ foreach (string shortcut in new[] { "alt+space", "ctrl+space", "off" })
     Require(restored.Spotlight && !restored.SpotlightOnTaskbar && restored.SpotlightShortcut == shortcut,
         "Hiding the Spotlight taskbar icon must preserve the shortcut.");
 }
+// The second tray's size: the preview lays it out as the core does (the same examples as the native
+// tests), its five values round trip, and an old file keeps the corners it drew.
+var trayDefaults = new BarSettings();
+var trayRow = SecondTrayLayout.Arrange(trayDefaults, 4, 1920, 1040);
+Require(trayRow is { Width: 164, Height: 48, Radius: 24, Icon: 20, Spacing: 16 } && trayRow.Icons.Count == 4,
+    "The default second tray is a 164 x 48 row of four.");
+var trayColumn = SecondTrayLayout.Arrange(4, true, 0, 64, 32, 16, 16, 1024, 1904);
+Require(trayColumn is { Width: 64, Height: 212, Radius: 16, Icon: 32, Spacing: 16 } && trayColumn.Icons[0].X == 16,
+    "A 64 wide column of four 32 icons is 212 tall.");
+var trayCrowded = SecondTrayLayout.Arrange(16, false, 0, 0, 64, 40, 30, 500, 1000);
+Require(trayCrowded.Icons.Count == 15 && trayCrowded.Width <= 500 && trayCrowded.Spacing >= 2,
+    "Where the screen is short, spacing and icons give way and what still does not fit stays out.");
+var traySized = new BarSettings
+{
+    SecondTrayLength = 300,
+    SecondTrayBreadth = 64,
+    SecondTrayIconSize = 32,
+    SecondTrayIconSpacing = 4,
+    SecondTrayCornerRadius = 0,
+};
+var traySizedRead = BarSettings.FromJson(traySized.ToJson(), new());
+Require(traySizedRead.SecondTrayLength == 300 && traySizedRead.SecondTrayBreadth == 64 && traySizedRead.SecondTrayIconSize == 32 &&
+        traySizedRead.SecondTrayIconSpacing == 4 && traySizedRead.SecondTrayCornerRadius == 0 && !trayDefaults.SameAs(traySized),
+    "The second tray's size survives the managed settings round trip and counts as a change.");
+
 var sidebarDefaults = new BarSettings();
 Require(!sidebarDefaults.Sidebar && !sidebarDefaults.SidebarOnLeft && sidebarDefaults.SidebarClipboard &&
         sidebarDefaults.SidebarRecent && sidebarDefaults.SidebarShelf && sidebarDefaults.SidebarShortcut == "ctrl+alt+v",

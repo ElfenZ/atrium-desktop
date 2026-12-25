@@ -14,10 +14,12 @@
 #include <winrt/base.h>
 
 #include <cstdio>
+#include <thread>
 
 namespace atrium {
 
-// The centre's view and clicks without any window on screen: nothing here shows a surface.
+// The centre's view and clicks without any window on screen: nothing here shows a surface, except the
+// popup-beside-the-tray check, on a desktop of its own.
 struct NotificationsTestAccess {
     using Mode = Notifications::Mode;
     static std::vector<uint64_t> Listed(const Notifications& n) { return n.ListedIds(); }
@@ -37,6 +39,9 @@ struct NotificationsTestAccess {
         n.presentationQuery_ = [on] { return on; };
     }
     static void PrivacyTick(Notifications& n) { n.OnPrivacyTimer(); }
+    static bool PopupShown(const Notifications& n) { return n.popup_.surface->Visible(); }
+    static RECT PopupRect(const Notifications& n) { return n.popup_.surface->Rect(); }
+    static bool Beside(const Notifications& n) { return n.popup_.beside.has_value(); }
     // One stack hit as the popup paints it, with `front` showing; no window is involved.
     static void Stack(Notifications& n, uint64_t front, UINT message)
     {
@@ -453,6 +458,22 @@ void CardText()
     Check(notification::CardHeading(n, true) == L"Zhang" && notification::CardHeading(n, false) == L"WeChat \u00B7 Zhang",
           "a detailed card without its icon still names the app");
 
+    const Notice fallback = BuildMessengerCardNotice(Messenger::WeChat, 11, {});
+    bool named = true;
+    for (const bool icon : {true, false}) {
+        const auto lines = notification::DetailLines(fallback, icon);
+        named &= !fallback.app.empty() && lines.heading == fallback.app && lines.message == fallback.title;
+    }
+    Check(named, "a textless fallback names the app first and says what happened under it");
+    Check(notification::CompactLabel(fallback, true) == fallback.app, "a one-line fallback shows the app name only");
+    const Notice bare{.app = L"Backup", .title = L"Done"};
+    Check(notification::DetailLines(bare, true).heading == L"Done" && notification::DetailLines(bare, true).message.empty() &&
+              notification::DetailLines(bare, false).heading == L"Backup \u00B7 Done" && notification::DetailLines(bare, false).message.empty(),
+          "another notice without a message keeps its heading alone");
+    const Notice full{.app = L"WeChat", .title = L"Zhang", .body = L"hello"};
+    Check(notification::DetailLines(full, true).heading == L"Zhang" && notification::DetailLines(full, true).message == L"hello",
+          "a notice with a message keeps its title over it");
+
     Centre c;
     auto size = Access::Card(c.notes);
     Check(size.width == 320 && size.height == 88, "a detailed card is 320 x 88 DIP");
@@ -578,6 +599,148 @@ void MergeAndWithdraw()
     Check(reused != card && w.Find(card), "a reused Windows id with a new creation time is a new card");
 }
 
+// Lets the popup's own timers and glass callbacks run; true once `done` holds.
+bool Pump(DWORD ms, const std::function<bool()>& done = [] { return false; })
+{
+    const ULONGLONG until = GetTickCount64() + ms;
+    for (;;) {
+        MSG msg;
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        if (done())
+            return true;
+        const ULONGLONG now = GetTickCount64();
+        if (now >= until)
+            return false;
+        MsgWaitForMultipleObjects(0, nullptr, FALSE, DWORD(std::min<ULONGLONG>(until - now, 50)), QS_ALLINPUT);
+    }
+}
+
+// A preview that resends unchanged options must not restart a card's clock, and a stack expanded
+// beside the second tray stays until the list shows.
+void PopupLifetime(Centre& c, std::optional<notification::TrayAnchor>& tray, RECT work)
+{
+    const auto arrive = [&c](const wchar_t* title) { c.notes.Post(Notice{.source = L"atrium", .app = L"Atrium", .title = title, .body = L"body"}); };
+    const auto gone = [&c] { return !Access::PopupShown(c.notes); };
+    const auto fresh = [&] {
+        if (c.notes.CenterVisible())
+            c.notes.ToggleCenter();
+        c.notes.Clear();
+        Pump(400);
+    };
+    const LONG mid = (work.left + work.right) / 2;
+    const notification::TrayAnchor anchor{{mid - 80, work.top + 40, mid + 80, work.top + 88}, false};
+    tray = anchor;
+    c.notes.SetOptions(3, false, L"bell");
+
+    fresh();
+    arrive(L"clock");
+    Pump(2000);
+    c.notes.SetOptions(3, false, L"bell");
+    Check(Pump(1800, gone), "unchanged options leave a popup its remaining time");
+
+    fresh();
+    c.notes.SetOptions(30, false, L"bell");
+    arrive(L"retimed");
+    c.notes.SetOptions(3, false, L"bell");
+    Check(Pump(4500, gone), "a changed timeout applies to the popup on screen");
+
+    for (const bool beside : {true, false}) {
+        fresh();
+        tray = beside ? std::optional(anchor) : std::nullopt;
+        c.notes.TrayChanged();
+        arrive(L"one");
+        arrive(L"two");
+        Access::Click(c.notes, Access::Mode::Popup, L"stack");
+        const bool waiting = !gone();
+        c.notes.SetOptions(30, false, L"bell");
+        c.notes.PanelsChanged();
+        c.notes.TrayChanged();
+        Check(c.notes.CenterVisible() && waiting && !gone(),
+              beside ? "a stack expanded beside the tray stays until the list is ready" : "an expanded stack stays until the list is ready");
+        Check(Pump(3000, gone) && c.notes.CenterVisible(), "the ready list takes the popup over");
+    }
+
+    fresh();
+    arrive(L"one");
+    arrive(L"two");
+    Access::Click(c.notes, Access::Mode::Popup, L"stack");
+    c.notes.ToggleCenter();
+    Check(Pump(2000, gone) && !c.notes.CenterVisible(), "closing the list before it is ready takes the popup with it");
+}
+
+// The popup follows the second tray. The windows live on a desktop of their own, so nothing shows.
+void BesideTheSecondTray()
+{
+    const HDESK desktop = CreateDesktopW(L"AtriumNoticeTest", nullptr, nullptr, 0, GENERIC_ALL, nullptr);
+    if (!desktop) {
+        Check(false, "create a private desktop for the popup");
+        return;
+    }
+    std::thread([desktop] {
+        if (!SetThreadDesktop(desktop)) {
+            Check(false, "move the popup's thread to the private desktop");
+            return;
+        }
+        winrt::init_apartment(winrt::apartment_type::single_threaded);
+        {
+            Centre c;
+            MONITORINFO mi{sizeof(mi)};
+            GetMonitorInfoW(MonitorFromPoint(POINT{}, MONITOR_DEFAULTTOPRIMARY), &mi);
+            const RECT work = mi.rcWork;
+            std::optional<notification::TrayAnchor> tray;
+            c.notes.barRect = [work] { return RECT{work.left, work.bottom, work.right, work.bottom + 48}; };
+            c.notes.besideTray = [&] { return tray; };
+            const auto apart = [](const RECT& a, const RECT& b) {
+                RECT hit{};
+                return !IntersectRect(&hit, &a, &b);
+            };
+
+            const auto arrive = [&c](const wchar_t* title) { c.notes.Post(Notice{.source = L"atrium", .app = L"Atrium", .title = title, .body = L"body"}); };
+            arrive(L"usual");
+            if (!Access::PopupShown(c.notes)) {
+                std::printf("skipped: no popup is accepted here (a full screen app or quiet hours)\n");
+                return;
+            }
+            const RECT usual = Access::PopupRect(c.notes);
+            Check(!Access::Beside(c.notes), "without the second tray the popup keeps its usual place");
+
+            const LONG mid = (work.left + work.right) / 2;
+            tray = notification::TrayAnchor{{mid - 80, work.top + 40, mid + 80, work.top + 88}, false};
+            c.notes.TrayChanged();
+            RECT at = Access::PopupRect(c.notes);
+            Check(Access::Beside(c.notes) && at.top >= tray->tray.bottom && apart(at, tray->tray), "a second tray that appears takes the shown popup under it");
+            Check(Access::Popup(c.notes).size() == 1 && Access::Inbox(c.notes).size() == 1, "moving the popup adds no card");
+
+            tray = notification::TrayAnchor{{work.right - 60, work.top + 200, work.right - 12, work.top + 360}, true};
+            c.notes.TrayChanged();
+            at = Access::PopupRect(c.notes);
+            Check(at.right <= tray->tray.left && apart(at, tray->tray), "a moved and turned tray takes the popup beside it");
+
+            arrive(L"next");
+            const RECT next = Access::PopupRect(c.notes);
+            Check(EqualRect(&next, &at) && Access::Popup(c.notes).size() == 2, "a new card arrives beside the tray, once");
+
+            tray.reset();
+            c.notes.TrayChanged();
+            at = Access::PopupRect(c.notes);
+            Check(!Access::Beside(c.notes) && EqualRect(&at, &usual), "a hidden tray gives the popup back to its usual place");
+
+            c.notes.SetOptions(6, false, L"topLeft");
+            tray = notification::TrayAnchor{{work.left + 8, work.bottom - 56, work.left + 172, work.bottom - 8}, false};
+            arrive(L"column");
+            at = Access::PopupRect(c.notes);
+            Check(Access::Beside(c.notes) && at.bottom <= tray->tray.top && at.top <= work.top + 40,
+                  "a corner column stands beside the tray too, whatever corner was chosen");
+            PopupLifetime(c, tray, work);
+        }
+        winrt::uninit_apartment();
+    }).join();
+    CloseDesktop(desktop);
+}
+
 } // namespace
 
 int main()
@@ -591,6 +754,7 @@ int main()
     BadgeFilteredCentre();
     ClicksFollowTheirCard();
     MergeAndWithdraw();
+    BesideTheSecondTray();
     const HWND host = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
     if (host) {
         Worker(host);

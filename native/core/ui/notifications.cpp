@@ -93,6 +93,7 @@ Notifications::Notifications(HINSTANCE instance)
     center_.surface->onReady = [this] {
         if (handoffPopup_) {
             handoffPopup_ = false;
+            popupIds_.clear(); // until now it repaints its cards
             popup_.surface->Hide(false);
         }
     };
@@ -113,8 +114,10 @@ void Notifications::SetOptions(double timeoutSeconds, bool hideBody, const std::
         left_ = left;
         bottom_ = bottom;
     }
-    timeout_ = std::clamp(timeoutSeconds, 3.0, 30.0);
-    ApplyAlways(notifyAlways);
+    const double timeout = std::clamp(timeoutSeconds, 3.0, 30.0);
+    const bool retime = timeout != timeout_;
+    timeout_ = timeout;
+    ApplyAlways(notifyAlways, retime);
     const bool iconChanged = showIcon != showIcon_;
     const bool wasCompact = compact_;
     hideBody_ = hideBody;
@@ -238,7 +241,8 @@ int Notifications::QuietState() const
         return QUNS_ACCEPTS_NOTIFICATIONS;
     const bool checkFs = state == QUNS_BUSY || state == QUNS_ACCEPTS_NOTIFICATIONS || state == QUNS_APP;
     const HMONITOR fgMon = checkFs ? MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTONULL) : nullptr;
-    const RECT bar = corner_ ? RECT{} : (barRect ? barRect() : (bellRect ? bellRect() : RECT{}));
+    const auto tray = besideTray ? besideTray() : std::nullopt; // the screen the cards would be on
+    const RECT bar = tray ? tray->tray : corner_ ? RECT{} : (barRect ? barRect() : (bellRect ? bellRect() : RECT{}));
     const HMONITOR popMon = checkFs ? MonitorFromRect(&bar, MONITOR_DEFAULTTOPRIMARY) : nullptr;
     const bool fs = (fgMon && FullScreenInFront(fgMon)) || (popMon && popMon != fgMon && FullScreenInFront(popMon));
     const bool game = fs && notifyFullscreen_ && ((fgMon && GameInFront(fgMon)) || (popMon && popMon != fgMon && GameInFront(popMon)));
@@ -287,7 +291,7 @@ void Notifications::OnPrivacyTimer()
 void Notifications::Reflow()
 {
     popup_.snap = center_.snap = true;
-    if (popup_.surface->Visible())
+    if (!handoffPopup_ && popup_.surface->Visible())
         Layout(Mode::Popup);
     if (center_.surface->Visible())
         Layout(Mode::Center);
@@ -456,10 +460,20 @@ bool Notifications::Post(Notice n, bool silent)
 
 void Notifications::PanelsChanged()
 {
-    if (!popupIds_.empty())
+    if (!handoffPopup_ && !popupIds_.empty())
         Layout(Mode::Popup);
     if (center_.surface->Visible())
         Layout(Mode::Center); // also follow primary-display and work-area changes
+}
+
+void Notifications::TrayChanged()
+{
+    const auto tray = besideTray ? besideTray() : std::nullopt;
+    if (tray == seenTray_)
+        return;
+    seenTray_ = tray;
+    if (!handoffPopup_ && !popupIds_.empty() && popup_.surface->Visible())
+        Layout(Mode::Popup);
 }
 
 void Notifications::DismissPopup() { HidePopup(L"game-pause"); }
@@ -467,6 +481,7 @@ void Notifications::DismissPopup() { HidePopup(L"game-pause"); }
 void Notifications::HidePopup(const wchar_t* why)
 {
     pendingPresentedUpdateGen_ = 0;
+    handoffPopup_ = false;
     bool swept = false;
     if (!center_.surface->Visible()) {
         KillTimer(popup_.surface->Hwnd(), kSweepTimer);
@@ -505,6 +520,8 @@ void Notifications::CloseCenter()
     quick_.surface->Hide();
     center_.surface->Hide();
     centerClosed_ = GetTickCount64();
+    if (handoffPopup_) // closed before it took the popup over
+        HidePopup(L"center closed");
 }
 
 void Notifications::ShowQuickClear(RECT rect, POINT origin)
@@ -536,7 +553,7 @@ void Notifications::ToggleCenter(bool expand)
     }
     if (!expand && GetTickCount64() - centerClosed_ < 400)
         return; // the click on the bell that just closed it
-    if (!handoffPending_)
+    if (!handoffPopup_) // a popup being taken over stays until the list shows
         HidePopup(L"center opened");
     openedFromBell_ = !expand;
     expanded_ = corner_ || expand || ListedIds().size() <= 1;
@@ -607,7 +624,7 @@ void Notifications::Remove(uint64_t id)
         v.surface->Invalidate();
         Changed();
     };
-    bool inPopup = std::ranges::find(popupIds_, id) != popupIds_.end();
+    bool inPopup = !handoffPopup_ && std::ranges::find(popupIds_, id) != popupIds_.end();
     if (popup_.surface->Visible() && inPopup) {
         // Fades and drifts away; the cards behind move up once it is gone.
         KillTimer(popup_.surface->Hwnd(), kPopupTimer);
@@ -615,7 +632,7 @@ void Notifications::Remove(uint64_t id)
         return;
     }
     std::erase(popupIds_, id);
-    if (popupIds_.empty())
+    if (popupIds_.empty() && !handoffPopup_)
         HidePopup(L"last card closed");
     if (center_.surface->Visible() && std::ranges::any_of(notices_, [&](const Notice& n) { return n.id == id && Listed(n); })) {
         startLeave(center_); // slides out; the others close up
@@ -767,13 +784,22 @@ void Notifications::Layout(Mode mode)
         SetTimer(v.surface->Hwnd(), kHoldTimer, kHoldMs, nullptr);
         return;
     }
-    if (corner_)
-        LayoutCorner(mode, v, shown.size());
-    else {
-        // Over the bar, the centre's own clear button already sits by the bell.
-        if (mode == Mode::Center)
-            quick_.surface->Hide();
-        LayoutAnchored(mode, v, shown.size());
+    const auto tray = mode == Mode::Popup && besideTray ? besideTray() : std::nullopt;
+    if (mode == Mode::Popup)
+        seenTray_ = tray; // where these cards were laid out from
+    if (!tray || !LayoutBeside(v, *tray, shown.size())) {
+        if (v.beside) { // back to the usual place
+            v.beside.reset();
+            v.snap |= v.surface->Visible();
+        }
+        if (corner_)
+            LayoutCorner(mode, v, shown.size());
+        else {
+            // Over the bar, the centre's own clear button already sits by the bell.
+            if (mode == Mode::Center)
+                quick_.surface->Hide();
+            LayoutAnchored(mode, v, shown.size());
+        }
     }
     if (v.surface->Visible())
         SetTimer(v.surface->Hwnd(), kPrivacyTimer, kPrivacyMs, nullptr);
@@ -781,6 +807,8 @@ void Notifications::Layout(Mode mode)
 
 void Notifications::Click(Mode mode, const std::wstring& id)
 {
+    if (mode == Mode::Popup && handoffPopup_)
+        return; // its cards are already on their way to the list
     const auto shown = Shown(mode);
     // Hits name their notice; one that has left the view since it was painted does nothing.
     auto target = [&](size_t prefix) {
@@ -799,13 +827,15 @@ void Notifications::Click(Mode mode, const std::wstring& id)
             Activate(popup_.frontId);
         } else if (mode == Mode::Popup) {
             // The stack becomes the list in place: the popup goes at once and
-            // its cards carry on in the list from where they are.
-            handoff_ = popup_.cards;
-            handoffFront_ = popupIds_.empty() ? 0 : popupIds_.front();
-            handoffRect_ = popup_.surface->Rect();
-            handoffPending_ = true;
+            // its cards carry on in the list from where they are. From beside the
+            // second tray the list, which opens elsewhere, appears by itself.
+            if (!popup_.beside) {
+                handoff_ = popup_.cards;
+                handoffFront_ = popupIds_.empty() ? 0 : popupIds_.front();
+                handoffRect_ = popup_.surface->Rect();
+                handoffPending_ = true;
+            }
             KillTimer(popup_.surface->Hwnd(), kPopupTimer);
-            popupIds_.clear();
             handoffPopup_ = true; // hidden once the list's glass shows (onReady)
             ToggleCenter(true);   // the full list, expanded
             handoffPending_ = false;
@@ -939,7 +969,7 @@ void Notifications::HandleMouseWheel(Mode mode, View& v, WPARAM w)
         PushStack(v, shownCount, delta);
         return;
     }
-    const bool fromTop = corner_ ? !bottom_ : barEdge_ == BarEdge::Top;
+    const bool fromTop = !GrowsUp(v);
     v.scrollTarget += float(delta) / WHEEL_DELTA * (fromTop ? -80 : 80);
     v.scrollTarget = std::clamp(v.scrollTarget, 0.f, std::max(0.f, v.contentH - v.viewH));
     v.surface->Invalidate();
@@ -973,12 +1003,14 @@ bool Notifications::Message(Mode mode, UINT m, WPARAM w, LPARAM l, LRESULT& resu
     }
 }
 
-void Notifications::ApplyAlways(bool notifyAlways)
+void Notifications::ApplyAlways(bool notifyAlways, bool retime)
 {
     const bool changed = always_ != notifyAlways;
     always_ = notifyAlways;
-    ArmPopupTimer();
-    if (changed && popup_.surface && popup_.surface->Visible())
+    // Other settings (a preview while a slider moves) leave a card its remaining time.
+    if (changed || retime)
+        ArmPopupTimer();
+    if (changed && !handoffPopup_ && popup_.surface && popup_.surface->Visible())
         Layout(Mode::Popup);
 }
 
@@ -993,7 +1025,7 @@ void Notifications::SetDoNotDisturb(bool on)
 
 void Notifications::ArmPopupTimer()
 {
-    if (!popup_.surface)
+    if (!popup_.surface || handoffPopup_) // a popup being taken over goes with the list's glass
         return;
     if (always_) {
         KillTimer(popup_.surface->Hwnd(), kPopupTimer);

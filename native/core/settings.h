@@ -194,6 +194,11 @@ struct Settings {
     bool secondTrayVertical = false;
     std::wstring secondTrayDisplay;        // display device ID; empty: primary
     int secondTrayX = 500, secondTrayY = 850; // position within the work area, in thousandths
+    // Its own size (DIP). Length runs along the row or column, breadth across it; 0: automatic,
+    // else the least it takes (it grows to hold its icons). A full read of a file without a corner
+    // radius of its own starts it from cornerRadius (settings_io).
+    double secondTrayLength = 0, secondTrayBreadth = 0;
+    double secondTrayIconSize = 20, secondTrayIconSpacing = 16, secondTrayCornerRadius = 30;
     std::vector<std::wstring> controlRows{L"wide:stage"}; // the control centre's optional modules in rows (control_rows.h)
     int controlButtonSize = 56; // a round button's diameter there, DIP (56, 64 or 72; its row is 72 tall)
     // One Dock, summoned at another display's bottom edge, as on macOS.

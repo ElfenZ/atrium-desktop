@@ -63,6 +63,12 @@ internal sealed partial class BarSettings
     public string SecondTrayDisplay { get; set; } = "";
     public int SecondTrayX { get; set; } = 500;
     public int SecondTrayY { get; set; } = 850;
+    // DIP. Length runs along the row or column, breadth across it; 0: automatic, else the least it takes.
+    public double SecondTrayLength { get; set; }
+    public double SecondTrayBreadth { get; set; }
+    public double SecondTrayIconSize { get; set; } = 20;
+    public double SecondTrayIconSpacing { get; set; } = 16;
+    public double SecondTrayCornerRadius { get; set; } = 30;
 
     internal bool ExceedsTrayCapacityComparedWith(BarSettings previous)
     {
@@ -447,6 +453,9 @@ internal sealed partial class BarSettings
         TrayPins.SequenceEqual(o.TrayPins) && TrayHiddenOrder.SequenceEqual(o.TrayHiddenOrder) && SecondTrayPins.SequenceEqual(o.SecondTrayPins) &&
         SecondTray == o.SecondTray && SecondTrayVertical == o.SecondTrayVertical && SecondTrayDisplay == o.SecondTrayDisplay &&
         SecondTrayX == o.SecondTrayX && SecondTrayY == o.SecondTrayY &&
+        SecondTrayLength == o.SecondTrayLength && SecondTrayBreadth == o.SecondTrayBreadth &&
+        SecondTrayIconSize == o.SecondTrayIconSize && SecondTrayIconSpacing == o.SecondTrayIconSpacing &&
+        SecondTrayCornerRadius == o.SecondTrayCornerRadius &&
         ControlRows.SequenceEqual(o.ControlRows) && ControlButtonSize == o.ControlButtonSize && NotifyTimeout == o.NotifyTimeout &&
         NotifyAlways == o.NotifyAlways &&
         NotifyHideBody == o.NotifyHideBody && NotifyShowIcon == o.NotifyShowIcon && NotifyFullscreen == o.NotifyFullscreen &&
@@ -578,7 +587,12 @@ internal static class SettingsPersistence
             string text = File.ReadAllText(path, Encoding.UTF8);
             if (text.Length == 0) return new BarSettings();
             if (JsonNode.Parse(text) is JsonObject obj)
-                return BarSettings.FromJson(obj, new());
+            {
+                var read = BarSettings.FromJson(obj, new());
+                // The second tray shared the taskbar's corner radius before it had one of its own: it keeps that look.
+                if (!obj.ContainsKey("secondTrayCornerRadius")) read.SecondTrayCornerRadius = Math.Clamp(read.CornerRadius, 0, 80);
+                return read;
+            }
         }
         catch (JsonException) { }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return new BarSettings(); }

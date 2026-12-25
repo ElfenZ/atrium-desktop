@@ -228,6 +228,11 @@ void BindNoteAndWidgetCallbacks()
     };
     g_app.notes->bellRect = [] { return ActiveBar().EntryRect(L"#notify"); };
     g_app.notes->barRect = [] { return ActiveBar().BarRect(); };
+    g_app.notes->besideTray = []() -> std::optional<notification::TrayAnchor> {
+        if (!g_app.secondTray || !g_app.secondTray->Shown())
+            return std::nullopt;
+        return notification::TrayAnchor{g_app.secondTray->Bounds(), g_app.secondTray->Upright()};
+    };
     g_app.notes->onUnread = [](int n) { ForBars([&](Bar& bar) { bar.SetUnread(n); }); };
     g_app.notes->tryToast = [](const Notice& n) { return g_app.listener ? g_app.listener->Activate(n) : ToastActivationRequest::Unavailable; };
     g_app.notes->onActivate = [](const Notice& n) { return RunNoticeAction(NoticeEnv(), n); };

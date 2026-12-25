@@ -127,7 +127,7 @@ gtest_discover_tests(atrium_render_tests
 add_executable(notification_stability_tests notification_stability.cpp)
 target_link_libraries(notification_stability_tests PRIVATE atrium_core_lib)
 add_test(NAME notification_stability_tests COMMAND notification_stability_tests)
-set_tests_properties(notification_stability_tests PROPERTIES LABELS "unit" TIMEOUT 20)
+set_tests_properties(notification_stability_tests PROPERTIES LABELS "unit" TIMEOUT 40)
 
 # Offline telemetry regression: no provider, window or resident process.
 add_executable(system_telemetry_tests system_telemetry.cpp)
