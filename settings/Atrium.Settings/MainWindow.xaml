@@ -855,6 +855,8 @@
                                         </Border>
                                         <TextBlock x:Name="SecondTrayPreviewNote" Style="{StaticResource FootnoteStyle}" TextWrapping="Wrap" Margin="4,0,0,0" />
                                     </StackPanel>
+                                    <StackPanel x:Name="SecondTraySizeRows" />
+                                    <Button x:Name="SecondTraySizeResetButton" Content="Reset size" Click="OnResetSecondTraySize" />
                                     <StackPanel x:Name="SecondTrayPositionRows" />
                                     <Button x:Name="SecondTrayResetButton" Content="Reset position" Click="OnResetSecondTrayPosition" />
                                     <TextBlock Text="You can also drag the second tray’s edge on the desktop to move it."
@@ -986,6 +988,8 @@
                                             AutomationProperties.Name="Restore popup defaults" />
                                 </Grid>
                                 <StackPanel x:Name="NotifyRows">
+                                    <TextBlock Text="While the second tray is on screen, popups appear beside it."
+                                               Style="{StaticResource FootnoteStyle}" TextWrapping="Wrap" Margin="4,0,0,0" />
                                     <StackPanel Style="{StaticResource FlatRowStyle}">
                                         <TextBlock Text="Notification position" Style="{StaticResource RowTitleStyle}" />
                                         <local:SegmentTrack>

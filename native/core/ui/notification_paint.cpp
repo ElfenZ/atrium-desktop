@@ -161,6 +161,40 @@ void Notifications::CommitSurfaceRect(Mode mode, View& v, RECT r, float scale, P
     v.surface->Invalidate();
 }
 
+// The popup next to the second tray, in the form the placement setting gives it (a stack, or a column
+// for a screen corner). False: no side of the tray takes a card.
+bool Notifications::LayoutBeside(View& v, const notification::TrayAnchor& anchor, size_t shownCount)
+{
+    MONITORINFO mi{sizeof(mi)};
+    if (!GetMonitorInfoW(MonitorFromRect(&anchor.tray, MONITOR_DEFAULTTONEAREST), &mi))
+        return false;
+    const float scale = PopupScale(anchor.tray), card = CardHeight();
+    const auto layout = notification::BesideTray(anchor, mi.rcWork, scale, CardWidth(), card, 2 * kPeek + kStackLift,
+                                                 ShowControls(Mode::Popup) ? kPill + kGap : 0, corner_, kPopupGapDip);
+    if (!layout)
+        return false;
+    if (v.beside != layout->flow || !v.surface->Visible())
+        Log(L"notify: popup beside the second tray (side %d)", int(layout->flow.side));
+    // Shown cards follow a moved or turned tray at once; they do not arrive again.
+    if (const RECT shown = v.surface->Rect(); v.surface->Visible() && (v.beside != layout->flow || !EqualRect(&shown, &layout->rect)))
+        v.snap = true;
+    v.beside = layout->flow;
+    v.viewH = layout->viewHeight, v.contentTop = layout->contentTop;
+    v.contentH = !corner_ ? card + kPeek * float(std::min<size_t>(2, shownCount - 1)) : float(shownCount) * card + float(shownCount - 1) * kGap;
+    v.scrollTarget = std::clamp(v.scrollTarget, 0.f, std::max(0.f, v.contentH - v.viewH));
+    v.scroll = std::clamp(v.scroll, 0.f, std::max(0.f, v.contentH - v.viewH));
+    const RECT& r = layout->rect;
+    const notification::Side side = layout->flow.side; // it pops out of the edge facing the tray
+    const POINT origin{side == notification::Side::Left  ? r.right :
+                       side == notification::Side::Right ? r.left :
+                                                           (r.left + r.right) / 2,
+                       side == notification::Side::Above ? r.bottom :
+                       side == notification::Side::Below ? r.top :
+                                                           (r.top + r.bottom) / 2};
+    CommitSurfaceRect(Mode::Popup, v, r, scale, origin, !corner_, false);
+    return true;
+}
+
 void Notifications::LayoutCorner(Mode mode, View& v, size_t shownCount)
 {
     MONITORINFO primary{sizeof(primary)};
@@ -373,13 +407,19 @@ D2D1_RECT_F PaintCardContent(Canvas& c, const Theme& t, const Notice& n, D2D1_RE
         else
             kit::IconPlaceholder(c, t, icon, Icon::Bell);
     }
-    // The first line: centred in the one-line card, at the top of the detailed one.
-    const float top = compact ? y + (h - design::kTypeHeadlineLine) / 2 : y + 12, bottom = top + design::kTypeHeadlineLine;
+    const notification::CardLines lines =
+        compact ? notification::CardLines{notification::CompactLabel(n, identity), {}} : notification::DetailLines(n, showIcon);
+    // The first line: at the top above a message. A line on its own is centred in the card, as are
+    // a textless fallback's two short ones.
+    constexpr float kMessageTop = 24; // below the first line's top
+    const float top = lines.message.empty() ? y + (h - design::kTypeHeadlineLine) / 2 :
+                      n.body.empty()        ? y + (h - kMessageTop - design::kTypeHeadlineLine) / 2 :
+                                              y + 12;
+    const float bottom = top + design::kTypeHeadlineLine;
     if (n.unread) // beside the icon, so read and unread text starts alike
         kit::BadgeDotAt(c, t, D2D1::Point2F(x + (showIcon ? 7.f : 8.f), (top + bottom) / 2), kit::BadgeTone::Accent);
-    const std::wstring heading = compact ? notification::CompactLabel(n, identity) : notification::CardHeading(n, showIcon);
     const float timeRight = x + w - notification::kCardTimeRight;
-    const float room = timeRight - tx - design::kSpaceS - c.TextWidth(heading, design::kTypeHeadline, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+    const float room = timeRight - tx - design::kSpaceS - c.TextWidth(lines.heading, design::kTypeHeadline, DWRITE_FONT_WEIGHT_SEMI_BOLD);
     size_t pick = 0;
     while (pick + 1 < when.size() && c.TextWidth(when[pick], design::kTypeBody) > room)
         ++pick;
@@ -387,10 +427,10 @@ D2D1_RECT_F PaintCardContent(Canvas& c, const Theme& t, const Notice& n, D2D1_RE
     if (pick + 1 == when.size()) // the bare age stays whole; the heading gives way to it
         timeWidth = std::min(timeWidth, (timeRight - tx) / 2);
     const float timeLeft = timeRight - timeWidth;
-    c.Text(heading, D2D1::RectF(tx, top, timeLeft - design::kSpaceS, bottom), design::kTypeHeadline, t.text, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+    c.Text(lines.heading, D2D1::RectF(tx, top, timeLeft - design::kSpaceS, bottom), design::kTypeHeadline, t.text, DWRITE_FONT_WEIGHT_SEMI_BOLD);
     c.Text(when[pick], D2D1::RectF(timeLeft, top, timeRight, bottom), design::kTypeBody, t.faint, DWRITE_FONT_WEIGHT_NORMAL, 2);
-    if (!compact)
-        c.Text(n.body, D2D1::RectF(tx, y + 36, x + w - 14, y + 36 + 38), kBodySize, t.subtext, DWRITE_FONT_WEIGHT_NORMAL, 0, true); // two lines
+    c.Text(lines.message, D2D1::RectF(tx, top + kMessageTop, x + w - 14, top + kMessageTop + 38), kBodySize, t.subtext, DWRITE_FONT_WEIGHT_NORMAL, 0,
+           true); // two lines
     constexpr float kClose = design::kControlIconButtonSmall;
     const float closeTop = (top + bottom - kClose) / 2;
     return D2D1::RectF(x + w - 12 - kClose, closeTop, x + w - 12, closeTop + kClose);
@@ -452,12 +492,19 @@ struct Notifications::PaintFrame {
 
 void Notifications::StepSingleCard(View& v, Canvas& c, size_t i, const Notice& n, PaintFrame& f)
 {
-    const CardTarget ct = ComputeCardTarget(i, f.stack, f.dockTop, f.column, bottom_, f.fromTop, f.listTop, f.listH, f.card, v.scroll, v.stackPos);
+    const CardTarget ct = ComputeCardTarget(i, f.stack, f.dockTop, f.column, GrowsUp(v), f.fromTop, f.listTop, f.listH, f.card, v.scroll, v.stackPos);
     const bool others = !v.cards.empty();
     CardAnim& a = v.cards[n.id];
     if (!a.placed) {
-        a = {ct.y + (!f.column ? (f.dockTop ? -18.f : 18.f) : 0.f), ct.inset, 0, 1, true};
-        a.x = f.column ? (left_ ? -f.w : f.w) : 0;
+        a = {ct.y, ct.inset, 0, 1, true};
+        if (v.beside) {
+            const bool sideways = v.beside->side == notification::Side::Left || v.beside->side == notification::Side::Right;
+            const POINTF from = notification::EnterFrom(v.beside->side, !f.column ? 18.f : sideways ? f.w : f.card);
+            a.x = from.x, a.y += from.y;
+        } else {
+            a.y += !f.column ? (f.dockTop ? -18.f : 18.f) : 0.f;
+            a.x = f.column ? (left_ ? -f.w : f.w) : 0;
+        }
         if (f.column && others)
             a.enterAt = c.now + kMakeRoomMs;
     }
@@ -467,7 +514,7 @@ void Notifications::StepSingleCard(View& v, Canvas& c, size_t i, const Notice& n
     if (f.column && c.now < a.enterAt)
         cardMoving = true;
     else if (f.stack && v.stackMoving)
-        a.y = ct.y, a.inset = ct.inset, a.alpha = ct.alpha, a.content = ct.content;
+        a.y = ct.y, a.inset = ct.inset, a.alpha = ct.alpha, a.content = ct.content, cardMoving = Glide(a.x, 0, f.dt, 16, 0.2f);
     else {
         cardMoving = Glide(a.y, ct.y, f.dt, 16, 0.2f);
         cardMoving = Glide(a.inset, ct.inset, f.dt, 16, 0.1f) || cardMoving;
@@ -478,7 +525,8 @@ void Notifications::StepSingleCard(View& v, Canvas& c, size_t i, const Notice& n
     float alpha = a.alpha, dx = a.x, shrink = 0;
     if (auto l = leaving_.find(n.id); l != leaving_.end()) {
         const float e = motion::EaseOut(float(std::max(0.0, c.now - l->second) / kLeaveMs));
-        dx += (f.column && left_ ? -36 : 36) * e, shrink = 0.07f * e, alpha *= (1 - e) * (1 - e), cardMoving = true;
+        const bool leftwards = v.beside ? v.beside->side == notification::Side::Right : f.column && left_;
+        dx += (leftwards ? -36 : 36) * e, shrink = 0.07f * e, alpha *= (1 - e) * (1 - e), cardMoving = true;
     }
     if (cardMoving)
         c.Continue();
@@ -613,7 +661,7 @@ void Notifications::Paint(Mode mode, Canvas& c)
     f.dt = v.lastPaint > 0 ? float(std::clamp(c.now - v.lastPaint, 0.0, 100.0)) : 16.f;
     f.listH = v.viewH, f.listTop = v.contentTop, f.listBottom = f.listTop + f.listH, f.top = f.listBottom;
     f.card = CardHeight(), f.cardR = CardRadius();
-    f.column = corner_, f.dockTop = !corner_ && barEdge_ == BarEdge::Top, f.fromTop = (corner_ && !bottom_) || f.dockTop;
+    f.column = corner_, f.fromTop = !GrowsUp(v), f.dockTop = !corner_ && f.fromTop;
     f.stack = !corner_ && (mode == Mode::Popup || (!expanded_ && shown.size() > 1));
     // The text follows the presentation state at once; the card size follows with the privacy timer.
     const bool presentation = !shown.empty() && PresentationMode();

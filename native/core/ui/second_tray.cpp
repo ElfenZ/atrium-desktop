@@ -44,6 +44,12 @@ bool SameShownItems(const std::vector<SecondTrayItem>& a, const std::vector<Seco
     });
 }
 
+bool SameShape(const SecondTrayLayout& a, const SecondTrayLayout& b)
+{
+    return a.size.width == b.size.width && a.size.height == b.size.height && a.icon == b.icon && a.spacing == b.spacing &&
+           a.cells.size() == b.cells.size() && a.beside == b.beside;
+}
+
 } // namespace
 
 TrayDropMarker::TrayDropMarker(HINSTANCE instance) : surface_(instance, L"Atrium Tray Drop", false, 6.f, false, true)
@@ -125,6 +131,14 @@ SecondTray::SecondTray(HINSTANCE instance)
     : body_(instance, L"Atrium Second Tray", false),
       tip_(instance, L"Atrium Second Tray Tooltip", false, 6.f, false, true)
 {
+    monitorAt_ = [](POINT at) { return MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST); };
+    screenOf_ = [](HMONITOR monitor, Screen& out) {
+        MONITORINFO mi{sizeof(mi)};
+        if (!GetMonitorInfoW(monitor, &mi))
+            return false;
+        out = {mi.rcWork, MonitorScale(monitor)};
+        return true;
+    };
     cursor_ = [](POINT& at) { return GetCursorPos(&at) != FALSE; };
     keyDown_ = [](int vk) {
         // The async state is the physical button: the logical left is the right one when swapped.
@@ -193,8 +207,10 @@ void SecondTray::Update(const Settings& settings, std::vector<SecondTrayItem> it
     if (pressedIcon_ && std::ranges::none_of(items, [&](const SecondTrayItem& item) { return SameLiveTrayIcon(*pressedIcon_, *item.icon); }))
         CancelInteraction();
     const bool vertical = settings.secondTrayVertical;
-    const bool repaint = !SameShownItems(items_, items) || vertical_ != vertical;
-    if (vertical_ != vertical)
+    const SecondTraySize size = SecondTraySizeOf(settings);
+    const bool reshaped = vertical_ != vertical || size_ != size;
+    const bool repaint = !SameShownItems(items_, items) || reshaped;
+    if (reshaped) // what is under a held button moves: the gesture no longer means what it did
         CancelInteraction();
     if (hover_ && repaint)
         Hover(std::nullopt);
@@ -203,7 +219,7 @@ void SecondTray::Update(const Settings& settings, std::vector<SecondTrayItem> it
     display_ = settings.secondTrayDisplay;
     placeX_ = settings.secondTrayX, placeY_ = settings.secondTrayY;
     vertical_ = vertical;
-    cornerRadius_ = settings.cornerRadius;
+    size_ = size;
     covered_ = covered;
     Arrange(repaint);
 }
@@ -228,17 +244,23 @@ void SecondTray::Arrange(bool repaint)
     if (display == displays_.end())
         display = std::ranges::find(displays_, true, &DisplayInfo::primary);
     const HMONITOR monitor = display != displays_.end() ? display->monitor : MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
-    MONITORINFO mi{sizeof(mi)};
-    if (!GetMonitorInfoW(monitor, &mi)) {
+    Screen on;
+    if (!screenOf_(monitor, on)) {
         Hide();
         return;
     }
-    work_ = mi.rcWork;
-    scale_ = MonitorScale(monitor);
-    const float room = float(vertical_ ? work_.bottom - work_.top : work_.right - work_.left) / scale_ - 2 * kSecondTrayMargin;
-    layout_ = LayoutSecondTray(items_.size(), vertical_, room);
-    const float across = vertical_ ? layout_.size.width : layout_.size.height;
-    body_.SetRadius(std::min(float(cornerRadius_), across / 2));
+    work_ = on.work;
+    scale_ = on.scale;
+    const SecondTrayLayout before = std::exchange(layout_, LayoutFor(work_, scale_));
+    const bool relaid = !SameShape(before, layout_);
+    repaint |= relaid;
+    if (relaid && hover_) // the cell it named may be elsewhere now, or gone
+        Hover(std::nullopt);
+    if (layout_.cells.empty()) {
+        Hide();
+        return;
+    }
+    body_.SetRadius(layout_.radius);
     const RECT rect = PlaceSecondTray(work_, ScreenPx(layout_.size.width, scale_), ScreenPx(layout_.size.height, scale_), placeX_, placeY_,
                                       ScreenPx(kSecondTrayMargin, scale_));
     if (!body_.Visible()) {
@@ -251,6 +273,23 @@ void SecondTray::Arrange(bool repaint)
         body_.Move(rect, true);
     if (repaint)
         body_.Invalidate();
+}
+
+SecondTrayLayout SecondTray::LayoutFor(const RECT& work, float scale) const
+{
+    const float width = float(work.right - work.left) / scale - 2 * kSecondTrayMargin;
+    const float height = float(work.bottom - work.top) / scale - 2 * kSecondTrayMargin;
+    return LayoutSecondTray(items_.size(), vertical_, size_, vertical_ ? height : width, vertical_ ? width : height);
+}
+
+void SecondTray::RestoreLayout()
+{
+    SecondTrayLayout layout = LayoutFor(work_, scale_);
+    if (layout.cells.empty())
+        return;
+    layout_ = std::move(layout);
+    body_.SetRadius(layout_.radius);
+    body_.Invalidate();
 }
 
 void SecondTray::Hide()
@@ -353,33 +392,43 @@ void SecondTray::Track(POINT screen)
 }
 
 // The window follows the pointer across displays, held at the grabbed point and inside the work area.
+// On each it takes the size that screen leaves room for.
 void SecondTray::MoveWindowTo(POINT screen)
 {
-    const HMONITOR monitor = MonitorFromPoint(screen, MONITOR_DEFAULTTONEAREST);
-    MONITORINFO mi{sizeof(mi)};
-    if (!GetMonitorInfoW(monitor, &mi))
+    Screen on;
+    if (!screenOf_(monitorAt_(screen), on))
         return;
-    const float scale = MonitorScale(monitor), from = std::max(1.f, float(pressRect_.right - pressRect_.left)) / std::max(1.f, layout_.size.width);
-    const LONG w = ScreenPx(layout_.size.width, scale), h = ScreenPx(layout_.size.height, scale);
-    RECT work = mi.rcWork;
-    const LONG margin = ScreenPx(kSecondTrayMargin, scale);
+    SecondTrayLayout layout = LayoutFor(on.work, on.scale);
+    if (layout.cells.empty())
+        return;
+    const bool relaid = !SameShape(layout, layout_);
+    layout_ = std::move(layout);
+    body_.SetRadius(layout_.radius);
+    const LONG w = ScreenPx(layout_.size.width, on.scale), h = ScreenPx(layout_.size.height, on.scale);
+    RECT work = on.work;
+    const LONG margin = ScreenPx(kSecondTrayMargin, on.scale);
     InflateRect(&work, -margin, -margin);
-    const LONG left = screen.x - ScreenPx(float(pressAt_.x - pressRect_.left) / from, scale);
-    const LONG top = screen.y - ScreenPx(float(pressAt_.y - pressRect_.top) / from, scale);
+    // The pointer stays at the same share of the window, whatever its size there.
+    const auto held = [](LONG at, LONG length, LONG now) { return LONG(std::lround(double(at) * now / std::max<LONG>(1, length))); };
+    const LONG left = screen.x - held(pressAt_.x - pressRect_.left, pressRect_.right - pressRect_.left, w);
+    const LONG top = screen.y - held(pressAt_.y - pressRect_.top, pressRect_.bottom - pressRect_.top, h);
     const LONG x = std::clamp(left, work.left, std::max(work.left, work.right - w));
     const LONG y = std::clamp(top, work.top, std::max(work.top, work.bottom - h));
     body_.Move(RECT{x, y, x + w, y + h}, true);
+    if (relaid)
+        body_.Invalidate();
+    if (onMoved)
+        onMoved();
 }
 
 void SecondTray::CommitPlace()
 {
     const RECT at = body_.Rect();
-    const HMONITOR monitor = MonitorFromRect(&at, MONITOR_DEFAULTTONEAREST);
-    MONITORINFO mi{sizeof(mi)};
-    const auto display = std::ranges::find(displays_, monitor, &DisplayInfo::monitor);
-    if (GetMonitorInfoW(monitor, &mi)) {
-        const float scale = MonitorScale(monitor);
-        const POINT share = SecondTrayShare(mi.rcWork, at, ScreenPx(kSecondTrayMargin, scale));
+    const HMONITOR monitor = monitorAt_(lastAt_); // where the pointer let go: the window is laid out for it
+    Screen on;
+    if (screenOf_(monitor, on)) {
+        const auto display = std::ranges::find(displays_, monitor, &DisplayInfo::monitor);
+        const POINT share = SecondTrayShare(on.work, at, ScreenPx(kSecondTrayMargin, on.scale));
         // An empty saved display follows the main one; it stays that way while moved on it.
         std::wstring id = display_;
         if (display != displays_.end())
@@ -387,11 +436,14 @@ void SecondTray::CommitPlace()
         if (onPlace && onPlace(id, share.x, share.y)) {
             display_ = std::move(id);
             placeX_ = share.x, placeY_ = share.y;
-            work_ = mi.rcWork, scale_ = scale;
+            work_ = on.work, scale_ = on.scale;
             return;
         }
     }
+    RestoreLayout();
     body_.Move(pressRect_, true);
+    if (onMoved)
+        onMoved();
 }
 
 void SecondTray::Release(POINT screen)
@@ -443,9 +495,12 @@ void SecondTray::CancelInteraction()
     Reset();
     if (!moved)
         return;
-    if (press == Press::Window)
+    if (press == Press::Window) {
+        RestoreLayout();
         body_.Move(home, true);
-    else if (press == Press::Icon && onIconDragCancel)
+        if (onMoved)
+            onMoved();
+    } else if (press == Press::Icon && onIconDragCancel)
         onIconDragCancel();
 }
 
@@ -466,7 +521,7 @@ void SecondTray::Hover(std::optional<size_t> hit)
 
 void SecondTray::ShowTip()
 {
-    if (!hover_ || *hover_ >= items_.size() || !body_.Visible() || press_ != Press::None)
+    if (!hover_ || *hover_ >= items_.size() || *hover_ >= layout_.cells.size() || !body_.Visible() || press_ != Press::None)
         return;
     tipText_ = TrayModel::Title(items_[*hover_].icon->tip);
     if (tipText_.empty())
@@ -597,16 +652,13 @@ void SecondTray::PaintCell(Canvas& c, size_t i)
     const Theme& t = c.theme;
     const SecondTrayItem& item = items_[i];
     const TrayIcon& icon = *item.icon;
-    const D2D1_RECT_F cell = layout_.cells[i];
     const bool held = press_ != Press::None && PressedIndex() == i;
     const kit::State state = states_.Of(c, std::to_wstring(i), hover_ == i, held && !dragging_);
-    const float along = vertical_ ? cell.bottom - cell.top : cell.right - cell.left;
-    const float grow = std::max(2.f, (along - (layout_.icons[i].right - layout_.icons[i].left)) / 2 - 2);
-    const D2D1_RECT_F plate =
-        D2D1::RectF(layout_.icons[i].left - grow, layout_.icons[i].top - grow, layout_.icons[i].right + grow, layout_.icons[i].bottom + grow);
+    const D2D1_RECT_F ir = layout_.icons[i];
+    const float grow = std::clamp(layout_.spacing / 2 - 2, 2.f, 8.f);
+    const D2D1_RECT_F plate = D2D1::RectF(ir.left - grow, ir.top - grow, ir.right + grow, ir.bottom + grow);
     if (state.hover > 0.001f || state.press > 0.001f)
         c.Fill(plate, 10, kit::Plate(t, state));
-    const D2D1_RECT_F ir = layout_.icons[i];
     const float cx = (ir.left + ir.right) / 2, cy = (ir.top + ir.bottom) / 2, side = ir.right - ir.left;
     // The icon being dragged leaves a faint place behind.
     const float opacity = held && dragging_ && press_ == Press::Icon ? kDragGhost : 1.f;
@@ -626,22 +678,19 @@ void SecondTray::PaintCell(Canvas& c, size_t i)
     c.EndGroup();
     if (item.running) { // the app has a window: a click brings it up
         const D2D1_COLOR_F ink = item.active ? t.text : t.subtext;
+        const float away = kDotGap + kDot / 2 + 3; // beside the icon, however large the glass is made
         if (vertical_)
-            c.Circle(cell.left + kDotGap + kDot / 2, cy, kDot / 2, ink);
+            c.Circle(std::max(ir.left - away, kDot), cy, kDot / 2, ink);
         else
-            c.Circle(cx, cell.bottom - kDotGap - kDot / 2, kDot / 2, ink);
+            c.Circle(cx, std::min(ir.bottom + away, layout_.size.height - kDot), kDot / 2, ink);
     }
     if (item.badge > 0) {
-        D2D1_RECT_F at = ir; // the number straddles the icon's corner
-        if (layout_.compact) {
-            const auto r = SecondTrayBadgeRect(layout_, i, vertical_, kit::BadgeCountWidth(c, item.badge));
-            // The kit centres a badge on its area's top right corner.
-            at = D2D1::RectF(r.left, (r.top + r.bottom) / 2, (r.left + r.right) / 2, r.bottom);
-        }
-        kit::BadgeCount(c, t, at, item.badge, kit::BadgeTone::Red, cell);
+        const auto r = SecondTrayBadgeRect(layout_, i, vertical_, kit::BadgeCountWidth(c, item.badge));
+        // The kit centres a badge on its area's top right corner.
+        kit::BadgeCount(c, t, D2D1::RectF(r.left, (r.top + r.bottom) / 2, (r.left + r.right) / 2, r.bottom), item.badge, kit::BadgeTone::Red);
     } else if (item.attention) {
         const float pulse = 0.72f + 0.28f * float(std::sin(c.now * 0.006));
-        kit::BadgeDot(c, t, ir, kit::BadgeTone::Red, pulse, cell);
+        kit::BadgeDot(c, t, ir, kit::BadgeTone::Red, pulse, D2D1::RectF(0, 0, layout_.size.width, layout_.size.height));
         c.Continue();
     }
 }
@@ -649,9 +698,8 @@ void SecondTray::PaintCell(Canvas& c, size_t i)
 void SecondTray::Paint(Canvas& c)
 {
     painted_.assign(items_.begin(), items_.begin() + ptrdiff_t(std::min(items_.size(), layout_.cells.size())));
-    const float across = vertical_ ? layout_.size.width : layout_.size.height;
     if (c.panel)
-        c.Fill(D2D1::RectF(0, 0, layout_.size.width, layout_.size.height), std::min(float(cornerRadius_), across / 2), c.theme.panel);
+        c.Fill(D2D1::RectF(0, 0, layout_.size.width, layout_.size.height), layout_.radius, c.theme.panel);
     for (size_t i = 0; i < items_.size() && i < layout_.cells.size(); ++i)
         PaintCell(c, i);
 }

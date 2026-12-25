@@ -11,6 +11,7 @@
 #include "notice.h"
 #include "notice_coverage.h"
 #include "shell/messengers.h"
+#include "ui/notification_layout.h"
 #include "ui/kit.h"
 #include "ui/surface.h"
 
@@ -20,6 +21,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -31,6 +33,8 @@ public:
 
     std::function<RECT()> bellRect; // screen px
     std::function<RECT()> barRect;
+    // The second tray while it is on screen: new cards pop up beside it, whatever the placement setting.
+    std::function<std::optional<notification::TrayAnchor>()> besideTray;
     std::function<void(int unread)> onUnread;
     // A notice stopped being unread (read, cleared, closed or withdrawn): its app's taskbar badge
     // (a generic Windows-toast badge) is cleared.
@@ -50,6 +54,7 @@ public:
     bool Post(Notice n, bool silent = false); // Windows toasts always go straight to the center
     void ClearPreparedUpdate();
     void PanelsChanged(); // a panel opened: the cards on screen step aside
+    void TrayChanged();   // the second tray appeared, moved, changed its size or left: cards on screen follow
     // The unread badges on screen now, replacing the last set. Cards they account for in full
     // leave the centre and the bell's count; the inbox and popups keep them.
     void SetVisibleNoticeBadges(NoticeBadgeCoverage coverage);
@@ -98,6 +103,7 @@ private:
         double rippleMs = 0;
         int regionTop = -1; // window px where the window's region starts (at rest), -1: none
         int regionBottom = -1; // top-right popups leave the desktop below their cards clickable
+        std::optional<notification::BesideFlow> beside; // laid out beside the second tray (the popup only)
         // The stack's place: the card in front, in cards (0 the newest),
         // fractional while it moves. The wheel pushes it (momentum, so a
         // flick goes past several cards), then a spring settles it on a
@@ -166,7 +172,7 @@ private:
     void OnPrivacyTimer();
     void Reflow();
     void HidePopup(const wchar_t* why);
-    void ApplyAlways(bool notifyAlways);
+    void ApplyAlways(bool notifyAlways, bool retime);
     void ArmPopupTimer();
     void OnPopupTimer();
     void OnPopupPresented();
@@ -197,6 +203,10 @@ private:
     bool notifyFullscreen_ = false;
     bool dnd_ = false;
     bool corner_ = false, left_ = false, bottom_ = false; // notifyPlacement: a corner of the main screen
+    std::optional<notification::TrayAnchor> seenTray_;   // as last reported (TrayChanged)
+    // Whether the cards after the first go above it, where this view was laid out.
+    bool GrowsUp(const View& v) const { return v.beside ? v.beside->up : corner_ ? bottom_ : barEdge_ != BarEdge::Top; }
+    bool LayoutBeside(View& v, const notification::TrayAnchor& anchor, size_t shownCount);
     BarEdge barEdge_ = BarEdge::Bottom;
     ULONGLONG centerClosed_ = 0;
     uint64_t updateNoticeGen_ = 0;

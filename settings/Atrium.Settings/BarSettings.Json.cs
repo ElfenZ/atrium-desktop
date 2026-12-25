@@ -248,6 +248,11 @@ internal sealed partial class BarSettings
         o["secondTrayDisplay"] = SecondTrayDisplay;
         o["secondTrayX"] = (double)SecondTrayX;
         o["secondTrayY"] = (double)SecondTrayY;
+        o["secondTrayLength"] = SecondTrayLength;
+        o["secondTrayBreadth"] = SecondTrayBreadth;
+        o["secondTrayIconSize"] = SecondTrayIconSize;
+        o["secondTrayIconSpacing"] = SecondTrayIconSpacing;
+        o["secondTrayCornerRadius"] = SecondTrayCornerRadius;
         // Every surface's key, null while it takes the global material (a patch then says so too).
         for (int i = 1; i < MaterialKeys.Length; i++)
             o[MaterialKeys[i]!] = Materials[i] is { } m ? MaterialJson(m) : null;
@@ -778,6 +783,13 @@ internal sealed partial class BarSettings
         s.SecondTrayDisplay = Str("secondTrayDisplay", f.SecondTrayDisplay);
         s.SecondTrayX = Place("secondTrayX", f.SecondTrayX);
         s.SecondTrayY = Place("secondTrayY", f.SecondTrayY);
+        double Sized(string key, double value, double low, double high) =>
+            o?[key] is JsonValue v && v.TryGetValue(out double x) && double.IsFinite(x) ? Math.Clamp(x, low, high) : value;
+        s.SecondTrayLength = Sized("secondTrayLength", f.SecondTrayLength, 0, 4000);
+        s.SecondTrayBreadth = Sized("secondTrayBreadth", f.SecondTrayBreadth, 0, 4000);
+        s.SecondTrayIconSize = Sized("secondTrayIconSize", f.SecondTrayIconSize, 16, 64);
+        s.SecondTrayIconSpacing = Sized("secondTrayIconSpacing", f.SecondTrayIconSpacing, 2, 40);
+        s.SecondTrayCornerRadius = Sized("secondTrayCornerRadius", f.SecondTrayCornerRadius, 0, 80);
         s.ShowFolderStacks = Flag("showFolderStacks", f.ShowFolderStacks);
         string stackLayout = Str("folderStackLayout", f.FolderStackLayout);
         s.FolderStackLayout = stackLayout == "column" ? "column" : "fan";

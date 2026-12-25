@@ -176,7 +176,7 @@ public sealed partial class MainWindow : Window, IDisposable
                 {
                     if (_session.Closed) return;
                     RefreshDisplays();
-                    LoadSecondTrayDisplays();
+                    RefreshSecondTrayDisplays();
                     UpdateWindowMinimumSize();
                 }); // hotplug, DPI or work-area changed
             }

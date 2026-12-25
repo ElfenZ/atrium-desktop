@@ -139,6 +139,9 @@ void InspectSettingsFile(const std::wstring& path, SettingsFileState& state, dou
     // key existed keeps it shown, as it was.
     if (!o.HasKey(L"hideTaskbar"))
         parsed.hideTaskbar = false;
+    // The second tray shared the taskbar's corner radius before it had one of its own: it keeps that look.
+    if (!o.HasKey(L"secondTrayCornerRadius"))
+        parsed.secondTrayCornerRadius = std::clamp(parsed.cornerRadius, 0.0, 80.0);
     state = fileVersion > Settings::kVersion ? SettingsFileState::FutureVersion : SettingsFileState::Valid;
 }
 

@@ -23,54 +23,99 @@
 
 namespace atrium {
 
-inline constexpr float kSecondTrayCell = 36, kSecondTrayMinCell = 24, kSecondTrayIcon = 20;
 inline constexpr float kSecondTrayPadAlong = 10, kSecondTrayPadAcross = 6; // the glass around the icons: what moves the window
 inline constexpr float kSecondTrayMargin = 8;                               // kept from the work area's edges
-// Shrunk cells would let a number cover its icon, so there it gets room of its own. A row's cells
-// stay wide enough that two "99+" side by side keep apart.
-inline constexpr float kSecondTrayRowMinCell = 32, kSecondTrayBadgeMaxW = 30, kSecondTrayBadgeOverlap = 4;
+// An icon's place along the row or column is never shorter than this, so two neighbouring "99+" keep apart.
+inline constexpr float kSecondTrayRowMinPitch = 32, kSecondTrayColumnMinPitch = 24;
+inline constexpr float kSecondTrayAutoBreadth = 48, kSecondTrayMinIcon = 16;
+inline constexpr float kSecondTrayBadgeMaxW = 30, kSecondTrayBadgeOverlap = 4;
+
+// The user's size (settings secondTray*), DIP. Length runs along the row or column, breadth across
+// it; 0: automatic.
+struct SecondTraySize {
+    float length = 0, breadth = 0, icon = 20, spacing = 16, radius = 30;
+    bool operator==(const SecondTraySize&) const = default;
+};
+
+inline SecondTraySize SecondTraySizeOf(const Settings& s)
+{
+    return {float(s.secondTrayLength), float(s.secondTrayBreadth), float(s.secondTrayIconSize), float(s.secondTrayIconSpacing),
+            float(s.secondTrayCornerRadius)};
+}
 
 struct SecondTrayLayout {
     D2D1_SIZE_F size{};
-    std::vector<D2D1_RECT_F> cells, icons; // a cell holds its icon and, when shrunk, its number's room
-    bool compact = false;
+    std::vector<D2D1_RECT_F> cells, icons; // only what fits: the first of the items
+    float icon = 0, spacing = 0, radius = 0; // as drawn
+    bool beside = false; // a column too tight for numbers on the icons' corners: they stand beside them
 };
 
-// `room`: DIP available along the row (or column). Sixteen icons shrink their cells to stay on a
-// short screen rather than leave it.
-inline SecondTrayLayout LayoutSecondTray(size_t count, bool vertical, float room)
+// How far a number on an icon's corner reaches down over it.
+inline float SecondTrayCornerOverlap(float icon) { return icon >= 20 ? 8.f : kSecondTrayBadgeOverlap; }
+
+// `roomAlong`, `roomAcross`: DIP the screen leaves. The manual sizes are the least the tray takes; it
+// grows along to hold its icons. Where the screen is too short the spacing gives way first, then the
+// icons shrink; icons that still do not fit are left out (they stay where they were).
+inline SecondTrayLayout LayoutSecondTray(size_t count, bool vertical, const SecondTraySize& want, float roomAlong, float roomAcross)
 {
     SecondTrayLayout out;
+    const float floor = vertical ? kSecondTrayColumnMinPitch : kSecondTrayRowMinPitch, ends = 2 * kSecondTrayPadAlong;
+    float icon = std::max(want.icon, kSecondTrayMinIcon), pitch = std::max(icon + want.spacing, floor);
+    if (count && ends + float(count) * pitch > roomAlong) {
+        pitch = std::max((roomAlong - ends) / float(count), floor);
+        icon = std::clamp(icon, kSecondTrayMinIcon, pitch - 2);
+        count = std::min(count, size_t(std::max(0.f, std::floor((roomAlong - ends) / pitch + 0.001f))));
+    }
     if (!count)
         return out;
-    const float floor = vertical ? kSecondTrayMinCell : kSecondTrayRowMinCell;
-    const float cell = std::clamp((room - 2 * kSecondTrayPadAlong) / float(count), floor, kSecondTrayCell);
-    out.compact = cell < kSecondTrayCell;
-    const float side = std::min(kSecondTrayIcon, cell - 4), air = (cell - side) / 2;
-    // The room is kept while the cells are shrunk, numbers or not: an arriving message moves nothing.
-    float lane = 0;
-    if (out.compact)
-        lane = std::max(0.f, vertical ? air + side - kSecondTrayBadgeOverlap + kSecondTrayBadgeMaxW - cell :
-                                        design::kControlBadgeHeight - kSecondTrayBadgeOverlap - air);
-    const float along = 2 * kSecondTrayPadAlong + float(count) * cell, across = 2 * kSecondTrayPadAcross + cell + lane;
-    out.size = D2D1::SizeF(vertical ? across : along, vertical ? along : across);
+    // A number on a corner reaches into the space before its icon, never onto the neighbour.
+    out.beside = vertical && pitch - icon < design::kControlBadgeHeight - SecondTrayCornerOverlap(icon);
+    const auto least = [&](float side) { // across: a grip on both sides, and the number's room
+        if (vertical)
+            return side + (out.beside ? kSecondTrayBadgeMaxW + 2 : 2 * kSecondTrayPadAcross);
+        return side + 2 * (design::kControlBadgeHeight - SecondTrayCornerOverlap(side));
+    };
+    const float automatic = std::max(kSecondTrayAutoBreadth, icon + 16);
+    const float breadth = std::min(std::max(want.breadth > 0 ? want.breadth : automatic, least(icon)), roomAcross);
+    while (icon > kSecondTrayMinIcon && least(icon) > breadth)
+        icon -= 1;
+    const float length = std::max(ends + float(count) * pitch, std::min(want.length, roomAlong));
+    const float start = (length - float(count) * pitch) / 2;
+    float side = (breadth - icon) / 2;
+    if (out.beside) // the icons make way for the numbers beside them
+        side = std::max(2.f, std::min(side, breadth - 1 - kSecondTrayBadgeMaxW + kSecondTrayBadgeOverlap - icon));
+    out.size = D2D1::SizeF(vertical ? breadth : length, vertical ? length : breadth);
+    out.icon = icon;
+    out.spacing = pitch - icon;
+    out.radius = std::clamp(want.radius, 0.f, std::min(length, breadth) / 2);
     for (size_t i = 0; i < count; ++i) {
-        const float a = kSecondTrayPadAlong + float(i) * cell, b = kSecondTrayPadAcross;
-        out.cells.push_back(vertical ? D2D1::RectF(b, a, b + cell + lane, a + cell) : D2D1::RectF(a, b, a + cell, b + cell + lane));
-        const float x = (vertical ? b : a) + air, y = vertical ? a + air : b + lane + air;
-        out.icons.push_back(D2D1::RectF(x, y, x + side, y + side));
+        const float a = start + float(i) * pitch, b = kSecondTrayPadAcross, c = breadth - kSecondTrayPadAcross;
+        out.cells.push_back(vertical ? D2D1::RectF(b, a, c, a + pitch) : D2D1::RectF(a, b, a + pitch, c));
+        const float along = a + (pitch - icon) / 2;
+        out.icons.push_back(vertical ? D2D1::RectF(side, along, side + icon, along + icon) : D2D1::RectF(along, side, along + icon, side + icon));
     }
     return out;
 }
 
-// Where a number `width` wide goes in a shrunk cell: beside the icon in a column, above it in a row,
-// over no more than the icon's edge.
+// Where a number `width` wide goes: on the icon's top right corner, over no more than its edge, or
+// beside the icon in a tight column. Inside the glass, and never onto another number.
 inline D2D1_RECT_F SecondTrayBadgeRect(const SecondTrayLayout& layout, size_t i, bool vertical, float width)
 {
     const auto &cell = layout.cells[i], &icon = layout.icons[i];
-    const float h = design::kControlBadgeHeight;
-    const float x = vertical ? icon.right - kSecondTrayBadgeOverlap : (cell.left + cell.right - width) / 2;
-    const float y = vertical ? cell.top + 1 : icon.top + kSecondTrayBadgeOverlap - h;
+    const float h = design::kControlBadgeHeight, side = icon.right - icon.left;
+    float x = icon.right - kSecondTrayBadgeOverlap, y = cell.top + 1;
+    if (!layout.beside) {
+        y = icon.top + SecondTrayCornerOverlap(side) - h;
+        if (vertical) {
+            x = icon.right - width / 2;
+        } else { // every number of a row steps in alike, so neighbours keep their distance
+            const float pitch = cell.right - cell.left;
+            const float shift = std::min({side / 2, pitch / 2 + kSecondTrayPadAlong - width / 2 - 1, pitch - side / 2 - width / 2});
+            x = (icon.left + icon.right - width) / 2 + shift;
+        }
+    }
+    x = std::clamp(x, 1.f, std::max(1.f, layout.size.width - width - 1));
+    y = std::clamp(y, 0.f, std::max(0.f, layout.size.height - h));
     return D2D1::RectF(x, y, x + width, y + h);
 }
 
@@ -199,6 +244,7 @@ public:
     // Where the slot standing in for this taskbar item is (screen px).
     std::optional<RECT> SlotOf(const std::wstring& task) const;
     bool Visible() const { return body_.Visible(); }
+    bool Upright() const { return vertical_; }
     RECT Bounds() const { return body_.Visible() ? body_.Rect() : RECT{}; }
     HWND Hwnd() const { return body_.Hwnd(); }
     const std::vector<SecondTrayItem>& Items() const { return items_; }
@@ -211,6 +257,7 @@ public:
     std::function<void()> onIconDragCancel;
     std::function<bool(const std::wstring& display, int x, int y)> onPlace; // false: not saved, it goes back
     std::function<void(const TrayIcon*, RECT cell)> onHover;
+    std::function<void()> onMoved; // dragged, or back where it was (Update's changes are the caller's to know)
     std::function<void()> onPresentedChanged; // what it holds changed (from inside a paint: defer any work)
     std::function<void()> onRefresh; // once a second while it has items (something may cover or uncover it)
 
@@ -235,6 +282,8 @@ private:
     void HideTip();
     void Arrange(bool repaint);
     void Hide();
+    SecondTrayLayout LayoutFor(const RECT& work, float scale) const; // what that screen leaves room for
+    void RestoreLayout(); // the saved screen's again, after a move that was not kept
 
     Surface body_, tip_;
     winrt::com_ptr<IDWriteFactory> dwrite_;
@@ -246,7 +295,7 @@ private:
     std::wstring display_; // the saved place (settings secondTray*)
     int placeX_ = 500, placeY_ = 850;
     bool vertical_ = false, covered_ = false;
-    double cornerRadius_ = 30;
+    SecondTraySize size_;
     RECT work_{};
     float scale_ = 1;
     bool tracking_ = false, private_ = false;
@@ -260,7 +309,13 @@ private:
     std::wstring tipText_;
     D2D1_SIZE_F tipSize_{};
     bool tipLight_ = false;
-    // The pointer and its buttons; a test drives them without moving the real cursor.
+    struct Screen {
+        RECT work{};
+        float scale = 1;
+    };
+    // The screens, the pointer and its buttons; a test drives them without the real ones.
+    std::function<HMONITOR(POINT)> monitorAt_;
+    std::function<bool(HMONITOR, Screen&)> screenOf_;
     std::function<bool(POINT&)> cursor_;
     std::function<bool(int)> keyDown_;
 };

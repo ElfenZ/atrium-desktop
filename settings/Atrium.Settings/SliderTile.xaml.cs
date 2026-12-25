@@ -16,6 +16,7 @@ public sealed partial class SliderTile : UserControl
 
     public event Action<double>? UserValueChanged;
     public event Action<bool>? Engaged;
+    public event Action? AutoRequested;
 
     public SliderTile()
     {
@@ -40,6 +41,18 @@ public sealed partial class SliderTile : UserControl
         Track.Maximum = _max;
         Refresh(Track.Value);
     }
+
+    // For a value that sizes itself until it is set: `back` names the button that returns to it.
+    public void ShowAuto(bool automatic, string back)
+    {
+        AutoText.Text = Loc.T("Auto");
+        AutoButton.Content = Loc.T("Use auto");
+        AutoText.Visibility = automatic ? Visibility.Visible : Visibility.Collapsed;
+        AutoButton.Visibility = automatic ? Visibility.Collapsed : Visibility.Visible;
+        AutomationProperties.SetName(AutoButton, back);
+    }
+
+    private void OnAutoClick(object sender, RoutedEventArgs e) => AutoRequested?.Invoke();
 
     // In the inspector: a plain row, no card (lit while in use all the same).
     public bool Flat

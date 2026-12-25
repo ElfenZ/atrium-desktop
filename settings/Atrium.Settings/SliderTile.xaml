@@ -19,9 +19,15 @@
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <TextBlock x:Name="TitleText" Style="{StaticResource RowTitleStyle}" VerticalAlignment="Center" />
-                <TextBlock Grid.Column="1" Style="{StaticResource ValueStyle}" VerticalAlignment="Center" IsTextScaleFactorEnabled="False">
+                <!-- A size that may size itself: "Auto" while it does, the way back once it was set. -->
+                <TextBlock x:Name="AutoText" Grid.Column="1" Style="{StaticResource FootnoteStyle}"
+                           VerticalAlignment="Center" Visibility="Collapsed" />
+                <HyperlinkButton x:Name="AutoButton" Grid.Column="1" Padding="4,0" MinHeight="0" FontSize="12"
+                                 VerticalAlignment="Center" Visibility="Collapsed" Click="OnAutoClick" />
+                <TextBlock Grid.Column="2" Style="{StaticResource ValueStyle}" VerticalAlignment="Center" IsTextScaleFactorEnabled="False">
                     <Run x:Name="ValueRun" /><Run x:Name="UnitRun" FontSize="13" />
                 </TextBlock>
             </Grid>
