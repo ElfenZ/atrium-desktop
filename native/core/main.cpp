@@ -144,8 +144,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
     if (convertDisplays || reboundDisplays)
         g_app.server->Modify([&](Settings& s) {
             s.displays = settings.displays;
-            if (convertDisplays)
-                s.dockDisplayMode = settings.dockDisplayMode;
+            s.desktopLyricsDisplay = settings.desktopLyricsDisplay;
         });
     AddTrayIcon();
     UpdateStatus();

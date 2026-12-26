@@ -137,7 +137,7 @@ void ControlCenter::SetDoNotDisturb(bool on)
 
 void ControlCenter::SetModules(std::vector<std::wstring> rows, int buttonSize)
 {
-    const float size = float(std::clamp(buttonSize, 56, 70));
+    const float size = float(std::clamp(buttonSize, 56, 72));
     if (rows == moduleRowsText_ && size == buttonSize_)
         return;
     buttonSize_ = size;

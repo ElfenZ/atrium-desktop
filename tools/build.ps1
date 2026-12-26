@@ -112,6 +112,7 @@ try {
     }
     Copy-Item (Join-Path $PSScriptRoot "Uninstall.ps1") $dist
     Copy-Item LICENSE $dist
+    Copy-Item assets/icons/LICENSE (Join-Path $dist 'LICENSE-Tabler-Icons.txt')
     $version = (Select-String -Path native/CMakeLists.txt -Pattern 'VERSION (\d+\.\d+\.\d+)').Matches[0].Groups[1].Value
     $distFull = [IO.Path]::GetFullPath($dist).TrimEnd('\')
     $manifestEntries = [System.Collections.Generic.List[object]]::new()

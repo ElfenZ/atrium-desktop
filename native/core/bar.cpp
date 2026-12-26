@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <new>
 #include <string>
 #include <utility>
 #include <vector>
@@ -1006,6 +1007,10 @@ void Bar::RenderThread()
         SessionEnd end = SessionEnd::Retry;
         try {
             end = RenderSession();
+        } catch (const std::bad_alloc&) {
+            // C++/WinRT maps E_OUTOFMEMORY to bad_alloc. A failed resize can
+            // leave textures partially rebuilt, so retry with a fresh session.
+            Log(L"render: out of memory, rebuilding after backoff");
         } catch (const winrt::hresult_error& e) {
             const DWORD delayMs = static_cast<DWORD>(CapturePolicy::RenderRetryDelayMs(consecutiveRetries + 1));
             Log(L"render: 0x%08X %s; rebuilding in %lu ms", static_cast<unsigned>(e.code()), e.message().c_str(), delayMs);

@@ -371,6 +371,21 @@ Require(parsed.NotifyAlways && parsed.NotifyTimeout == 15 && BarSettings.FromJso
 // Disconnecting the preferred screen must not save the temporary placement over its settings.
 var laptop = new DesktopDisplay("built-in", "Laptop", "", true);
 var external = new DesktopDisplay("external", "External", "", false);
+var oldDisplays = new BarSettings
+{
+    DockDisplayMode = "fixed",
+    DockDisplay = external.Id,
+    DesktopDisplay = external.Id,
+    WidgetDisplayMode = "desktop",
+    TaskbarRightPrimaryOnly = true,
+};
+oldDisplays.MigrateDisplays([laptop]);
+oldDisplays.SetDisplay(laptop.Id, d => d with { Sidebar = false });
+var upgraded = BarSettings.FromJson(oldDisplays.ToJson(), new());
+upgraded.MigrateDisplays([laptop, external]);
+Require(upgraded.ViewOf(laptop) is { Taskbar: false, Sidebar: false, Widgets: false } &&
+        upgraded.ViewOf(external) is { Taskbar: true, Widgets: true, Right: false } && upgraded.DockDisplayMode == "fixed",
+    "Editing the sidebar offline before first core startup must keep a disconnected display's bar and widgets.");
 var perScreen = new BarSettings { Displays = [new(laptop.Id) { Taskbar = false }, new(external.Id) { Taskbar = true, BarEdge = "left" }] };
 var persisted = perScreen.ToJson();
 Require(perScreen.ConnectedView(laptop, [laptop]).Taskbar && !perScreen.ViewOf(laptop).Taskbar, "Use the laptop temporarily while unplugged.");
@@ -844,6 +859,16 @@ try
     Require(zipped.Ok && IconPackCatalog.List(installRoot).Any(p => p.Name == "Zipped"),
         $"The icon pack zip must import its single folder: {zipped.Error}");
 
+    string dockZip = Path.Combine(packCheckRoot, "entries.zip");
+    using (var zip = ZipFile.Open(dockZip, ZipArchiveMode.Create))
+    {
+        using var picture = zip.CreateEntry("dock/start.png").Open();
+        picture.Write([1, 2, 3, 4]);
+    }
+    var dockIcons = IconPackInstaller.ImportZip(dockZip, installRoot);
+    Require(dockIcons.Ok && dockIcons.PackId != null && File.Exists(Path.Combine(installRoot, dockIcons.PackId, "dock", "start.png")),
+        "A loose dock-only archive must preserve the entry icon directory.");
+
     string evilZip = Path.Combine(packCheckRoot, "evil.zip");
     using (var zip = ZipFile.Open(evilZip, ZipArchiveMode.Create))
     {
@@ -1239,6 +1264,16 @@ finally
     bool extApplied = session.ApplyExternalChange(new BarSettings { Height = 76, Margin = 22, ShowClock = false, Blur = 0.25 }, 6);
     Require(extApplied && session.Revision == 6 && !session.Draft.ShowClock && session.Draft.Blur == 0.85 && !session.Saved.ShowClock,
         "ApplyExternalChange must adopt external field changes while keeping conflicting draft edits.");
+
+    var lyricsSession = new SettingsSession();
+    var lyrics = new BarSettings { DesktopLyrics = true };
+    lyricsSession.ApplyInitialState(lyrics, lyrics, "lyrics", 1);
+    var movedLyrics = lyrics.Clone();
+    movedLyrics.DesktopLyricsX = 210;
+    movedLyrics.DesktopLyricsY = 690;
+    Require(lyricsSession.ApplyExternalChange(movedLyrics, 2) && !lyricsSession.HasUnsavedChanges &&
+            lyricsSession.Draft is { DesktopLyricsX: 210, DesktopLyricsY: 690 },
+        "Dragging desktop lyrics with Settings open must not create a draft that moves them back.");
 
     // 4. SettingsSession: 3-way conflict merge preserves unsubmitted draft diff over server baseline
     var conflictSession = new SettingsSession();

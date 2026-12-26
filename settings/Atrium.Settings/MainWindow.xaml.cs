@@ -828,7 +828,7 @@ public sealed partial class MainWindow : Window, IDisposable
         else { _session.ApplyCommitSuccess(sent, result.InstanceId, result.Revision); }
         // The settings window's XAML is Chinese source text: re-create it in
         // the new language, carrying edits made while the save was in flight.
-        if (languageChanged)
+        if (languageChanged && !_closePending)
         {
             Loc.Apply(sent.Language);
             App.ReloadWindow(7, _session.Draft, _session.Saved);

@@ -381,6 +381,8 @@ internal sealed partial class CoreClient : IDisposable
                 true);
         }
         var file = await ReadFileSerializedAsync();
+        if (file.Displays == null && OperatingSystem.IsWindows())
+            file.MigrateDisplays(DesktopDisplay.Read());
         return new CoreState(file, file.Clone(), null, 0, false);
     }
 

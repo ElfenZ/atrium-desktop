@@ -6,6 +6,7 @@
 #include "shell/uu_session.h"
 #include "shell/system_chrome.h"
 #include "shell/task_model.h"
+#include "shell/task_split.h"
 #include "ui/notification_layout.h"
 #include "ui/desktop_widgets.h"
 #include "ui/widget_stacking.h"
@@ -657,6 +658,33 @@ TEST(DisplaySettingsTest, TaskDistribution)
     EXPECT_TRUE(moved.size() == 3 && moved[0].windows.size() == 1 && moved[1].windows.size() == 2 && moved[1].active)
         << "moving windows across screens updates membership and active state";
     EXPECT_TRUE(items[1].windows.size() == 2 && items[0].active) << "per-display filtering leaves the shared model intact";
+}
+
+TEST(DisplaySettingsTest, SplitPinsFollowLocalWindows)
+{
+    const auto primary = reinterpret_cast<HMONITOR>(INT_PTR(1)), other = reinterpret_cast<HMONITOR>(INT_PTR(2));
+    const HWND first = reinterpret_cast<HWND>(INT_PTR(11)), second = reinterpret_cast<HWND>(INT_PTR(22));
+    TaskItem app;
+    app.key = L"app";
+    app.running = app.pinned = true;
+    app.badge = 3;
+    app.windows = {first, second};
+    const auto split = SplitTaskWindows({app}, [](HWND w) { return reinterpret_cast<uintptr_t>(w); }, [](HWND) { return L""; });
+    auto shown = TaskItemsForDisplay(split, L"window", false, other, first, [&](HWND) { return primary; });
+    ASSERT_EQ(shown.size(), 1u);
+    EXPECT_EQ(shown.front().key, app.key);
+    EXPECT_FALSE(shown.front().running);
+    EXPECT_EQ(shown.front().badge, 3);
+    shown = TaskItemsForDisplay(split, L"window", false, other, second, [&](HWND w) { return w == first ? primary : other; });
+    ASSERT_EQ(shown.size(), 1u);
+    EXPECT_EQ(shown.front().windows, std::vector<HWND>{second});
+    EXPECT_TRUE(shown.front().active && shown.front().running);
+    EXPECT_EQ(shown.front().badge, 3);
+    EXPECT_EQ(TaskItemsForDisplay(split, L"window", false, other, second, [&](HWND) { return other; }).size(), 2u);
+    app.windows.clear();
+    const auto tray = TaskItemsForDisplay({app}, L"window", false, other, nullptr, [&](HWND) { return primary; });
+    ASSERT_EQ(tray.size(), 1u);
+    EXPECT_TRUE(tray.front().running);
 }
 
 TEST(DisplaySettingsTest, FullscreenCoverage)

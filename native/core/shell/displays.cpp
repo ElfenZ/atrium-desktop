@@ -1,6 +1,7 @@
 #include "displays.h"
 #include "shell/games.h"
 #include "shell/task_model.h"
+#include "shell/task_split.h"
 #include "win32_path.h"
 
 #include <dwmapi.h>
@@ -757,18 +758,32 @@ bool FillsScreen(HWND window)
 std::vector<TaskItem> TaskItemsForDisplay(const std::vector<TaskItem>& items, const std::wstring& mode, bool primary, HMONITOR monitor, HWND foreground,
                                           const std::function<HMONITOR(HWND)>& monitorOf)
 {
-    auto result = items;
     if (!FilterTasksOnDisplay(mode, primary))
-        return result;
+        return items;
+    std::vector<TaskItem> result;
+    result.reserve(items.size());
     // Keep pins, but restrict running dots, previews and active state to this display.
-    for (TaskItem& item : result) {
+    for (const TaskItem& original : items) {
+        TaskItem item = original;
         const bool hadWindows = !item.windows.empty();
         std::erase_if(item.windows, [&](HWND window) { return monitorOf(window) != monitor; });
         item.active = std::ranges::find(item.windows, foreground) != item.windows.end();
-        if (hadWindows && item.windows.empty())
-            item.attention = false;
+        const size_t suffix = item.key.find(kWindowKeySep);
+        if (item.windows.empty()) {
+            if (!item.pinned || suffix != std::wstring::npos)
+                continue;
+            if (hadWindows)
+                item.running = item.attention = false; // preserve tray-only apps
+        } else if (suffix != std::wstring::npos && !result.empty() && result.back().windows.empty() &&
+                   std::wstring_view(item.key).substr(0, suffix) == result.back().key) {
+            // The first split window was on another screen. Let the first local
+            // window take its pin and badge instead of leaving an empty duplicate.
+            item.key.resize(suffix);
+            item.badge = result.back().badge;
+            result.pop_back();
+        }
+        result.push_back(std::move(item));
     }
-    std::erase_if(result, [](const TaskItem& item) { return !item.pinned && item.windows.empty(); });
     return result;
 }
 

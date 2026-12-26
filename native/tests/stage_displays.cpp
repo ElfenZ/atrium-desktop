@@ -36,6 +36,8 @@ TEST(DisplaySetupTest, UpgradeUnpluggedThenReconnect)
     Settings saved;
     ASSERT_TRUE(Settings::FromJson(old.ToJson(), Settings{}, saved));
     ASSERT_EQ(saved.displays, old.displays);
+    EXPECT_EQ(saved.dockDisplayMode, L"fixed");
+    EXPECT_EQ(saved.dockDisplay, other.id);
     EXPECT_FALSE(DisplayViewFor(saved, main.id, true).taskbar);
     EXPECT_TRUE(ConnectedView(saved, main, {main}).taskbar);
     const std::vector<DisplayInfo> both{main, other};

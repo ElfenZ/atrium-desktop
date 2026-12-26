@@ -663,6 +663,7 @@ internal static class StubSettings
     Write-Utf8File (Join-Path $stubSettingsDir 'Update.ps1') "# stub`r`n" $true
     Write-Utf8File (Join-Path $stubDir 'Uninstall.ps1') "# stub`r`n" $true
     Write-Utf8File (Join-Path $stubDir 'LICENSE') "MIT`n" $false
+    Copy-Item (Join-Path $project 'assets/icons/LICENSE') (Join-Path $stubDir 'LICENSE-Tabler-Icons.txt')
     Write-Utf8File (Join-Path $stubDir 'locales\manifest.json') '{"languages":[{"tag":"en"}]}' $false
 
     $stubFull = [IO.Path]::GetFullPath($stubDir).TrimEnd('\')

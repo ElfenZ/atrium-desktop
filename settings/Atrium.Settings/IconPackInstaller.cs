@@ -163,7 +163,11 @@ internal static class IconPackInstaller
     {
         string[] files = Directory.GetFiles(directory);
         string[] folders = Directory.GetDirectories(directory);
-        return files.Length == 0 && folders.Length == 1 ? folders[0] : directory;
+        if (files.Length != 0 || folders.Length != 1) return directory;
+        // A loose pack may consist entirely of dock/start.png and other entry icons.
+        string child = folders[0];
+        return Path.GetFileName(child).Equals("dock", StringComparison.OrdinalIgnoreCase) && !File.Exists(Path.Combine(child, "pack.json"))
+            ? directory : child;
     }
 
     // null when the folder is a usable pack, else a message (a localization key where possible).

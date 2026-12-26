@@ -131,17 +131,17 @@ inline void ConvertDisplaySettings(Settings& s, const std::vector<DisplayInfo>& 
         if (own != DisplaySetup{.id = d.id})
             converted.push_back(std::move(own));
     }
+    // Only "follow" has special meaning now. Keep the legacy mode in case an
+    // update rolls back to a core that cannot read per-display settings.
     s.displays = std::move(converted);
-    if (s.dockDisplayMode != L"follow")
-        s.dockDisplayMode = L"all";
 }
 
 inline void ApplyDisplayIdRebinds(Settings& s, const std::vector<std::pair<std::wstring, std::wstring>>& rebound)
 {
-    if (!s.displays || rebound.empty())
-        return;
     for (const auto& [oldId, newId] : rebound) {
-        if (std::ranges::find(*s.displays, newId, &DisplaySetup::id) != s.displays->end())
+        if (s.desktopLyricsDisplay == oldId)
+            s.desktopLyricsDisplay = newId;
+        if (!s.displays || std::ranges::find(*s.displays, newId, &DisplaySetup::id) != s.displays->end())
             continue;
         for (DisplaySetup& entry : *s.displays)
             if (entry.id == oldId)
@@ -153,35 +153,25 @@ inline bool RebindDisplaySettings(Settings& s, const std::vector<DisplayInfo>& d
                                   std::vector<std::pair<std::wstring, std::wstring>>* outRebound = nullptr,
                                   const std::function<std::vector<BYTE>(const std::wstring&)>& identity = MonitorIdentity)
 {
-    if (!s.displays || s.displays->empty() || displays.empty())
+    if (displays.empty() || ((!s.displays || s.displays->empty()) && s.desktopLyricsDisplay.empty()))
         return false;
     std::vector<std::wstring> savedIds;
-    savedIds.reserve(s.displays->size());
-    for (const DisplaySetup& entry : *s.displays)
-        savedIds.push_back(entry.id);
+    if (s.displays) {
+        savedIds.reserve(s.displays->size() + 1);
+        for (const DisplaySetup& entry : *s.displays)
+            savedIds.push_back(entry.id);
+    }
+    if (!s.desktopLyricsDisplay.empty())
+        savedIds.push_back(s.desktopLyricsDisplay);
     std::vector<std::wstring> onlineIds;
     onlineIds.reserve(displays.size());
     for (const DisplayInfo& d : displays)
         onlineIds.push_back(d.id);
     const auto planned = PlanDisplayIdRebinds(savedIds, onlineIds, identity);
-    bool changed = false;
-    for (const auto& [oldId, newId] : planned) {
-        if (std::ranges::find(*s.displays, newId, &DisplaySetup::id) != s.displays->end())
-            continue;
-        bool applied = false;
-        for (DisplaySetup& entry : *s.displays) {
-            if (entry.id == oldId) {
-                entry.id = newId;
-                applied = true;
-            }
-        }
-        if (applied) {
-            changed = true;
-            if (outRebound)
-                outRebound->emplace_back(oldId, newId);
-        }
-    }
-    return changed;
+    ApplyDisplayIdRebinds(s, planned);
+    if (outRebound)
+        outRebound->insert(outRebound->end(), planned.begin(), planned.end());
+    return !planned.empty();
 }
 
 } // namespace atrium

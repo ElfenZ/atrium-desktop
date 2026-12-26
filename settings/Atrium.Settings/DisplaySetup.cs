@@ -25,6 +25,52 @@ internal sealed partial class BarSettings
 {
     internal List<DisplaySetup>? Displays { get; set; } // null: a core from before each display had its own
 
+    // Settings can open before the new core runs. Match ConvertDisplaySettings
+    // before an offline edit writes the first per-display array.
+    internal void MigrateDisplays(IReadOnlyList<DesktopDisplay> connected)
+    {
+        if (Displays != null || connected.Count == 0) return;
+        bool fixedBar = DockDisplayMode == "fixed" && DockDisplay.Length != 0;
+        var targets = new List<DesktopDisplay>(connected);
+        void Remember(string id)
+        {
+            if (id.Length != 0 && !targets.Any(d => d.Id == id)) targets.Add(new(id, "", "", false));
+        }
+        if (fixedBar) Remember(DockDisplay);
+        if (WidgetDisplayMode == "desktop" || StageDisplayMode == "desktop") Remember(DesktopDisplay);
+        Displays = [];
+        foreach (var d in targets)
+        {
+            bool bar = DockDisplayMode is "all" or "follow" || (fixedBar ? d.Id == DockDisplay : d.Primary);
+            bool desktop = DesktopDisplay.Length == 0 ? d.Primary : DesktopDisplay == d.Id;
+            bool stage = StageDisplayMode == "all" || desktop;
+            var own = new DisplaySetup(d.Id)
+            {
+                Taskbar = fixedBar || (!BarFollowsPointer && bar != d.Primary) ? bar : null,
+                MenuBar = MenuBar && bar != d.Primary ? bar : null,
+                Stage = stage != d.Primary ? stage : null,
+                StageRight = LegacyStageSide(d, connected),
+                Widgets = WidgetDisplayMode == "desktop" ? desktop : null,
+                Right = TaskbarRightPrimaryOnly && !d.Primary ? false : null,
+                Apps = TaskbarApps == "window" || (TaskbarApps == "primaryAndWindow" && !d.Primary) ? "window" : "",
+            };
+            if (own != new DisplaySetup(d.Id)) Displays.Add(own);
+        }
+    }
+
+    private bool? LegacyStageSide(DesktopDisplay display, IReadOnlyList<DesktopDisplay> connected)
+    {
+        if (StageDisplayMode != "all" || !StageOuterEdge || display.Height == 0) return null;
+        bool left = false, right = false;
+        foreach (var d in connected)
+        {
+            if (d.Top >= display.Top + display.Height || display.Top >= d.Top + d.Height) continue;
+            left |= d.Left < display.Left && d.Left + d.Width <= display.Left + 8;
+            right |= d.Left + d.Width > display.Left + display.Width && d.Left >= display.Left + display.Width - 8;
+        }
+        return left != right && left != StageOnRight ? left : null;
+    }
+
     // DisplayViewFor: everything on the primary display, widgets and the sidebar alone on any other.
     internal DisplayView ViewOf(DesktopDisplay? display)
     {

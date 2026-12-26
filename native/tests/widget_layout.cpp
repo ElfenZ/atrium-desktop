@@ -518,6 +518,7 @@ TEST(WidgetLayoutTest, Tier2HardwareIdRebindHandlesZeroSerialEdpAndRejectsAmbigu
     {
         Settings s;
         s.displays = std::vector<DisplaySetup>{{.id = edpOld, .widgets = false}};
+        s.desktopLyricsDisplay = edpOld;
         std::vector<std::pair<std::wstring, std::wstring>> rebound;
         ASSERT_TRUE(RebindDisplaySettings(s, {{nullptr, edpNew, {}, {}, true}}, &rebound, noEdid));
         ASSERT_EQ(rebound.size(), 1u);
@@ -527,6 +528,13 @@ TEST(WidgetLayoutTest, Tier2HardwareIdRebindHandlesZeroSerialEdpAndRejectsAmbigu
         ASSERT_EQ(s.displays->size(), 1u);
         EXPECT_EQ((*s.displays)[0].id, edpNew);
         EXPECT_EQ((*s.displays)[0].widgets, std::optional<bool>(false));
+        EXPECT_EQ(s.desktopLyricsDisplay, edpNew);
+
+        Settings lyricsOnly;
+        lyricsOnly.desktopLyricsDisplay = edpOld;
+        ASSERT_TRUE(RebindDisplaySettings(lyricsOnly, {{nullptr, edpNew, {}, {}, true}}, nullptr, noEdid));
+        EXPECT_EQ(lyricsOnly.desktopLyricsDisplay, edpNew);
+        EXPECT_FALSE(lyricsOnly.displays);
     }
 }
 
