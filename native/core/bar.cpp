@@ -1000,21 +1000,25 @@ bool Bar::ShowOwnWindowsToCapture(bool visible)
 void Bar::RenderThread()
 {
     winrt::init_apartment(winrt::apartment_type::multi_threaded);
-    int consecutiveRetries = 0;
-    while (WaitForSingleObject(quit_, 0) == WAIT_TIMEOUT) {
-        const ULONGLONG startedAt = GetTickCount64();
-        renderBeat_.store(0, std::memory_order_relaxed); // setting up (a device, a capture) is not watched; its passes are
-        SessionEnd end = SessionEnd::Retry;
+    const auto runSession = [this](int attempt) {
         try {
-            end = RenderSession();
+            return RenderSession();
         } catch (const std::bad_alloc&) {
             // C++/WinRT maps E_OUTOFMEMORY to bad_alloc. A failed resize can
             // leave textures partially rebuilt, so retry with a fresh session.
             Log(L"render: out of memory, rebuilding after backoff");
+            return SessionEnd::Retry;
         } catch (const winrt::hresult_error& e) {
-            const DWORD delayMs = static_cast<DWORD>(CapturePolicy::RenderRetryDelayMs(consecutiveRetries + 1));
+            const DWORD delayMs = static_cast<DWORD>(CapturePolicy::RenderRetryDelayMs(attempt));
             Log(L"render: 0x%08X %s; rebuilding in %lu ms", static_cast<unsigned>(e.code()), e.message().c_str(), delayMs);
+            return SessionEnd::Retry;
         }
+    };
+    int consecutiveRetries = 0;
+    while (WaitForSingleObject(quit_, 0) == WAIT_TIMEOUT) {
+        const ULONGLONG startedAt = GetTickCount64();
+        renderBeat_.store(0, std::memory_order_relaxed); // setting up (a device, a capture) is not watched; its passes are
+        const SessionEnd end = runSession(consecutiveRetries + 1);
         if (end == SessionEnd::Retry) {
             NotifyGenieDeviceLost();
             const ULONGLONG ranMs = GetTickCount64() - startedAt;
