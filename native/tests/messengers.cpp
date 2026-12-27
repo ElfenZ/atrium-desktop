@@ -1,4 +1,3 @@
-#include "app_runtime.h"
 #include "notice_actions.h"
 #include "shell/notice_coverage.h"
 #include "shell/badge_apps.h"
@@ -11,6 +10,7 @@
 #include "shell/tray_model.h"
 #include "shell/wechat_db.h"
 #include "shell/wechat_source.h"
+#include "taskbar_badges.h"
 #include "ui/notification_layout.h"
 
 #include <bcrypt.h>
@@ -1322,13 +1322,13 @@ TEST(MessengersTest, QqAndWeChatAumidBoundaries)
 
 TEST(MessengersTest, TaskbarBadgesKeepQqMusicAndWeChatDevToolsSeparate)
 {
-    AppState app;
-    app.displaySettings.barBadges = true;
-    app.messengerBadges.OnMessage(Messenger::QQ);
-    app.messengerBadges.OnMessage(Messenger::QQ);
-    app.messengerBadges.OnMessage(Messenger::QQ);
-    app.messengerBadges.OnMessage(Messenger::WeChat);
-    app.messengerBadges.OnMessage(Messenger::WeChat);
+    MessengerBadgeTracker messengerBadges;
+    const AppBadgeTracker appBadges;
+    messengerBadges.OnMessage(Messenger::QQ);
+    messengerBadges.OnMessage(Messenger::QQ);
+    messengerBadges.OnMessage(Messenger::QQ);
+    messengerBadges.OnMessage(Messenger::WeChat);
+    messengerBadges.OnMessage(Messenger::WeChat);
 
     const std::vector<TaskItem> tasks{
         {.key = L"tencent.qqmusic", .name = L"QQ Music", .pinned = true, .pid = 101},
@@ -1336,14 +1336,15 @@ TEST(MessengersTest, TaskbarBadgesKeepQqMusicAndWeChatDevToolsSeparate)
         {.key = L"tencent.qq_abc!app#pid:201", .name = L"Chat"},
         {.key = L"com.tencent.xinwechat_abc!app#pid:202", .name = L"Messages"},
     };
-    app.noticeBadges.Add(tasks[0].key);
-    app.noticeBadges.Add(tasks[1].key);
+    notice_badges::NoticeBadgeCounts noticeBadges;
+    noticeBadges.Add(tasks[0].key);
+    noticeBadges.Add(tasks[1].key);
     const auto pinFor = [&](const std::wstring& key) {
         return key == tasks[0].key ? PinnedApp{.path = LR"(C:\Apps\QQMusic.exe)", .aumid = L"Tencent.QQMusic"} : PinnedApp{};
     };
     std::map<std::wstring, std::vector<DWORD>> readers;
 
-    const auto badged = BadgedTasks(app, tasks, readers, pinFor);
+    const auto badged = ProjectTaskbarBadges(tasks, true, {messengerBadges, appBadges, noticeBadges}, {}, pinFor, readers);
     ASSERT_EQ(badged.size(), tasks.size());
     EXPECT_EQ(badged[0].badge, 1) << "QQ Music shows only its own generic badge";
     EXPECT_EQ(badged[1].badge, 1) << "WeChat DevTools shows only its own generic badge";
@@ -1353,11 +1354,12 @@ TEST(MessengersTest, TaskbarBadgesKeepQqMusicAndWeChatDevToolsSeparate)
 
 TEST(MessengersTest, TaskbarBadgesPreferPinProgramThenPinAumid)
 {
-    AppState app;
-    app.displaySettings.barBadges = true;
-    app.messengerBadges.OnMessage(Messenger::QQ, 101);
-    app.messengerBadges.OnMessage(Messenger::WeChat, 102);
-    app.messengerBadges.OnMessage(Messenger::WeChat, 102);
+    MessengerBadgeTracker messengerBadges;
+    const AppBadgeTracker appBadges;
+    const notice_badges::NoticeBadgeCounts noticeBadges;
+    messengerBadges.OnMessage(Messenger::QQ, 101);
+    messengerBadges.OnMessage(Messenger::WeChat, 102);
+    messengerBadges.OnMessage(Messenger::WeChat, 102);
     const std::vector<TaskItem> tasks{
         {.key = L"tencent.wechat", .pinned = true, .pid = 101},
         {.key = L"tencent.qq", .pinned = true, .pid = 102},
@@ -1369,7 +1371,7 @@ TEST(MessengersTest, TaskbarBadgesPreferPinProgramThenPinAumid)
     };
     std::map<std::wstring, std::vector<DWORD>> readers;
 
-    const auto badged = BadgedTasks(app, tasks, readers, pinFor);
+    const auto badged = ProjectTaskbarBadges(tasks, true, {messengerBadges, appBadges, noticeBadges}, {}, pinFor, readers);
     ASSERT_EQ(badged.size(), tasks.size());
     EXPECT_EQ(badged[0].badge, 1) << "a recognized pin program wins over the pin AUMID";
     EXPECT_EQ(badged[1].badge, 2) << "an unrecognized pin program falls back to the pin AUMID, not the task key";

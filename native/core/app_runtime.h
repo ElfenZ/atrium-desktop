@@ -269,9 +269,6 @@ std::vector<TaskItem> BarItems(const std::vector<TaskItem>* allTasks = nullptr);
 // `items` with the unread numbers and attention a taskbar shows; `readers` gets, per key, the WeChat
 // readers that put a positive count in it.
 std::vector<TaskItem> BadgedTasks(const std::vector<TaskItem>& items, std::map<std::wstring, std::vector<DWORD>>& readers);
-// Project a supplied snapshot and pin lookup without requiring the live TaskModel.
-std::vector<TaskItem> BadgedTasks(const AppState& app, const std::vector<TaskItem>& items, std::map<std::wstring, std::vector<DWORD>>& readers,
-                                  const std::function<PinnedApp(const std::wstring&)>& pinFor);
 // The number a resident or second tray slot shows for `icon` (without its tasks').
 int TrayIconBadge(const TrayIcon& icon, std::vector<DWORD>* readers = nullptr);
 
