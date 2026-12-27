@@ -194,6 +194,7 @@ public sealed partial class MainWindow
         InspectorScroll.ChangeView(null, 0, null, true);
         if (index != MaterialPage && HeroShown(index)) UpdateHero();
         if (index == 0) UpdateCustomSwatch();
+        if (SecondTrayPreviewShown) DrawSecondTrayPreview();
         AnimateIn(_mains[index]);
         if (_sides[index] is { } shown) AnimateIn(shown);
     }

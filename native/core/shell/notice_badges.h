@@ -15,7 +15,9 @@
 #include <string>
 #include <string_view>
 
-namespace atrium { struct TrayIcon; }
+namespace atrium {
+struct TrayIcon;
+}
 
 namespace atrium::notice_badges {
 
@@ -106,8 +108,8 @@ public:
         const bool taskCountShown = !task.empty() && showsCountedNotices(task);
         for (const auto& [credit, entry] : credits_) {
             const bool taskCovered = taskCountShown && entry.exactTask && task == entry.keys[0];
-            const bool trayCovered = !entry.keys[1].empty() && !trayRegistration.empty() && trayRegistration == entry.trayRegistration &&
-                                     showsCountedNotices(entry.keys[1]);
+            const bool trayCovered =
+                !entry.keys[1].empty() && !trayRegistration.empty() && trayRegistration == entry.trayRegistration && showsCountedNotices(entry.keys[1]);
             if (taskCovered || trayCovered)
                 out.insert(credit);
         }

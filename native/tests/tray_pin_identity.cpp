@@ -4,7 +4,7 @@
 #include "shell/taskbar_icon_fit.h"
 #include "settings.h"
 #include "shell/tray_model.h"
-#include "tray_pin_identity.h"
+#include "shell/tray_pin_identity.h"
 #include "tray_zones.h"
 #include "ui/display_setup.h"
 #include "ui/tray_tooltip.h"
@@ -358,9 +358,8 @@ TEST(TrayPinIdentity, ReorderingHiddenPreservesOfflineSlotsAndRevalidatesTheDrag
     const std::wstring first = L"{aaaaaaaa-0000-0000-0000-000000000001}";
     const std::wstring second = L"{bbbbbbbb-0000-0000-0000-000000000002}";
     const auto window = reinterpret_cast<HWND>(uintptr_t{100});
-    const std::vector<TrayIcon> icons{
-        {.hostKey = L"guid:" + first, .pid = 42, .hostedRegistration = {42, window, 7}},
-        {.hostKey = L"guid:" + second, .pid = 43, .hostedRegistration = {43, window, 8}}};
+    const std::vector<TrayIcon> icons{{.hostKey = L"guid:" + first, .pid = 42, .hostedRegistration = {42, window, 7}},
+                                      {.hostKey = L"guid:" + second, .pid = 43, .hostedRegistration = {43, window, 8}}};
     Settings settings;
     settings.trayHiddenOrder = {offline};
     auto stale = icons[1];
@@ -388,8 +387,7 @@ TEST(TrayPinIdentity, AUniqueSavedPackageAliasCanMoveWithoutAnExecutableOrGuid)
 {
     const PinnedApp saved{.name = L"Packaged App", .aumid = L"example_publisher!App"};
     const auto window = reinterpret_cast<HWND>(uintptr_t{100});
-    const std::vector<TrayIcon> icons{
-        {.hostKey = L"hwnd:100:1", .pid = 42, .packageFamily = L"example_publisher", .hostedRegistration = {42, window, 1}}};
+    const std::vector<TrayIcon> icons{{.hostKey = L"hwnd:100:1", .pid = 42, .packageFamily = L"example_publisher", .hostedRegistration = {42, window, 1}}};
     Settings settings;
     settings.trayPins = {saved};
     ASSERT_TRUE(tray::MoveIcon(settings, icons, icons[0], tray::Zone::Second, nullptr, 99));
@@ -425,11 +423,10 @@ TEST(TrayPinIdentity, SecondTrayMatchesPinnedAndRunningTasksWithoutConsumingOthe
     const std::wstring exe = L"C:\\Apps\\Weixin.exe";
     const std::vector<TrayIcon> icons{{.exe = exe, .pid = 42}, {.exe = exe, .pid = 43}};
     const TrayIcon* second[] = {&icons[0]};
-    const std::vector<TaskItem> tasks{
-        {.key = exe, .pinned = true, .windows = {window}, .active = true, .badge = 2, .pid = 42, .running = true},
-        {.key = WindowItemKey(exe + L"#pid:43", window), .windows = {window}, .pid = 43},
-        {.key = exe, .pinned = true},
-        {.key = exe + L"#pid:42", .windows = {window}, .badge = 2, .pid = 42}};
+    const std::vector<TaskItem> tasks{{.key = exe, .pinned = true, .windows = {window}, .active = true, .badge = 2, .pid = 42, .running = true},
+                                      {.key = WindowItemKey(exe + L"#pid:43", window), .windows = {window}, .pid = 43},
+                                      {.key = exe, .pinned = true},
+                                      {.key = exe + L"#pid:42", .windows = {window}, .badge = 2, .pid = 42}};
     EXPECT_EQ(FindSecondTrayTask(tasks[0], second, tasks, icons), 0);
     EXPECT_EQ(FindSecondTrayTask(tasks[1], second, tasks, icons), -1);
     EXPECT_EQ(FindSecondTrayTask(tasks[2], second, {}, icons), -1);
@@ -456,11 +453,10 @@ TEST(TrayPinIdentity, SecondTrayMatchesPinnedAndRunningTasksWithoutConsumingOthe
 TEST(TrayPinIdentity, SecondTrayMatchesUnboundVersionedPinsOnlyWithUnambiguousLauncherEvidence)
 {
     const TaskItem pin{.key = L"com.squirrel.discord.discord", .pinned = true, .pinLauncherExe = L"C:\\Apps\\Discord\\app-1.0.1\\Discord.exe"};
-    const std::vector<TrayIcon> icons{
-        {.exe = L"C:\\Apps\\Discord\\app-1.0.2\\Discord.exe", .pid = 42},
-        {.exe = L"D:\\Apps\\Discord\\app-1.0.2\\Discord.exe", .pid = 43},
-        {.exe = L"C:\\Apps\\Discord\\app-1.0.2\\helper.exe", .pid = 44},
-        {.exe = L"C:\\Apps\\Discord\\app-1.0.3\\Discord.exe", .pid = 45}};
+    const std::vector<TrayIcon> icons{{.exe = L"C:\\Apps\\Discord\\app-1.0.2\\Discord.exe", .pid = 42},
+                                      {.exe = L"D:\\Apps\\Discord\\app-1.0.2\\Discord.exe", .pid = 43},
+                                      {.exe = L"C:\\Apps\\Discord\\app-1.0.2\\helper.exe", .pid = 44},
+                                      {.exe = L"C:\\Apps\\Discord\\app-1.0.3\\Discord.exe", .pid = 45}};
     const TrayIcon* held[] = {&icons[0]};
     EXPECT_EQ(FindSecondTrayTask(pin, held, {}, std::span(icons).first(3)), 0);
     EXPECT_EQ(FindSecondTrayTask(pin, held, {}, icons), -1); // second registration outside the component

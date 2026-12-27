@@ -123,7 +123,6 @@ void Recovery()
     current = kQuietProfile;
     RestoreNotificationChrome(record, ops);
     Check(record.Empty() && writes == 3 && requested == kQuietProfileOff, "even malformed legacy records cannot apply AlarmsOnly");
-
 }
 
 void LegacyRecoveryPersistence()
@@ -152,11 +151,24 @@ void LegacyRecoveryPersistence()
     int quietReads = 0, quietWrites = 0, autoPlayWrites = 0;
     const UndoLeftoverOps guard{
         .showTaskbars = [] {},
-        .notifications = {
-            .quietProfile = [&] { ++quietReads; return current; },
-            .restoreQuietProfile = [&](const wchar_t*) { ++quietWrites; return servicesAvailable; },
-            .restoreAutoPlayBanner = [&] { ++autoPlayWrites; return servicesAvailable; },
-        },
+        .notifications =
+            {
+                .quietProfile =
+                    [&] {
+                        ++quietReads;
+                        return current;
+                    },
+                .restoreQuietProfile =
+                    [&](const wchar_t*) {
+                        ++quietWrites;
+                        return servicesAvailable;
+                    },
+                .restoreAutoPlayBanner =
+                    [&] {
+                        ++autoPlayWrites;
+                        return servicesAvailable;
+                    },
+            },
         .saveRecord = [&](const ChromeRecord& updated) { return SaveChromeRecord(path, updated); },
     };
     Check(ApplyUndoLeftover(path, guard) && read(original) && quietWrites == 1 && autoPlayWrites == 1,
@@ -168,8 +180,8 @@ void LegacyRecoveryPersistence()
         winrt::handle lock{CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr)};
         Check(lock.get() != INVALID_HANDLE_VALUE, "lock the synthetic recovery file against replacement");
         ChromeRecord pending;
-        Check(ApplyUndoLeftover(path, guard, &pending) && pending.quiet && pending.quietRestore == original.quietRestore &&
-                  current == kQuietProfileOff && quietWrites == 1 && read(original),
+        Check(ApplyUndoLeftover(path, guard, &pending) && pending.quiet && pending.quietRestore == original.quietRestore && current == kQuietProfileOff &&
+                  quietWrites == 1 && read(original),
               "a guard retry respects a user-owned profile and retains the disk record if cleanup fails");
     }
     Check(ApplyUndoLeftover(path, guard) && quietReads == 3 && quietWrites == 1 && autoPlayWrites == 3,

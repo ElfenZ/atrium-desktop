@@ -9,7 +9,7 @@
 
 #include "bar_edge.h"
 #include "notice.h"
-#include "notice_coverage.h"
+#include "shell/notice_coverage.h"
 #include "shell/messengers.h"
 #include "ui/notification_layout.h"
 #include "ui/kit.h"

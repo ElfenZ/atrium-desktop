@@ -61,6 +61,8 @@ TEST(SystemSearchTest, PagesAndClassicTasks)
     EXPECT_EQ(CatalogLaunchRequest(*sound).parameters, L"/name Microsoft.Sound /page 2") << "a canonical control-panel name and tab";
 }
 
+TEST(SystemSearchTest, FocusAssistIsNotALaunchablePage) { EXPECT_TRUE(SettingsPageUri(L"SettingsPageFocus").empty()); }
+
 TEST(SystemSearchTest, WindowsListsAreSearchedWhole)
 {
     CatalogApp panel{L"Sound", L"::{26EE0668-A00A-44D7-9371-BEB064C98683}\\0\\::{F2DDFC82-8F12-4CDD-B7DC-D4FE1425AA4D}"};

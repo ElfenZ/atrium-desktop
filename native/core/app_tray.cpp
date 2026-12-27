@@ -8,7 +8,7 @@
 #include "bar_tray_tasks.h"
 #include "localization.h"
 #include "log.h"
-#include "notice_coverage.h"
+#include "shell/notice_coverage.h"
 #include "settings_server.h"
 #include "shell/displays.h"
 #include "shell/notice_badges.h"

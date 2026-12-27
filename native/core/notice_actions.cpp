@@ -3,7 +3,7 @@
 #include "desktop_helpers.h"
 #include "localization.h"
 #include "log.h"
-#include "notice_coverage.h"
+#include "shell/notice_coverage.h"
 #include "shell/icon_pack.h"
 #include "shell/notice_badges.h"
 #include "shell/shell_icon.h"
@@ -351,8 +351,8 @@ bool RunNoticeAction(const NoticeActionEnv& env, const Notice& n)
                                          allowPidFallback           ? FindAppTarget(env.tasks, foldedAumid, messenger, targetTitle, n.pid, true) :
                                                                       exactTarget;
     const bool systemNotice = IsSystemNotice(n.source, n.appId.empty() ? aumid : n.appId);
-    switch (ChooseNoticeAppRoute({titleHwnd != nullptr, wechatNotice, trayIcon.has_value(),
-                                  trayIcon && trayIcon->flashing, !appTaskKey.empty(), aumid.find(L'!') != std::wstring::npos, systemNotice},
+    switch (ChooseNoticeAppRoute({titleHwnd != nullptr, wechatNotice, trayIcon.has_value(), trayIcon && trayIcon->flashing, !appTaskKey.empty(),
+                                  aumid.find(L'!') != std::wstring::npos, systemNotice},
                                  foldedAumid)) {
     case NoticeAppRoute::OpenStartupApps:
         if (LaunchNoticeUri(L"ms-settings:startupapps"))
@@ -478,13 +478,13 @@ std::wstring notice_badges::TrayBadgeKey(const TrayIcon& icon)
         return {};
     if (!icon.hostKey.empty() && icon.hostedRegistration.Valid()) {
         const auto& reg = icon.hostedRegistration;
-        return L"tray-icon:host:" + std::to_wstring(reg.pid) + L":" + std::to_wstring(reinterpret_cast<uintptr_t>(reg.hwnd)) + L":" +
-               std::to_wstring(reg.uid) + L":" + icon.hostKey;
+        return L"tray-icon:host:" + std::to_wstring(reg.pid) + L":" + std::to_wstring(reinterpret_cast<uintptr_t>(reg.hwnd)) + L":" + std::to_wstring(reg.uid) +
+               L":" + icon.hostKey;
     }
     if (!icon.hostKey.empty() || !icon.shell.Valid() || icon.recordId.empty())
         return {};
-    return L"tray-icon:record:" + std::to_wstring(icon.shell.pid) + L":" + std::to_wstring(icon.shell.started) + L":" + std::to_wstring(icon.shell.window) + L":" +
-           icon.recordId;
+    return L"tray-icon:record:" + std::to_wstring(icon.shell.pid) + L":" + std::to_wstring(icon.shell.started) + L":" + std::to_wstring(icon.shell.window) +
+           L":" + icon.recordId;
 }
 
 int notice_badges::TrayBadgeCount(const NoticeBadgeCounts& counts, const TrayIcon& icon)
@@ -533,14 +533,14 @@ std::wstring MatchNoticeExactBadgeTask(const std::vector<TaskItem>& snapshot, co
     for (const auto& item : snapshot) {
         const auto key = BaseTaskKey(AppKeyOf(item.key));
         const bool byPid = n.pid && (item.pid == n.pid || TaskKeyPid(item.key) == n.pid || std::ranges::any_of(item.windows, [&](HWND window) {
-            DWORD owner = 0;
-            return GetWindowThreadProcessId(window, &owner) && owner == n.pid;
-        }));
+                                         DWORD owner = 0;
+                                         return GetWindowThreadProcessId(window, &owner) && owner == n.pid;
+                                     }));
         if (n.pid && !byPid)
             continue;
         const auto pin = model.PinFor(item.key);
         const bool byAppId = !appId.empty() && (appId == FoldCase(std::wstring(key)) || appId == FoldCase(pin.aumid) || appId == FoldCase(pin.path) ||
-                                               appId == FoldCase(model.FileLocation(item.key)));
+                                                appId == FoldCase(model.FileLocation(item.key)));
         if (byPid || byAppId)
             match.Add(item.key);
     }

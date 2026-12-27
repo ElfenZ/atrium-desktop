@@ -467,6 +467,9 @@ nint addFrom = WidgetTarget.FromArgs(["--page", "widgets", "--add-from", "ff010a
 nint editWidget = WidgetTarget.FromArgs(["--widget", "ff010abc"]);
 Require(addFrom < 0 && editWidget > 0 && WidgetTarget.Id(addFrom) == "ff010abc" && WidgetTarget.Id(editWidget) == "ff010abc",
     "Both widget menu actions must survive forwarding to a running settings window.");
+nint widgetDisplay = WidgetTarget.FromArgs(["--page", "widgets", "--widget-display", "12"]);
+Require(WidgetTarget.DisplayNumber(widgetDisplay) == 12 && WidgetTarget.DisplayNumber(editWidget) == 0,
+    "Opening the widget gallery on a display must not be mistaken for a widget ID.");
 var options = new WidgetOptions { Lunar = false, Place = new("manual", "CN", "", "Shanghai", "31,121", "China Standard Time") };
 var calendarOptions = WidgetOptions.Read(options.ToJson());
 Require(!calendarOptions.Lunar && calendarOptions.Place == options.Place && WidgetOptions.Read([]).Lunar,
@@ -715,7 +718,10 @@ foreach (var (k, node) in schemaKeys)
         "language" => "en",
         "stringArray" => new JsonArray("a.exe"),
         "displays" => JsonNode.Parse("""[{"id":"external","taskbar":true,"barEdge":"left","widgetsOnRight":true}]"""),
-        "pins" or "trayPins" => new JsonArray(new JsonObject { ["name"] = "App", ["path"] = @"C:\app.exe", ["args"] = "--x", ["aumid"] = "", ["multipleWindows"] = true }),
+        "pins" or "trayPins" => new JsonArray(new JsonObject
+        {
+            ["name"] = "App", ["path"] = @"C:\app.exe", ["args"] = "--x", ["aumid"] = "", ["multipleWindows"] = true,
+        }),
         "material" => JsonNode.Parse("""
             {"preset":"frosted","transparency":0.8,"blur":1,"refraction":6,"edge":10,"dispersion":0.04,"highlight":0.45,"shadow":0.3,"tint":"#F5F5FA"}
             """),
@@ -981,7 +987,12 @@ Require(App.PageFromArgs(["--page", "monitor"]) == App.MonitorCapsuleLink &&
     App.PageFromArgs(["--page", "widgets"]) == 4 && App.PageFromArgs(["--page", "sidebar"]) == 20 &&
     App.PageFromArgs(["--page", "icons"]) == 21,
     "The monitor link must select the monitor capsule inspector on the Widgets page.");
-var mainXaml = System.Xml.Linq.XDocument.Load(Path.Combine(repoRoot!, "settings", "Atrium.Settings", "MainWindow.xaml"));
+var mainXaml = System.Xml.Linq.XDocument.Load(Path.Combine(settingsUiDir, "MainWindow.xaml"));
+var systemXaml = System.Xml.Linq.XDocument.Load(Path.Combine(settingsUiDir, "SystemPage.xaml"));
+Require(!mainXaml.Descendants().Concat(systemXaml.Descendants()).SelectMany(node => node.Attributes()).Any(attribute =>
+        attribute.Value.Contains("HideBanners", StringComparison.OrdinalIgnoreCase) ||
+        attribute.Value.Equals("Hide system banners", StringComparison.OrdinalIgnoreCase)),
+    "The legacy hideBanners field must not appear as a control on Notifications or System.");
 var materialTabs = mainXaml.Descendants().Where(item => item.Name.LocalName == "RadioButton" &&
     (string?)item.Attribute("GroupName") == "materialtarget").Select(item => (string?)item.Attribute("Tag"));
 Require(materialTabs.SequenceEqual(["Global", "Taskbar", "Start", "Launchpad", "Spotlight", "Widgets", "SecondTray"]) &&

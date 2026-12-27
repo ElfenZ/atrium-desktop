@@ -3,7 +3,7 @@
 
 #include "settings.h"
 #include "shell/tray_model.h"
-#include "tray_pin_identity.h"
+#include "shell/tray_pin_identity.h"
 
 #include <array>
 

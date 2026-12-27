@@ -46,8 +46,8 @@ bool SameShownItems(const std::vector<SecondTrayItem>& a, const std::vector<Seco
 
 bool SameShape(const SecondTrayLayout& a, const SecondTrayLayout& b)
 {
-    return a.size.width == b.size.width && a.size.height == b.size.height && a.icon == b.icon && a.spacing == b.spacing &&
-           a.cells.size() == b.cells.size() && a.beside == b.beside;
+    return a.size.width == b.size.width && a.size.height == b.size.height && a.icon == b.icon && a.spacing == b.spacing && a.cells.size() == b.cells.size() &&
+           a.beside == b.beside;
 }
 
 } // namespace

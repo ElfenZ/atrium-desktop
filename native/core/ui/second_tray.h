@@ -4,11 +4,10 @@
 // Also the insertion mark every tray drop target shares.
 #pragma once
 
-#include "notice_coverage.h"
 #include "settings.h"
 #include "shell/displays.h"
 #include "shell/tray_model.h"
-#include "tray_pin_identity.h"
+#include "shell/tray_pin_identity.h"
 #include "ui/kit.h"
 #include "ui/surface.h"
 

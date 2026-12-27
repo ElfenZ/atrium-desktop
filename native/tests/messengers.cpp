@@ -1,5 +1,5 @@
 #include "notice_actions.h"
-#include "notice_coverage.h"
+#include "shell/notice_coverage.h"
 #include "shell/badge_apps.h"
 #include "shell/messengers.h"
 #include "shell/notice_badges.h"
@@ -1432,6 +1432,8 @@ TEST(MessengersTest, NoticeTaskItemAvoidsQqMusicAndRanksMatches)
     matched = FindNoticeTaskItem(fallbackWithWindow, {}, {}, L"other.aumid", L"demo", Messenger::None);
     ASSERT_NE(matched, nullptr);
     EXPECT_EQ(matched->key, L"demo.second");
+}
+
 TEST(MessengersTest, GenericNoticeTaskMatchesWindowAppIdBeforeUniqueExeWords)
 {
     TaskModel tasks(nullptr, [] {});

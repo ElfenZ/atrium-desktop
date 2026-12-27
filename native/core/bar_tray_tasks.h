@@ -57,7 +57,7 @@ inline int FindTrayTaskPin(const TaskItem& task, std::span<const std::shared_ptr
 // The second tray also represents pinned launchers. Match the icon only after the
 // second tray has accepted it, and never debounce its exclusive ownership.
 inline int FindSecondTrayTask(const TaskItem& task, std::span<const TrayIcon* const> second, std::span<const TaskItem> tasks,
-                             std::span<const TrayIcon> allTray = {})
+                              std::span<const TrayIcon> allTray = {})
 {
     if ((!task.pinned && task.windows.empty()) || task.key.empty())
         return -1;

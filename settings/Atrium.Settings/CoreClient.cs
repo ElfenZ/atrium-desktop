@@ -39,7 +39,8 @@ internal sealed record PickedApp(string Name, string Path, string Args, string A
 
 internal sealed record TrayApp(PinnedApp Pin, string Label, IReadOnlyList<PinnedApp> MatchingPins, string Zone = "hidden", int ZoneIndex = -1)
 {
-    internal bool Matches(PinnedApp pin) => PinnedApp.SameStoredTrayIdentity(pin, Pin) || MatchingPins.Any(match => PinnedApp.SameStoredTrayIdentity(pin, match));
+    internal bool Matches(PinnedApp pin) => PinnedApp.SameStoredTrayIdentity(pin, Pin) ||
+        MatchingPins.Any(match => PinnedApp.SameStoredTrayIdentity(pin, match));
 }
 
 // Client of the Atrium.Core settings pipe (docs/SETTINGS-PROTOCOL.md). When the

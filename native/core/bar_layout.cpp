@@ -10,7 +10,7 @@
 #include "shell/shell_taskbar.h"
 #include "shell/taskbar_icon_fit.h"
 #include "shell/tray_model.h"
-#include "tray_pin_identity.h"
+#include "shell/tray_pin_identity.h"
 
 #include <shellscalingapi.h>
 

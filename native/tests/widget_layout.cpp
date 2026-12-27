@@ -416,7 +416,6 @@ TEST(WidgetMultiDisplayTest, RemovedAllDisplayIsNotReSeededAndUnpluggedWidgetsSu
     EXPECT_EQ(reloaded.widgets.size(), 2u);
 }
 
-
 TEST(WidgetMultiDisplayTest, CrossDisplayDragUsesOnlyActiveDisplaysAndChecksFreeSpace)
 {
     const auto left = MakeWidgetDisplay(L"disp-left", -1000, 0, 1000, 800, true, -1, 1.f);
@@ -567,9 +566,9 @@ TEST(WidgetLayoutTest, Tier2HardwareIdRebindHandlesZeroSerialEdpAndRejectsAmbigu
 TEST(WidgetLayoutTest, PhotoPathPersistsAcrossJsonRoundTripAndCopy)
 {
     WidgetLayoutData data;
-    ASSERT_TRUE(ParseWidgetLayoutJson(
-        LR"({"widgets":[{"id":"aa11bb22","kind":"photos","size":"medium","x":43.5,"y":80.25,"folder":"D:\\Photos","photo":"D:\\Photos\\01.jpg","photoMinutes":0}]})",
-        L"main", data));
+    ASSERT_TRUE(ParseWidgetLayoutJson(LR"({"widgets":[{"id":"aa11bb22","kind":"photos","size":"medium","x":43.5,"y":80.25,
+            "folder":"D:\\Photos","photo":"D:\\Photos\\01.jpg","photoMinutes":0}]})",
+                                      L"main", data));
     ASSERT_EQ(data.widgets.size(), 1u);
     EXPECT_EQ(data.widgets[0].content.folder, L"D:\\Photos");
     EXPECT_EQ(data.widgets[0].content.photo, L"D:\\Photos\\01.jpg");
@@ -598,7 +597,6 @@ TEST(WidgetLayoutTest, PhotoPathPersistsAcrossJsonRoundTripAndCopy)
     EXPECT_EQ(copy.offset->y, 80.25);
 }
 
-
 TEST(WidgetMultiDisplayTest, NarrowDockBlocksOnlyItsRectangleAndWideningDoesNotMoveSavedOffsets)
 {
     auto display = MakeWidgetDisplay(L"main", 0, 0, 940, 568, true);
@@ -624,7 +622,6 @@ TEST(WidgetMultiDisplayTest, NarrowDockBlocksOnlyItsRectangleAndWideningDoesNotM
     EXPECT_TRUE(EqualRect(&*fitted[0], &wanted[0]));
     EXPECT_TRUE(EqualRect(&*fitted[2], &wanted[2]));
 }
-
 
 TEST(WidgetMultiDisplayTest, MenuAndSideDocksAvoidOnlyTheDisplayTheyOccupy)
 {
@@ -666,7 +663,6 @@ TEST(WidgetMultiDisplayTest, SeedsLegacyGridAgainstDockOnTheConfiguredSide)
     EXPECT_FALSE(WidgetCellAvoidsBars(other, 0, 0, WidgetSize::Small));
 }
 
-
 TEST(WidgetMultiDisplayTest, CapsuleFootprintIncludesClearanceForTheWholeWidget)
 {
     auto display = MakeWidgetDisplay(L"main", 0, 0, 940, 568, true);
@@ -681,14 +677,11 @@ TEST(WidgetMultiDisplayTest, CapsuleFootprintIncludesClearanceForTheWholeWidget)
     EXPECT_FALSE(WidgetRectsOverlap(*fitted[0], obstacles[0]));
 }
 
-
 TEST(WidgetMultiDisplayTest, RefitKeepsValidSavedOffsetsAndRestoresFullFootprints)
 {
     auto screen = MakeWidgetDisplay(L"main", 0, 0, 940, 568, true);
-    const RECT wanted[]{WidgetPositionRect(screen, {24, 24}, WidgetSize::Large, false),
-                        WidgetPositionRect(screen, {24, 24}, WidgetSize::Medium, false),
-                        WidgetPositionRect(screen, {205, 205}, WidgetSize::Small, false),
-                        WidgetPositionRect(screen, {740, 205}, WidgetSize::Small, false)};
+    const RECT wanted[]{WidgetPositionRect(screen, {24, 24}, WidgetSize::Large, false), WidgetPositionRect(screen, {24, 24}, WidgetSize::Medium, false),
+                        WidgetPositionRect(screen, {205, 205}, WidgetSize::Small, false), WidgetPositionRect(screen, {740, 205}, WidgetSize::Small, false)};
     const auto refit = [&] {
         auto fitted = FitWidgetRects(screen.work, wanted, WidgetBarObstacles(screen));
         for (size_t i = 0; i < fitted.size(); ++i)
@@ -752,7 +745,6 @@ TEST(WidgetPlacementTest, FreeCapsuleMigratesAndRoundTripsAlongsideLegacyGrid)
     EXPECT_EQ(loaded.capsule->anchor.y, 53);
     EXPECT_FALSE(loaded.capsule->alwaysOnTop);
 }
-
 
 TEST(WidgetPlacementTest, EarlierOwnerKeepsSavedRectAndReleasesItOnMoveOrShrink)
 {

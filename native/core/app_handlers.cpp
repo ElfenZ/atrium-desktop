@@ -10,7 +10,7 @@
 #include "localization.h"
 #include "log.h"
 #include "notice_actions.h"
-#include "notice_coverage.h"
+#include "shell/notice_coverage.h"
 #include "posted.h"
 #include "settings_server.h"
 #include "shell/displays.h"
@@ -502,7 +502,8 @@ void RecordNoticeAppBadge(Notice& n, bool kiki)
     if (foreground)
         GetWindowThreadProcessId(foreground, &foregroundPid);
     const DWORD trayPid = exactTray ? exactTray->OwnerPid() : 0;
-    const bool trayInFront = trayPid ? trayPid == foregroundPid : (tray.icon && notice_badges::TrayKey(tray.icon->exe) == notice_badges::TrayKey(ProgramOf(foreground)));
+    const bool trayInFront =
+        trayPid ? trayPid == foregroundPid : (tray.icon && notice_badges::TrayKey(tray.icon->exe) == notice_badges::TrayKey(ProgramOf(foreground)));
     const bool inFront = trayInFront || std::ranges::any_of(snapshot, [&](const TaskItem& t) { return t.key == key && t.active; });
     const auto credit = g_app.noticeBadges.Credit(key, trayKey, inFront, tray.ambiguous && exactTask.empty(), !exactTask.empty(), trayRegistration);
     if (credit)

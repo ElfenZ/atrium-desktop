@@ -59,7 +59,6 @@ constexpr SettingsPage kSettingsPages[] = {
     {L"SettingsPageEaseOfAccessVisualEffects", L"ms-settings:easeofaccess-visualeffects", L""},
     {L"SettingsPageFindMyDevice", L"ms-settings:findmydevice", L""},
     {L"SettingsPageFlights", L"ms-settings:windowsinsider", L""},
-    {L"SettingsPageFocus", L"ms-settings:quiethours", L""},
     {L"SettingsPageFonts", L"ms-settings:fonts", L"Fonts 字体"},
     {L"SettingsPageGameBar", L"ms-settings:gaming-gamebar", L""},
     {L"SettingsPageGameDVR", L"ms-settings:gaming-gamedvr", L""},
