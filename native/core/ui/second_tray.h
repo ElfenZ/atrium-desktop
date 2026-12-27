@@ -109,8 +109,10 @@ inline D2D1_RECT_F SecondTrayBadgeRect(const SecondTrayLayout& layout, size_t i,
             x = icon.right - width / 2;
         } else { // every number of a row steps in alike, so neighbours keep their distance
             const float pitch = cell.right - cell.left;
-            const float shift = std::min({side / 2, pitch / 2 + kSecondTrayPadAlong - width / 2 - 1, pitch - side / 2 - width / 2});
-            x = (icon.left + icon.right - width) / 2 + shift;
+            const float shift = std::min(side / 2, pitch / 2 + kSecondTrayPadAlong - width / 2 - 1);
+            const float nextLeft = i + 1 < layout.icons.size() ? layout.icons[i + 1].left : icon.left + pitch;
+            // Leave a DIP at the actual edge: layout and paint can round a shared edge differently.
+            x = std::min((icon.left + icon.right - width) / 2 + shift, nextLeft - width - 1);
         }
     }
     x = std::clamp(x, 1.f, std::max(1.f, layout.size.width - width - 1));

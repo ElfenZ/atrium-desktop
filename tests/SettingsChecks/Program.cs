@@ -720,7 +720,11 @@ foreach (var (k, node) in schemaKeys)
         "displays" => JsonNode.Parse("""[{"id":"external","taskbar":true,"barEdge":"left","widgetsOnRight":true}]"""),
         "pins" or "trayPins" => new JsonArray(new JsonObject
         {
-            ["name"] = "App", ["path"] = @"C:\app.exe", ["args"] = "--x", ["aumid"] = "", ["multipleWindows"] = true,
+            ["name"] = "App",
+            ["path"] = @"C:\app.exe",
+            ["args"] = "--x",
+            ["aumid"] = "",
+            ["multipleWindows"] = true,
         }),
         "material" => JsonNode.Parse("""
             {"preset":"frosted","transparency":0.8,"blur":1,"refraction":6,"edge":10,"dispersion":0.04,"highlight":0.45,"shadow":0.3,"tint":"#F5F5FA"}

@@ -419,17 +419,19 @@ TEST(WidgetMultiDisplayTest, RemovedAllDisplayIsNotReSeededAndUnpluggedWidgetsSu
 TEST(WidgetMultiDisplayTest, CrossDisplayDragUsesOnlyActiveDisplaysAndChecksFreeSpace)
 {
     const auto left = MakeWidgetDisplay(L"disp-left", -1000, 0, 1000, 800, true, -1, 1.f);
-    const auto right = MakeWidgetDisplay(L"disp-right", 0, 0, 420, 240, false, 0, 1.25f);
+    const auto right = MakeWidgetDisplay(L"disp-right", 0, 0, 460, 260, false, 0, 1.25f);
     const WidgetDisplay active[]{left, right};
     const POINT cursor{43, 45};
     const auto* target = WidgetDragDisplay(active, left.id, cursor);
     ASSERT_EQ(target, &active[1]);
     const RECT wanted = WidgetPositionRect(*target, {34, 36}, WidgetSize::Small, false);
     EXPECT_EQ(wanted.right - wanted.left, 200);
+    // The drop overlaps the existing widget; only its right side has 200 px of clearance.
     const RECT occupied[]{wanted};
     const auto shifted = PlaceWidgetRect(target->work, wanted, occupied, target->scale, true);
     ASSERT_TRUE(shifted);
     EXPECT_FALSE(WidgetRectsOverlap(*shifted, wanted));
+    EXPECT_EQ(shifted->left, wanted.right);
 
     // No fitting position means FinishDrag must leave the display and saved coordinates unchanged.
     const RECT full[]{target->work};
