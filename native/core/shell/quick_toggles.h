@@ -17,7 +17,6 @@ namespace atrium {
 std::optional<bool> IsNightLightOn(const std::vector<uint8_t>& data);
 std::vector<uint8_t> ToggleNightLightData(const std::vector<uint8_t>& data, bool on, uint64_t timestampSec);
 std::optional<bool> ParseAirplaneRadioState(HRESULT isSupportedHr, uint32_t supported, HRESULT stateHr, int systemRadiosEnabled);
-bool IsQuietProfileActive(const std::wstring& profile);
 
 std::optional<bool> ReadNightLight();
 bool SetNightLight(bool on);

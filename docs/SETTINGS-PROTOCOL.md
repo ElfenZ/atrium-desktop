@@ -234,21 +234,23 @@
 | `imeBubble` | bool | | true | 输入法泡泡：`imeStatus` 开启时，任务栏收起期间切换输入语言，屏幕底部升起一个液态玻璃泡泡显示新状态后破裂；连续切换合并为一个；全屏窗口在前时不弹；关闭时已在屏幕上的泡泡立即收起 |
 | `imeBubbleWithBar` | bool | | false | 任务栏显示时也显示输入法泡泡：仅对 `imeBubble` 生效。默认关闭，只在任务栏收起时显示；开启后任务栏显示时切换输入语言或 CapsLock 也会弹出。Atrium 任务栏关闭（使用 Windows 任务栏）时始终不弹 |
 | `imeStatus` | bool | | true | 任务栏在托盘与状态之间显示前台窗口的输入：中/あ/가（拉丁输入为 a/A，A 表示 CapsLock）。点击时，开着的输入法在中文和英文之间切换，否则切到下一种输入语言。探测由事件驱动（前台切换、输入法窗口的显示/隐藏/变化、Shift/CapsLock/Win+Space/Ctrl+Space 按键），事件静默后读取一次，不轮询 |
-| `hideTaskbar` | bool | | true | Atrium 运行时隐藏系统任务栏（并设为自动隐藏）；新安装默认开启，没有这一项的旧设置文件按关闭读取，关闭或退出时恢复（D37）。隐藏期间另有一个看护进程（`Atrium.exe --guard <pid>`）：Atrium 无论怎样结束（崩溃、被结束进程），它都立刻还原任务栏和自动隐藏设置，并重试旧版本记录的通知恢复义务；Atrium 约 15 秒无响应时先显示任务栏 |
+| `hideTaskbar` | bool | | true | Atrium 运行时隐藏系统任务栏（并设为自动隐藏）；新安装默认开启，没有这一项的旧设置文件按关闭读取，关闭或退出时恢复（D37）。隐藏期间另有一个看护进程（`Atrium.exe --guard <pid>`）：Atrium 异常退出时恢复任务栏和 Atrium 修改过的自动隐藏设置；Atrium 约 15 秒无响应时先显示任务栏 |
 | `hideTaskbarKeepWindow` | bool | | false | 开启后用空窗口区域隐藏系统任务栏并阻止点击，保留 `IsWindowVisible` 状态供输入法状态栏、加速球等悬浮工具使用（#153）。对尚未使用分层样式的任务栏，Atrium 同时设置全透明，避免系统滑动时重建区域导致闪现（#473）。关闭、退出或看护进程恢复时一并撤销 Atrium 设置的区域和样式 |
 | `windowPeek` | bool | | true | 速览窗口：指针停在任务栏窗口预览的某张画面上片刻，该窗口在原位置显示，同一显示器上的其他窗口被淡化；任务栏和预览留在上面，指针离开或点击后结束；最小化的窗口不速览 |
 | `genieMinimize` | bool | | false | 最小化的神奇效果：窗口最小化时像 macOS 一样“倒进”它在任务栏上的图标（两侧向图标弯曲、画面滑入）；开启时最前面的窗口不播放系统自己的最小化动画，恢复窗口仍是系统动画；台前调度接管的窗口不受影响 |
 | `genieSpeed` | string | `fastest` / `fast` / `normal` / `slow` | `normal` | 最小化神奇效果速度档位：`fastest`（280 ms）、`fast`（400 ms）、`normal`（560 ms，默认）、`slow`（760 ms）；在“任务栏”设置页开启 `genieMinimize` 后可调节 |
-| `hideBanners` | bool | | false | 旧配置兼容字段，保留读写，但不再隐藏系统横幅，也不触发勿扰或自动播放设置变更。独立的 `system.json` 仅用于恢复旧版本留下的系统改动。 |
+| `hideBanners` | bool | | false | 仅为兼容旧配置保留读写，运行时不使用。 |
 | `winKeyStart` | bool | | false | 单独按下 Win 键时打开 Atrium 的开始菜单，Windows 的开始菜单不出现。低级键盘钩子在单独的线程上先扣下 Win 键：后面跟了别的键（Win + E 等）就把两个键一起交给 Windows，单独松开则 Windows 始终没有收到它。前台是管理员权限的窗口时（补发的按键送不进去）不拦截。Win + L 由系统在钩子之前处理，不受影响。需要打开 `bar` |
 | `remoteVisible` | bool | | false | 始终开启远控兼容，优先于自动模式。两项均关闭时保留原生采集。 |
 | `remoteAuto` | bool | | true | 自动识别 RustDesk（需接管托盘且图标可见）与 UU 远程（窗口特征）。任一匹配即开启兼容，全部断开约 5 秒后恢复。读取旧版时合并 rustDeskAuto 和 uuAuto。运行状态不回写。 |
-| `pauseDuringGames` | bool | | false | “游戏期间暂停 Atrium”：检测到正在运行的已识别游戏（全屏 Direct3D 或已识别的游戏窗口）时自动挂起 Atrium 的任务栏、顶部菜单栏、Stage、小组件、正在播放监听、系统托盘接管（`trayHost`）、Windows 键接管与通知拦截并恢复 Windows 原生任务栏与横幅；在游戏进程退出（或从托盘菜单手动恢复）后自动重新启用 |
+| `pauseDuringGames` | bool | | false | “游戏期间暂停 Atrium”：检测到正在运行的已识别游戏（全屏 Direct3D 或已识别的游戏窗口）时自动挂起 Atrium 的任务栏、顶部菜单栏、Stage、小组件、正在播放监听、系统托盘接管（`trayHost`）、Windows 键接管与 Atrium 通知，并恢复 Windows 原生任务栏；在游戏进程退出（或从托盘菜单手动恢复）后自动重新启用 |
 | `winNumbers` | bool | | false | Win + 1…9、0 打开栏上第 1…10 个应用，和点按它一样（没开就启动，开着就切换过去）。与 `winKeyStart` 共用同一个键盘钩子；只开这一项时，单独按 Win 仍交给 Windows。带 Shift、Ctrl、Alt 的组合照常交给 Windows。需要打开 `bar` |
 | `startOnLogin` | bool | | true | 当前用户开机自启。正式安装每次启动时，若此值为开且未在任务管理器“启动应用”里被关闭，会按 `startupMode` 同步开机项并移除本安装的另一种模式旧项；关闭此项或卸载时同时移除本安装的登录任务与 Run 项，不触碰其他安装位置的开机项；开发构建不修改开机项 |
 | `startupMode` | string | `run` / `task` | `run` | 开机自启方式：`run` 写入 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 下的 `Atrium` 项（默认，并检查 `StartupApproved\Run\Atrium`）；`task` 创建当前用户的标准权限计划任务 `Atrium Startup-<SID>`（同样不触发 UAC 弹窗） |
 | `autoUpdate` | bool | | true | 启动或运行时自动检查新版本并准备更新 |
 | `pins` | array | | 见下 | 固定的应用，按顺序显示 |
+
+Core 在数据目录的 `system.json` 中只记录和恢复 `taskbarHidden`（任务栏隐藏）和 `autoHide`（Atrium 启用的自动隐藏）。启动和看护进程忽略旧字段 `quiet`、`quietPriority`、`quietRestore`、`autoPlayBanner`，不读取或修改 Windows 勿扰设置，也不访问 AutoPlay 通知的 `ShowBanner` 注册表值。没有待恢复的任务栏状态时删除该文件；自动隐藏恢复失败时，只保留待重试的任务栏记录。
 
 `pins` 的每一项：`{"name": "显示名", "path": ".lnk / .exe 路径，可空", "args": "附加参数，可空", "aumid": "AppUserModelID，可空", "multipleWindows": false}`。`multipleWindows` 可省略，浏览器与 Windows 文件管理器默认允许新窗口，聊天、音乐及其他应用默认打开已有页面；中键与“打开新窗口”遵循此设置。浏览器仅按常用程序文件名识别（Chrome、Edge、Firefox、Brave、Opera、Vivaldi、Chromium），不扫描协议注册或按显示名推断。主窗口关闭到后台时，优先通过应用自己的托盘入口恢复；托盘入口不可达或无响应时，对非聊天应用重新启动，若仍未显示窗口则作为最后手段恢复其隐藏主窗口（聊天应用不重新启动，以免弹出其他账号的登录窗口）。识别同一应用时 `aumid` 优先，其次匹配启动器与实际程序；多个固定项共用的程序路径不作模糊归组。设置文件里**没有** `pins` 键时（首次运行），Core 导入用户当前 Windows 任务栏的固定项（`%APPDATA%\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar\*.lnk`），`get` 返回的 `current` / `saved` 中包含导入结果；保存后写入文件，之后不再导入。
 

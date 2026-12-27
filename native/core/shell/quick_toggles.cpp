@@ -441,8 +441,6 @@ std::optional<bool> ParseAirplaneRadioState(HRESULT isSupportedHr, uint32_t supp
     return systemRadiosEnabled == 0;
 }
 
-bool IsQuietProfileActive(const std::wstring& profile) { return !profile.empty() && profile != L"Microsoft.QuietHoursProfile.Unrestricted"; }
-
 std::optional<bool> ReadAirplaneMode()
 {
     ComPtr<IRadioManager> mgr;

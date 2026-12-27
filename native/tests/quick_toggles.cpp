@@ -124,11 +124,6 @@ TEST(QuickTogglesTest, StatusToggles)
     EXPECT_FALSE(ParseAirplaneRadioState(S_OK, 0, S_OK, 0).has_value()) << "unsupported radio manager returns nullopt";
     EXPECT_FALSE(ParseAirplaneRadioState(E_FAIL, 1, S_OK, 0).has_value()) << "failed IsRMSupported returns nullopt";
     EXPECT_FALSE(ParseAirplaneRadioState(S_OK, 1, E_FAIL, 0).has_value()) << "failed GetSystemRadioState returns nullopt";
-
-    EXPECT_FALSE(IsQuietProfileActive(L"")) << "empty quiet profile is not active";
-    EXPECT_FALSE(IsQuietProfileActive(L"Microsoft.QuietHoursProfile.Unrestricted")) << "Unrestricted profile is not active";
-    EXPECT_TRUE(IsQuietProfileActive(L"Microsoft.QuietHoursProfile.AlarmsOnly")) << "AlarmsOnly profile is active";
-    EXPECT_TRUE(IsQuietProfileActive(L"Microsoft.QuietHoursProfile.PriorityOnly")) << "PriorityOnly profile is active";
 }
 
 } // namespace

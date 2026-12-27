@@ -317,15 +317,19 @@ Messenger ItemMessenger(const TaskItem& t, const PinnedApp& pin, std::wstring& e
         if (const Messenger m = MessengerOfProgram(exeLower); m != Messenger::None)
             return m;
     }
-    const std::wstring aumid = FoldCase(!pin.aumid.empty() ? pin.aumid : t.key);
-    if (!aumid.empty()) {
-        if (const Messenger m = MessengerOfNotice(L"windows", t.name, aumid); m != Messenger::None)
-            return m;
-        if (aumid.find(L"tencentqq") != std::wstring::npos || aumid.find(L".qq") != std::wstring::npos || aumid.find(L"qqdesktop") != std::wstring::npos ||
-            aumid.find(L"qqnt") != std::wstring::npos)
-            return Messenger::QQ;
-    }
-    return Messenger::None;
+    const std::wstring& identity = pin.aumid.empty() ? t.key : pin.aumid;
+    if (identity.empty())
+        return Messenger::None;
+    if (const Messenger m = MessengerOfProgram(std::wstring(StripTaskKeyPid(identity))); m != Messenger::None)
+        return m;
+    if (IsWeChatAumidOrKey(identity))
+        return Messenger::WeChat;
+    if (IsQqAumidOrKey(identity))
+        return Messenger::QQ;
+    // Keep exact display names, but don't use the looser toast AUMID matching for QQ or WeChat.
+    if (const Messenger m = MessengerOfNotice(L"windows", t.name, identity); m != Messenger::QQ && m != Messenger::WeChat)
+        return m;
+    return MessengerOfNotice(L"windows", t.name, {});
 }
 
 void CALLBACK GameProcessExited(PVOID context, BOOLEAN)
@@ -946,8 +950,8 @@ std::vector<DWORD> TaskItemPids(const TaskItem& t)
 
 bool ContainsPid(const std::vector<DWORD>& pids, DWORD pid) { return std::ranges::find(pids, pid) != pids.end(); }
 
-int WeChatBadgeForItem(const std::vector<DWORD>& pids, const std::vector<DWORD>& otherWeChatPids, bool claimUnclaimed, bool wechatLive, int wechatUnread,
-                       std::vector<DWORD>& readers)
+int WeChatBadgeForItem(const AppState& app, const std::vector<DWORD>& pids, const std::vector<DWORD>& otherWeChatPids, bool claimUnclaimed, bool wechatLive,
+                       int wechatUnread, std::vector<DWORD>& readers)
 {
     int total = 0;
     std::set<DWORD> summed;
@@ -958,37 +962,38 @@ int WeChatBadgeForItem(const std::vector<DWORD>& pids, const std::vector<DWORD>&
     };
     for (DWORD pid : pids) {
         summed.insert(pid);
-        total += (g_app.wechat && g_app.wechat->ReadingPid(pid)) ? read(pid, g_app.wechat->UnreadForPid(pid)) :
-                                                                   g_app.messengerBadges.ExactCount(Messenger::WeChat, pid);
+        total += (app.wechat && app.wechat->ReadingPid(pid)) ? read(pid, app.wechat->UnreadForPid(pid)) :
+                                                               app.messengerBadges.ExactCount(Messenger::WeChat, pid);
     }
     if (!claimUnclaimed)
         return total;
     auto unclaimed = [&](DWORD pid) { return pid != 0 && !summed.contains(pid) && !ContainsPid(otherWeChatPids, pid); };
-    if (g_app.wechat) {
-        for (const auto& [pid, cnt] : g_app.wechat->UnreadSnapshot())
+    if (app.wechat) {
+        for (const auto& [pid, cnt] : app.wechat->UnreadSnapshot())
             if (unclaimed(pid) && summed.insert(pid).second)
                 total += read(pid, cnt);
     } else if (pids.empty() && wechatLive) {
         total += wechatUnread;
     }
-    for (DWORD pid : g_app.messengerBadges.Pids(Messenger::WeChat))
-        if (unclaimed(pid) && summed.insert(pid).second && !(g_app.wechat && g_app.wechat->ReadingPid(pid)))
-            total += g_app.messengerBadges.ExactCount(Messenger::WeChat, pid);
-    return total + g_app.messengerBadges.ExactCount(Messenger::WeChat, 0);
+    for (DWORD pid : app.messengerBadges.Pids(Messenger::WeChat))
+        if (unclaimed(pid) && summed.insert(pid).second && !(app.wechat && app.wechat->ReadingPid(pid)))
+            total += app.messengerBadges.ExactCount(Messenger::WeChat, pid);
+    return total + app.messengerBadges.ExactCount(Messenger::WeChat, 0);
 }
 
-int MessengerBadgeForItem(Messenger messenger, const std::vector<DWORD>& pids, const std::vector<DWORD>& allMessengerPids, bool claimUnclaimed)
+int MessengerBadgeForItem(const MessengerBadgeTracker& badges, Messenger messenger, const std::vector<DWORD>& pids,
+                          const std::vector<DWORD>& allMessengerPids, bool claimUnclaimed)
 {
     if (pids.empty())
-        return claimUnclaimed ? g_app.messengerBadges.Count(messenger) : 0;
+        return claimUnclaimed ? badges.Count(messenger) : 0;
     int total = 0;
     for (DWORD pid : pids)
-        total += g_app.messengerBadges.ExactCount(messenger, pid);
+        total += badges.ExactCount(messenger, pid);
     if (claimUnclaimed) {
-        for (DWORD pid : g_app.messengerBadges.Pids(messenger))
+        for (DWORD pid : badges.Pids(messenger))
             if (pid != 0 && !ContainsPid(allMessengerPids, pid))
-                total += g_app.messengerBadges.ExactCount(messenger, pid);
-        total += g_app.messengerBadges.ExactCount(messenger, 0);
+                total += badges.ExactCount(messenger, pid);
+        total += badges.ExactCount(messenger, 0);
     }
     return total;
 }
@@ -1007,7 +1012,7 @@ bool FlashMatchesMessengerItem(const FlashingTrayIcon& f, Messenger messenger, c
     return allMessengerPids.size() <= itemPids.size();
 }
 
-void ApplyBarItemStatus(TaskItem& t, Messenger messenger, const std::wstring& exe, const std::vector<DWORD>& itemPids,
+void ApplyBarItemStatus(const AppState& app, TaskItem& t, Messenger messenger, const std::wstring& exe, const std::vector<DWORD>& itemPids,
                         const std::vector<FlashingTrayIcon>& flashing, bool badgesOn, bool wechatLive, int wechatUnread,
                         const std::vector<DWORD>& allMessengerPids, bool claimUnclaimed, std::vector<DWORD>& readers)
 {
@@ -1022,23 +1027,23 @@ void ApplyBarItemStatus(TaskItem& t, Messenger messenger, const std::wstring& ex
         return;
     int msgBadge = 0;
     if (messenger != Messenger::WeChat) {
-        msgBadge = MessengerBadgeForItem(messenger, itemPids, allMessengerPids, claimUnclaimed);
+        msgBadge = MessengerBadgeForItem(app.messengerBadges, messenger, itemPids, allMessengerPids, claimUnclaimed);
     } else {
         std::vector<DWORD> otherPids = allMessengerPids;
         for (DWORD pid : itemPids)
             std::erase(otherPids, pid);
-        msgBadge = WeChatBadgeForItem(itemPids, otherPids, claimUnclaimed, wechatLive, wechatUnread, readers);
+        msgBadge = WeChatBadgeForItem(app, itemPids, otherPids, claimUnclaimed, wechatLive, wechatUnread, readers);
     }
     if (msgBadge > 0)
         t.badge = std::max(t.badge, msgBadge);
 }
 
-int BadgeCountForAppItem(const TaskItem& item, const PinnedApp& pin)
+int BadgeCountForAppItem(const AppBadgeTracker& badges, const TaskItem& item, const PinnedApp& pin)
 {
     BadgeApp ba = BadgeAppOfKeyOrPin(item.key, pin.path, pin.aumid);
     if (ba == BadgeApp::None && !item.windows.empty())
         ba = BadgeAppOfWindow(item.windows.front());
-    return ba != BadgeApp::None ? g_app.appBadges.Count(ba) : 0;
+    return ba != BadgeApp::None ? badges.Count(ba) : 0;
 }
 
 namespace {
@@ -1064,10 +1069,11 @@ std::vector<TaskItem> SelectBaseBarItems(const std::vector<TaskItem>* allTasks, 
     return items;
 }
 
-void ApplyAllBarBadges(std::vector<TaskItem>& items, const std::vector<FlashingTrayIcon>& flashing, bool badgesOn, bool wechatLive, int wechatUnread,
-                       bool anyAppBadges, std::map<std::wstring, std::vector<DWORD>>& readers)
+void ApplyAllBarBadges(const AppState& app, const std::function<PinnedApp(const std::wstring&)>& pinFor, std::vector<TaskItem>& items,
+                       const std::vector<FlashingTrayIcon>& flashing, bool badgesOn, bool wechatLive, int wechatUnread, bool anyAppBadges,
+                       std::map<std::wstring, std::vector<DWORD>>& readers)
 {
-    const bool anyNoticeBadges = badgesOn && !g_app.noticeBadges.Empty();
+    const bool anyNoticeBadges = badgesOn && !app.noticeBadges.Empty();
     std::map<Messenger, std::vector<DWORD>> messengerPids;
     std::map<Messenger, size_t> unclaimedOwner;
     struct Meta {
@@ -1078,11 +1084,11 @@ void ApplyAllBarBadges(std::vector<TaskItem>& items, const std::vector<FlashingT
     std::vector<Meta> itemMeta;
     itemMeta.reserve(items.size());
     for (size_t i = 0; i < items.size(); ++i) {
-        const PinnedApp pin = g_app.tasks->PinFor(items[i].key);
+        const PinnedApp pin = pinFor(items[i].key);
         if (anyAppBadges)
-            items[i].badge = std::max(items[i].badge, BadgeCountForAppItem(items[i], pin));
+            items[i].badge = std::max(items[i].badge, BadgeCountForAppItem(app.appBadges, items[i], pin));
         if (anyNoticeBadges)
-            items[i].badge = std::max(items[i].badge, g_app.noticeBadges.CountFor(items[i].key));
+            items[i].badge = std::max(items[i].badge, app.noticeBadges.CountFor(items[i].key));
         std::wstring exe;
         const Messenger messenger = ItemMessenger(items[i], pin, exe);
         std::vector<DWORD> pids = TaskItemPids(items[i]);
@@ -1103,7 +1109,7 @@ void ApplyAllBarBadges(std::vector<TaskItem>& items, const std::vector<FlashingT
         const auto ownerIt = unclaimedOwner.find(m);
         const bool claimUnclaimed = (ownerIt != unclaimedOwner.end() && ownerIt->second == i);
         std::vector<DWORD> read;
-        ApplyBarItemStatus(items[i], m, itemMeta[i].exe, itemMeta[i].pids, flashing, badgesOn, wechatLive, wechatUnread,
+        ApplyBarItemStatus(app, items[i], m, itemMeta[i].exe, itemMeta[i].pids, flashing, badgesOn, wechatLive, wechatUnread,
                            pidsIt != messengerPids.end() ? pidsIt->second : kNoPids, claimUnclaimed, read);
         if (!read.empty())
             readers.emplace(items[i].key, std::move(read));
@@ -1150,23 +1156,29 @@ int TrayIconBadge(const TrayIcon& icon, std::vector<DWORD>* readers)
 // while they sit in the tray, with no window to flash), and the unread numbers.
 std::vector<TaskItem> BadgedTasks(const std::vector<TaskItem>& all, std::map<std::wstring, std::vector<DWORD>>& readers)
 {
+    return BadgedTasks(g_app, all, readers, [](const std::wstring& key) { return g_app.tasks->PinFor(key); });
+}
+
+std::vector<TaskItem> BadgedTasks(const AppState& app, const std::vector<TaskItem>& all, std::map<std::wstring, std::vector<DWORD>>& readers,
+                                  const std::function<PinnedApp(const std::wstring&)>& pinFor)
+{
     std::vector<TaskItem> items = all;
-    const bool badgesOn = g_app.displaySettings.barBadges;
+    const bool badgesOn = app.displaySettings.barBadges;
     if (!badgesOn) {
         for (TaskItem& t : items)
             t.badge = 0;
     }
     readers.clear();
-    const std::vector<FlashingTrayIcon> flashing = g_app.tray && !IsDevelopmentBuild() ? g_app.tray->FlashingIcons() : std::vector<FlashingTrayIcon>{};
-    const bool wechatLive = badgesOn && g_app.wechat && g_app.wechat->Reading();
-    const int wechatUnread = wechatLive ? g_app.wechat->Unread() : 0;
+    const std::vector<FlashingTrayIcon> flashing = app.tray && !IsDevelopmentBuild() ? app.tray->FlashingIcons() : std::vector<FlashingTrayIcon>{};
+    const bool wechatLive = badgesOn && app.wechat && app.wechat->Reading();
+    const int wechatUnread = wechatLive ? app.wechat->Unread() : 0;
     const bool anyMessengerBadges =
         badgesOn &&
         (wechatUnread > 0 || std::ranges::any_of(std::array{Messenger::WeChat, Messenger::QQ, Messenger::Feishu, Messenger::WeCom, Messenger::DingTalk},
-                                                 [](Messenger m) { return g_app.messengerBadges.Count(m) > 0; }));
-    const bool anyAppBadges = badgesOn && g_app.appBadges.Any();
-    if (!flashing.empty() || anyMessengerBadges || anyAppBadges || (badgesOn && !g_app.noticeBadges.Empty()))
-        ApplyAllBarBadges(items, flashing, badgesOn, wechatLive, wechatUnread, anyAppBadges, readers);
+                                                 [&](Messenger m) { return app.messengerBadges.Count(m) > 0; }));
+    const bool anyAppBadges = badgesOn && app.appBadges.Any();
+    if (!flashing.empty() || anyMessengerBadges || anyAppBadges || (badgesOn && !app.noticeBadges.Empty()))
+        ApplyAllBarBadges(app, pinFor, items, flashing, badgesOn, wechatLive, wechatUnread, anyAppBadges, readers);
     return items;
 }
 

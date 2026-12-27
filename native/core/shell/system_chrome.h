@@ -1,4 +1,4 @@
-// Restore the taskbar and any legacy notification changes Atrium owns in system.json.
+// Restore taskbar changes Atrium owns in system.json.
 #pragma once
 
 #include <windows.h>
@@ -13,65 +13,15 @@
 #include <mutex>
 #include <optional>
 #include <string>
-#include <string_view>
 #include <thread>
 
 namespace atrium {
 
-// The shell's Do Not Disturb profiles stored by older Atrium versions.
-inline constexpr wchar_t kQuietProfile[] = L"Microsoft.QuietHoursProfile.AlarmsOnly";
-inline constexpr wchar_t kQuietProfileOff[] = L"Microsoft.QuietHoursProfile.Unrestricted";
-
-// Windows 11 22H2 replaced Focus Assist with Do Not Disturb. Its active
-// profile is PriorityOnly. Writing the legacy AlarmsOnly can crash WPN (#464).
-inline constexpr wchar_t kPriorityProfile[] = L"Microsoft.QuietHoursProfile.PriorityOnly";
-
-inline bool QuietProfileChangedByUser(std::wstring_view current, std::wstring_view target, bool ours)
-{
-    return !current.empty() && current != target && (ours || current != kQuietProfile);
-}
-
-// Checks ownership of a pending legacy recovery record without blocking the UI
-// thread. The worker owns its MTA COM apartment.
-class QuietProfilePoller {
-public:
-    using QueryFn = std::function<std::wstring()>;
-
-    explicit QuietProfilePoller(QueryFn query, bool initCom = true);
-    ~QuietProfilePoller();
-    QuietProfilePoller(const QuietProfilePoller&) = delete;
-    QuietProfilePoller& operator=(const QuietProfilePoller&) = delete;
-
-    void Request();
-    std::optional<std::wstring> TakeLatest();
-    void Invalidate();
-    void Stop();
-
-private:
-    void Run();
-
-    QueryFn query_;
-    bool initCom_ = true;
-    std::mutex mutex_;
-    std::condition_variable cv_;
-    bool stop_ = false;
-    bool pending_ = false;
-    bool inFlight_ = false;
-    uint64_t generation_ = 0;
-    std::optional<std::wstring> latest_;
-    std::thread thread_;
-};
-
 struct ChromeRecord {
     bool taskbarHidden = false;
     bool autoHide = false;
-    bool quiet = false;
-    std::wstring quietRestore;
-    bool autoPlayBanner = false;
-    bool quietPriority = false; // absent in older recovery records: those wrote AlarmsOnly
 
-    bool Empty() const { return !taskbarHidden && !autoHide && !quiet && !autoPlayBanner; }
-    bool operator==(const ChromeRecord&) const = default;
+    bool Empty() const { return !taskbarHidden && !autoHide; }
 };
 
 struct TaskbarChromeState {
@@ -92,23 +42,14 @@ struct TaskbarChromeOps {
     std::function<bool(const ChromeRecord&)> saveRecord;
 };
 
-struct NotificationRecoveryOps {
-    std::function<std::wstring()> quietProfile;
-    std::function<bool(const wchar_t*)> restoreQuietProfile;
-    std::function<bool()> restoreAutoPlayBanner;
-};
-
 struct UndoLeftoverOps {
     std::function<void()> showTaskbars;
     std::function<bool(bool)> setAutoHide;
-    NotificationRecoveryOps notifications;
-    bool restoreNotifications = true;
     std::function<bool(const ChromeRecord&)> saveRecord;
 };
 
 [[nodiscard]] bool SaveChromeRecord(const std::wstring& path, const ChromeRecord& record);
-void ApplyTaskbarHidden(bool hidden, TaskbarChromeState& state, const ChromeRecord& bannerRecord, const TaskbarChromeOps& ops);
-void RestoreNotificationChrome(ChromeRecord& record, const NotificationRecoveryOps& ops);
+void ApplyTaskbarHidden(bool hidden, TaskbarChromeState& state, const TaskbarChromeOps& ops);
 bool ApplyUndoLeftover(const std::wstring& statePath, const UndoLeftoverOps& ops, ChromeRecord* remainingOut = nullptr);
 
 class SystemChrome;
@@ -265,8 +206,8 @@ public:
     // From a crash handler: stops hiding, restores our auto-hide change and
     // shows the taskbars (no allocation, no COM).
     static void EmergencyRestore();
-    // What a run that did not end cleanly left changed (system.json), put back; false if nothing
-    // was. COM must be initialised (Do Not Disturb).
+    // Recover taskbar changes from system.json; false if no record was found.
+    // COM must be initialized for Windows.Data.Json.
     static bool UndoLeftover(ChromeRecord* remainingOut = nullptr);
     // The taskbars shown, nothing else changed (Atrium is not responding).
     static void ShowTaskbarsNow();
@@ -286,19 +227,12 @@ private:
     void RefitWorker();
     void Watch();
     void StopWatching();
-    ChromeRecord CurrentRecord() const;
     [[nodiscard]] bool SaveRecord(const ChromeRecord& record) const;
     static void CALLBACK OnShow(HWINEVENTHOOK, DWORD, HWND, LONG, LONG, DWORD, DWORD);
 
     std::atomic_bool autoHideOurs_ = false; // Atrium switched the taskbar to auto-hide
-    // Serializes shared record updates.
-    std::mutex notificationMutex_;
-    bool quietPriority_ = false;
-    bool quietOurs_ = false; // recovery obligation left by an older version
-    std::wstring quietBefore_;
-    bool autoPlayBannerOurs_ = false;
-    bool RetireQuietRecovery(); // notificationMutex_ is held
-    QuietProfilePoller quietPoller_;
+    // Serializes taskbar state and recovery record updates.
+    std::mutex chromeMutex_;
     bool exiting_ = false;
     TaskbarReshowGuard reshowGuard_;
     ShellEnforcePolicy enforcePolicy_;

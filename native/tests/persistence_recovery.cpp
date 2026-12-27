@@ -90,13 +90,6 @@ bool JsonFlag(const winrt::Windows::Data::Json::JsonObject& o, const wchar_t* ke
     return o.HasKey(key) && o.GetNamedValue(key).ValueType() == winrt::Windows::Data::Json::JsonValueType::Boolean && o.GetNamedBoolean(key);
 }
 
-std::wstring JsonText(const winrt::Windows::Data::Json::JsonObject& o, const wchar_t* key)
-{
-    if (o.HasKey(key) && o.GetNamedValue(key).ValueType() == winrt::Windows::Data::Json::JsonValueType::String)
-        return std::wstring(o.GetNamedString(key));
-    return {};
-}
-
 bool ParseJsonFile(const fs::path& p, winrt::Windows::Data::Json::JsonObject& out)
 {
     const std::wstring raw = atrium::ReadTextFile(p.wstring());
@@ -303,7 +296,7 @@ TEST(PersistenceRecoveryTest, SystemChromeTaskbar)
             },
     };
 
-    ApplyTaskbarHidden(true, state, {}, ops);
+    ApplyTaskbarHidden(true, state, ops);
     EXPECT_FALSE(state.hidden) << "hide aborted when SaveRecord fails";
     EXPECT_FALSE(state.autoHideOurs) << "hide aborted when SaveRecord fails";
     EXPECT_EQ(setAutoHideCount, 0) << "no taskbar or auto-hide mutation when SaveRecord fails";
@@ -312,7 +305,7 @@ TEST(PersistenceRecoveryTest, SystemChromeTaskbar)
 
     events.clear();
     saveShouldSucceed = true;
-    ApplyTaskbarHidden(true, state, {}, ops);
+    ApplyTaskbarHidden(true, state, ops);
     EXPECT_TRUE(state.hidden) << "hide succeeds when SaveRecord succeeds";
     EXPECT_TRUE(state.autoHideOurs) << "hide succeeds when SaveRecord succeeds";
     EXPECT_TRUE(lastRecord.taskbarHidden) << "SaveRecord received intended taskbar + autoHide record";
@@ -328,7 +321,7 @@ TEST(PersistenceRecoveryTest, SystemChromeTaskbar)
 
     events.clear();
     saveShouldSucceed = false;
-    ApplyTaskbarHidden(false, state, {}, ops);
+    ApplyTaskbarHidden(false, state, ops);
     EXPECT_FALSE(state.hidden) << "restore clears flags even when SaveRecord fails";
     EXPECT_FALSE(state.autoHideOurs) << "restore clears flags even when SaveRecord fails";
     EXPECT_EQ(stopWatchCount, 1) << "restore runs stopWatch, showTaskbars and SetAutoHide(false) despite SaveRecord failure";
@@ -339,7 +332,7 @@ TEST(PersistenceRecoveryTest, SystemChromeTaskbar)
     events.clear();
     saveShouldSucceed = true;
     setAutoHideShouldSucceed = false;
-    ApplyTaskbarHidden(true, rollbackState, {}, ops);
+    ApplyTaskbarHidden(true, rollbackState, ops);
     EXPECT_TRUE(rollbackState.hidden) << "failed SetAutoHide rolls back autoHide claim in system.json";
     EXPECT_FALSE(rollbackState.autoHideOurs) << "failed SetAutoHide rolls back autoHide claim in system.json";
     EXPECT_FALSE(lastRecord.autoHide) << "failed SetAutoHide rolls back autoHide claim in system.json";
@@ -351,9 +344,13 @@ TEST(PersistenceRecoveryTest, SaveChromeRecord)
     const fs::path dir = temp.path / L"chrome_record";
     fs::create_directories(dir);
     const fs::path sysPath = dir / L"system.json";
-    const atrium::ChromeRecord rec{true, true, true, atrium::kQuietProfileOff, true};
+    const atrium::ChromeRecord rec{.taskbarHidden = true, .autoHide = true};
     EXPECT_TRUE(atrium::SaveChromeRecord(sysPath.wstring(), rec)) << "SaveChromeRecord writes non-empty system.json";
-    EXPECT_TRUE(fs::exists(sysPath)) << "system.json exists after SaveChromeRecord";
+    winrt::Windows::Data::Json::JsonObject parsed{nullptr};
+    ASSERT_TRUE(ParseJsonFile(sysPath, parsed));
+    EXPECT_EQ(parsed.Size(), 2u);
+    EXPECT_TRUE(JsonFlag(parsed, L"taskbarHidden"));
+    EXPECT_TRUE(JsonFlag(parsed, L"autoHide"));
     EXPECT_TRUE(atrium::SaveChromeRecord(sysPath.wstring(), atrium::ChromeRecord{})) << "SaveChromeRecord deletes empty system.json";
     EXPECT_FALSE(fs::exists(sysPath)) << "system.json removed when ChromeRecord is Empty()";
     EXPECT_FALSE(HasTmpFiles(dir)) << "SaveChromeRecord leaves no .tmp files";
@@ -363,205 +360,119 @@ TEST(PersistenceRecoveryTest, UndoLeftoverRetry)
 {
     using namespace atrium;
     const TempDir temp(L"atrium-persist-");
-    const fs::path dir = temp.path / L"undo_leftover";
-    fs::create_directories(dir);
-    const fs::path sysPath = dir / L"system.json";
-    const std::wstring priorQuiet = L"Microsoft.QuietHoursProfile.PriorityOnly";
+    const fs::path sysPath = temp.path / L"system.json";
     std::vector<std::string> events;
-    bool autoHideSucceeds = true;
-    std::wstring currentQuiet;
-    bool setQuietSucceeds = false;
-    bool autoPlaySucceeds = false;
-    int autoHideCalls = 0;
-    int setQuietCalls = 0;
-    int autoPlayCalls = 0;
-    std::wstring restoredQuiet;
-    UndoLeftoverOps ops{
+    bool autoHideSucceeds = false;
+    const UndoLeftoverOps ops{
         .showTaskbars = [&] { events.emplace_back("showTaskbars"); },
         .setAutoHide =
             [&](bool on) {
-                ++autoHideCalls;
                 events.emplace_back(on ? "setAutoHide(true)" : "setAutoHide(false)");
                 return autoHideSucceeds;
-            },
-        .notifications =
-            {
-                .quietProfile = [&] { return currentQuiet; },
-                .restoreQuietProfile =
-                    [&](const wchar_t* profile) {
-                        ++setQuietCalls;
-                        events.emplace_back("setQuietProfile");
-                        if (!setQuietSucceeds)
-                            return false;
-                        restoredQuiet = profile;
-                        currentQuiet = profile;
-                        return true;
-                    },
-                .restoreAutoPlayBanner =
-                    [&] {
-                        ++autoPlayCalls;
-                        events.emplace_back("restoreAutoPlayBanner");
-                        return autoPlaySucceeds;
-                    },
             },
         .saveRecord = [&](const ChromeRecord& rec) { return SaveChromeRecord(sysPath.wstring(), rec); },
     };
 
-    // Scenario A: multi-pass partial clear & retry on same system.json
-    EXPECT_TRUE(SaveChromeRecord(sysPath.wstring(), {true, true, true, priorQuiet, true})) << "seed system.json for Scenario A";
-    EXPECT_TRUE(ApplyUndoLeftover(sysPath.wstring(), ops)) << "Scenario A pass 1 returns true";
-    ASSERT_FALSE(events.empty()) << "pass 1 shows taskbars first before autoHide/autoPlay";
-    EXPECT_EQ(events.front(), "showTaskbars") << "pass 1 shows taskbars first before autoHide/autoPlay";
-    EXPECT_EQ(autoHideCalls, 1) << "pass 1 skips setQuietProfile when service unavailable";
-    EXPECT_EQ(setQuietCalls, 0) << "pass 1 skips setQuietProfile when service unavailable";
-    EXPECT_EQ(autoPlayCalls, 1) << "pass 1 skips setQuietProfile when service unavailable";
-    EXPECT_TRUE(fs::exists(sysPath)) << "system.json kept after pass 1 failures";
+    // Seed old on-disk JSON directly: the current writer cannot emit notification fields.
+    ASSERT_TRUE(WriteTextFile(sysPath.wstring(), LR"({"taskbarHidden":true,"autoHide":true,"quiet":true,"quietPriority":true,
+        "quietRestore":"Microsoft.QuietHoursProfile.Unrestricted","autoPlayBanner":true})"));
+    ChromeRecord remaining{};
+    ASSERT_TRUE(ApplyUndoLeftover(sysPath.wstring(), ops, &remaining));
+    const std::vector<std::string> restoreEvents{"showTaskbars", "setAutoHide(false)"};
+    EXPECT_EQ(events, restoreEvents) << "show taskbars before attempting to restore automatic hiding";
+    EXPECT_FALSE(remaining.taskbarHidden);
+    EXPECT_TRUE(remaining.autoHide);
     winrt::Windows::Data::Json::JsonObject parsed{nullptr};
-    EXPECT_TRUE(ParseJsonFile(sysPath, parsed)) << "parse system.json after pass 1";
-    EXPECT_FALSE(JsonFlag(parsed, L"taskbarHidden")) << "pass 1 clears taskbarHidden/autoHide and keeps only quiet + autoPlayBanner";
-    EXPECT_FALSE(JsonFlag(parsed, L"autoHide")) << "pass 1 clears taskbarHidden/autoHide and keeps only quiet + autoPlayBanner";
-    EXPECT_TRUE(JsonFlag(parsed, L"quiet")) << "pass 1 clears taskbarHidden/autoHide and keeps only quiet + autoPlayBanner";
-    EXPECT_EQ(JsonText(parsed, L"quietRestore"), priorQuiet) << "pass 1 clears taskbarHidden/autoHide and keeps only quiet + autoPlayBanner";
-    EXPECT_TRUE(JsonFlag(parsed, L"autoPlayBanner")) << "pass 1 clears taskbarHidden/autoHide and keeps only quiet + autoPlayBanner";
+    ASSERT_TRUE(ParseJsonFile(sysPath, parsed));
+    EXPECT_EQ(parsed.Size(), 2u) << "rewriting a mixed legacy record drops all notification keys";
+    EXPECT_FALSE(JsonFlag(parsed, L"taskbarHidden"));
+    EXPECT_TRUE(JsonFlag(parsed, L"autoHide"));
 
     events.clear();
-    currentQuiet = kQuietProfile;
-    autoPlaySucceeds = true;
-    EXPECT_TRUE(ApplyUndoLeftover(sysPath.wstring(), ops)) << "Scenario A pass 2 returns true";
-    EXPECT_EQ(autoHideCalls, 1) << "pass 2 retries only failed quiet and autoPlay";
-    EXPECT_EQ(setQuietCalls, 1) << "pass 2 retries only failed quiet and autoPlay";
-    EXPECT_EQ(autoPlayCalls, 2) << "pass 2 retries only failed quiet and autoPlay";
-    EXPECT_TRUE(fs::exists(sysPath)) << "system.json still kept after pass 2 DND failure";
-    EXPECT_TRUE(ParseJsonFile(sysPath, parsed)) << "parse system.json after pass 2";
-    EXPECT_FALSE(JsonFlag(parsed, L"taskbarHidden")) << "pass 2 clears autoPlayBanner and keeps only failed quiet record";
-    EXPECT_FALSE(JsonFlag(parsed, L"autoHide")) << "pass 2 clears autoPlayBanner and keeps only failed quiet record";
-    EXPECT_TRUE(JsonFlag(parsed, L"quiet")) << "pass 2 clears autoPlayBanner and keeps only failed quiet record";
-    EXPECT_EQ(JsonText(parsed, L"quietRestore"), priorQuiet) << "pass 2 clears autoPlayBanner and keeps only failed quiet record";
-    EXPECT_FALSE(JsonFlag(parsed, L"autoPlayBanner")) << "pass 2 clears autoPlayBanner and keeps only failed quiet record";
-
-    setQuietSucceeds = true;
-    EXPECT_TRUE(ApplyUndoLeftover(sysPath.wstring(), ops)) << "Scenario A pass 3 completes recovery";
-    EXPECT_EQ(autoPlayCalls, 2) << "pass 3 restores prior quiet profile and deletes system.json once all items clear";
-    EXPECT_EQ(restoredQuiet, priorQuiet) << "pass 3 restores prior quiet profile and deletes system.json once all items clear";
-    EXPECT_FALSE(fs::exists(sysPath)) << "pass 3 restores prior quiet profile and deletes system.json once all items clear";
-    EXPECT_FALSE(ApplyUndoLeftover(sysPath.wstring(), ops)) << "pass 4 returns false when system.json is gone";
-
-    // Scenario B: autoHide failure retry + user-overridden DND profile cleared
-    autoHideCalls = 0;
-    setQuietCalls = 0;
-    autoHideSucceeds = false;
-    currentQuiet = priorQuiet;
-    EXPECT_TRUE(SaveChromeRecord(sysPath.wstring(), {true, true, true, kQuietProfileOff, false})) << "seed system.json for Scenario B";
-    EXPECT_TRUE(ApplyUndoLeftover(sysPath.wstring(), ops)) << "Scenario B pass 1 returns true";
-    EXPECT_EQ(autoHideCalls, 1) << "Scenario B pass 1 skips setQuietProfile for user-chosen DND and keeps failed autoHide";
-    EXPECT_EQ(setQuietCalls, 0) << "Scenario B pass 1 skips setQuietProfile for user-chosen DND and keeps failed autoHide";
-    EXPECT_TRUE(fs::exists(sysPath)) << "Scenario B pass 1 skips setQuietProfile for user-chosen DND and keeps failed autoHide";
-    EXPECT_TRUE(ParseJsonFile(sysPath, parsed)) << "Scenario B pass 1 retains autoHide and clears user-changed quiet";
-    EXPECT_TRUE(JsonFlag(parsed, L"autoHide")) << "Scenario B pass 1 retains autoHide and clears user-changed quiet";
-    EXPECT_FALSE(JsonFlag(parsed, L"quiet")) << "Scenario B pass 1 retains autoHide and clears user-changed quiet";
     autoHideSucceeds = true;
-    EXPECT_TRUE(ApplyUndoLeftover(sysPath.wstring(), ops)) << "Scenario B pass 2 clears autoHide and deletes system.json";
-    EXPECT_EQ(autoHideCalls, 2) << "Scenario B pass 2 clears autoHide and deletes system.json";
-    EXPECT_FALSE(fs::exists(sysPath)) << "Scenario B pass 2 clears autoHide and deletes system.json";
-    EXPECT_FALSE(HasTmpFiles(dir)) << "UndoLeftover retry tests leave no .tmp files";
+    ASSERT_TRUE(ApplyUndoLeftover(sysPath.wstring(), ops, &remaining));
+    EXPECT_EQ(events, restoreEvents) << "retry still restores auto-hide after taskbarHidden is cleared";
+    EXPECT_TRUE(remaining.Empty());
+    EXPECT_FALSE(fs::exists(sysPath));
+    EXPECT_FALSE(ApplyUndoLeftover(sysPath.wstring(), ops));
+    EXPECT_EQ(events, restoreEvents);
+
+    events.clear();
+    ASSERT_TRUE(SaveChromeRecord(sysPath.wstring(), {.taskbarHidden = true}));
+    ASSERT_TRUE(ApplyUndoLeftover(sysPath.wstring(), ops));
+    EXPECT_EQ(events, std::vector<std::string>{"showTaskbars"}) << "user-owned auto-hide is left unchanged";
+    EXPECT_FALSE(fs::exists(sysPath));
+    EXPECT_FALSE(HasTmpFiles(temp.path));
 }
 
 TEST(PersistenceRecoveryTest, StartupHandoffFromLeftover)
 {
     using namespace atrium;
     const TempDir temp(L"atrium-persist-");
-    const fs::path dir = temp.path / L"startup_handoff";
-    fs::create_directories(dir);
-    const fs::path sysPath = dir / L"system.json";
-    const std::wstring priorQuiet = L"Microsoft.QuietHoursProfile.PriorityOnly";
-
+    const fs::path sysPath = temp.path / L"system.json";
     bool autoHideSucceeds = false;
-    bool autoPlayShown = false;
-    std::wstring currentQuiet;
     int setAutoHideCalls = 0;
-
-    UndoLeftoverOps undoOps{
-        .showTaskbars = [] {},
-        .setAutoHide = [&](bool) { return ++setAutoHideCalls, autoHideSucceeds; },
-        .notifications =
-            {
-                .quietProfile = [&] { return currentQuiet; },
-                .restoreQuietProfile = [&](const wchar_t*) { return false; },
-                .restoreAutoPlayBanner = [&] { return false; },
-            },
-        .saveRecord = [&](const ChromeRecord& rec) { return SaveChromeRecord(sysPath.wstring(), rec); },
+    const auto setAutoHide = [&](bool on) {
+        EXPECT_FALSE(on) << "must not claim a new auto-hide change";
+        ++setAutoHideCalls;
+        return autoHideSucceeds;
     };
+    const auto saveRecord = [&](const ChromeRecord& rec) { return SaveChromeRecord(sysPath.wstring(), rec); };
+    const UndoLeftoverOps undoOps{.showTaskbars = [] {}, .setAutoHide = setAutoHide, .saveRecord = saveRecord};
 
-    EXPECT_TRUE(SaveChromeRecord(sysPath.wstring(), {true, true, true, priorQuiet, true})) << "seed system.json for startup handoff";
+    ASSERT_TRUE(SaveChromeRecord(sysPath.wstring(), {.taskbarHidden = true, .autoHide = true}));
     ChromeRecord leftover{};
-    EXPECT_TRUE(ApplyUndoLeftover(sysPath.wstring(), undoOps, &leftover)) << "partial UndoLeftover outputs remaining record";
-    EXPECT_FALSE(leftover.taskbarHidden) << "leftover captures un-restored autoHide, quiet, quietRestore, autoPlayBanner";
-    EXPECT_TRUE(leftover.autoHide) << "leftover captures un-restored autoHide, quiet, quietRestore, autoPlayBanner";
-    EXPECT_TRUE(leftover.quiet) << "leftover captures un-restored autoHide, quiet, quietRestore, autoPlayBanner";
-    EXPECT_EQ(leftover.quietRestore, priorQuiet) << "leftover captures un-restored autoHide, quiet, quietRestore, autoPlayBanner";
-    EXPECT_TRUE(leftover.autoPlayBanner) << "leftover captures un-restored autoHide, quiet, quietRestore, autoPlayBanner";
+    ASSERT_TRUE(ApplyUndoLeftover(sysPath.wstring(), undoOps, &leftover));
+    EXPECT_FALSE(leftover.taskbarHidden);
+    ASSERT_TRUE(leftover.autoHide);
 
-    TaskbarChromeState tbState{false, leftover.autoHide};
-    TaskbarChromeOps tbOps{
+    const TaskbarChromeOps tbOps{
         .queryAutoHide = []() -> std::optional<bool> { return true; },
-        .setAutoHide = [&](bool) { return ++setAutoHideCalls, autoHideSucceeds; },
+        .setAutoHide = setAutoHide,
         .hasShellTaskbar = [] { return true; },
         .hideTaskbars = [] {},
         .showTaskbars = [] {},
         .watch = [] {},
         .stopWatch = [] {},
-        .scheduleRefit = [] {},
         .setHidden = [](bool) {},
-        .saveRecord = [&](const ChromeRecord& rec) { return SaveChromeRecord(sysPath.wstring(), rec); },
-    };
-    const NotificationRecoveryOps bnOps{
-        .quietProfile = [&] { return currentQuiet; },
-        .restoreQuietProfile =
-            [&](const wchar_t* profile) {
-                currentQuiet = profile;
-                return true;
-            },
-        .restoreAutoPlayBanner =
-            [&] {
-                autoPlayShown = true;
-                return true;
-            },
+        .saveRecord = saveRecord,
     };
 
-    // Taskbar changes must preserve adopted notification recovery records.
-    ApplyTaskbarHidden(true, tbState, leftover, tbOps);
+    TaskbarChromeState state{false, leftover.autoHide};
+    ApplyTaskbarHidden(false, state, tbOps);
+    EXPECT_EQ(setAutoHideCalls, 2) << "clean exit retries auto-hide even when Atrium never hid the taskbar";
+    EXPECT_TRUE(state.autoHideOurs);
+
+    ApplyTaskbarHidden(true, state, tbOps);
+    EXPECT_TRUE(state.hidden);
+    EXPECT_TRUE(state.autoHideOurs);
+    EXPECT_EQ(setAutoHideCalls, 2) << "hiding preserves the adopted auto-hide obligation";
     winrt::Windows::Data::Json::JsonObject parsed{nullptr};
-    EXPECT_TRUE(ParseJsonFile(sysPath, parsed)) << "SetTaskbarHidden preserves leftover quiet, quietRestore and autoPlayBanner";
-    EXPECT_TRUE(JsonFlag(parsed, L"taskbarHidden")) << "SetTaskbarHidden preserves leftover quiet, quietRestore and autoPlayBanner";
-    EXPECT_TRUE(JsonFlag(parsed, L"autoHide")) << "SetTaskbarHidden preserves leftover quiet, quietRestore and autoPlayBanner";
-    EXPECT_TRUE(JsonFlag(parsed, L"quiet")) << "SetTaskbarHidden preserves leftover quiet, quietRestore and autoPlayBanner";
-    EXPECT_EQ(JsonText(parsed, L"quietRestore"), priorQuiet) << "SetTaskbarHidden preserves leftover quiet, quietRestore and autoPlayBanner";
-    EXPECT_TRUE(JsonFlag(parsed, L"autoPlayBanner")) << "SetTaskbarHidden preserves leftover quiet, quietRestore and autoPlayBanner";
-
-    // Clean exit retries notification recovery without creating new ownership.
-    currentQuiet = kQuietProfile;
-    RestoreNotificationChrome(leftover, bnOps);
-    EXPECT_EQ(currentQuiet, priorQuiet);
-    EXPECT_TRUE(autoPlayShown);
-    EXPECT_FALSE(leftover.quiet);
-    EXPECT_TRUE(leftover.quietRestore.empty());
-    EXPECT_FALSE(leftover.autoPlayBanner);
-    ASSERT_TRUE(SaveChromeRecord(sysPath.wstring(), leftover));
     ASSERT_TRUE(ParseJsonFile(sysPath, parsed));
-    EXPECT_TRUE(JsonFlag(parsed, L"autoHide")) << "retrying only notifications preserves the remaining taskbar obligation";
-    EXPECT_FALSE(JsonFlag(parsed, L"quiet"));
-    EXPECT_FALSE(JsonFlag(parsed, L"autoPlayBanner"));
-    EXPECT_FALSE(parsed.HasKey(L"quietRestore"));
+    EXPECT_TRUE(JsonFlag(parsed, L"taskbarHidden"));
+    EXPECT_TRUE(JsonFlag(parsed, L"autoHide"));
 
-    // Failure C: ApplyTaskbarHidden(false) must retry autoHide when hidden==false but autoHideOurs==true
-    TaskbarChromeState tbRetry{false, true};
     autoHideSucceeds = true;
-    const int beforeCalls = setAutoHideCalls;
-    ApplyTaskbarHidden(false, tbRetry, {}, tbOps);
-    EXPECT_EQ(setAutoHideCalls, beforeCalls + 1) << "ApplyTaskbarHidden(false) retries leftover autoHide when hidden==false";
-    EXPECT_FALSE(tbRetry.autoHideOurs) << "ApplyTaskbarHidden(false) retries leftover autoHide when hidden==false";
-    EXPECT_FALSE(fs::exists(sysPath)) << "ApplyTaskbarHidden(false) retries leftover autoHide when hidden==false";
-    EXPECT_FALSE(HasTmpFiles(dir)) << "startup handoff test leaves no .tmp files";
+    ApplyTaskbarHidden(false, state, tbOps);
+    EXPECT_EQ(setAutoHideCalls, 3);
+    EXPECT_FALSE(state.hidden);
+    EXPECT_FALSE(state.autoHideOurs);
+    EXPECT_FALSE(fs::exists(sysPath));
+    EXPECT_FALSE(HasTmpFiles(temp.path));
+}
+
+TEST(PersistenceRecoveryTest, LegacyHideBannersRemainsASettingsField)
+{
+    using namespace atrium;
+    Settings saved;
+    ASSERT_TRUE(Settings::FromJson(LR"({"hideBanners":true})", Settings{}, saved));
+    for (const bool development : {false, true}) {
+        Settings effective = saved;
+        ApplyNotificationRuntimePolicy(effective, development);
+        EXPECT_FALSE(effective.hideBanners);
+    }
+    EXPECT_TRUE(saved.hideBanners);
+    EXPECT_NE(saved.ToJson().find(L"\"hideBanners\":true"), std::wstring::npos);
 }
 
 TEST(PersistenceRecoveryTest, LogonTaskDecisions)

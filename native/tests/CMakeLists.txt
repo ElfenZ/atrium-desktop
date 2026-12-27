@@ -57,7 +57,6 @@ add_executable(atrium_unit_tests
     popup_rect.cpp
     power_card_hit.cpp
     quick_toggles.cpp
-    quiet_profile.cpp
     search_query_tests.cpp
     shell_launch.cpp
     shell_taskbar.cpp

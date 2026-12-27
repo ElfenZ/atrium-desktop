@@ -250,9 +250,9 @@ void ClearAgentPid(const std::wstring& path)
         DeleteFileW(path.c_str());
 }
 
-// While Windows' taskbar or its banners are hidden, a second Atrium.exe (`--guard`, RunGuard)
-// watches this one: however it ends (a crash past the exception filter, abort, being killed),
-// what it changed in Windows is put back at once; while it does not respond, the taskbar shows.
+// While Windows' taskbar is hidden, a second Atrium.exe (`--guard`, RunGuard)
+// watches this one. It restores the taskbar after an unexpected exit and shows
+// the taskbar while Atrium is not responding.
 void EnsureGuard(HANDLE& guard)
 {
     if (guard && WaitForSingleObject(guard, 0) == WAIT_TIMEOUT)
@@ -323,10 +323,10 @@ int RunGuard(DWORD pid, const wchar_t* hostClass, uint64_t generation)
             static_cast<unsigned long long>(activeGeneration));
         return 0;
     }
-    // A clean exit put everything back (system.json is gone); anything else is put back here.
+    // Windows.Data.Json needs a COM apartment to read the taskbar recovery record.
     if (SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) {
         if (SystemChrome::UndoLeftover())
-            Log(L"guard: Atrium (%lu) ended without putting Windows back (exit 0x%08lX): done here", pid, code);
+            Log(L"guard: processed Atrium (%lu) taskbar recovery record (exit 0x%08lX)", pid, code);
         CoUninitialize();
     }
     return 0;

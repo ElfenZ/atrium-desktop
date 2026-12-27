@@ -73,58 +73,6 @@ void Check(bool ok, const char* name)
 
 bool Signalled(HANDLE event, DWORD timeout = kWaitMs) { return WaitForSingleObject(event, timeout) == WAIT_OBJECT_0; }
 
-void Recovery()
-{
-    constexpr wchar_t priority[] = L"Microsoft.QuietHoursProfile.PriorityOnly";
-    std::wstring current;
-    std::wstring requested;
-    int reads = 0, writes = 0, autoPlay = 0;
-    bool available = false;
-    const NotificationRecoveryOps ops{
-        .quietProfile =
-            [&] {
-                ++reads;
-                return current;
-            },
-        .restoreQuietProfile =
-            [&](const wchar_t* profile) {
-                ++writes;
-                requested = profile;
-                return available;
-            },
-        .restoreAutoPlayBanner =
-            [&] {
-                ++autoPlay;
-                return available;
-            },
-    };
-    ChromeRecord record{};
-    current = kQuietProfile;
-    RestoreNotificationChrome(record, ops);
-    Check(record.Empty() && reads == 0 && writes == 0 && autoPlay == 0, "user-owned AlarmsOnly without a record is untouched");
-
-    record = {.quiet = true, .quietRestore = priority, .autoPlayBanner = true};
-    current.clear();
-    RestoreNotificationChrome(record, ops);
-    Check(record.quiet && record.quietRestore == priority && record.autoPlayBanner && writes == 0 && autoPlay == 1,
-          "unavailable DND and failed AutoPlay keep recovery obligations");
-    current = kQuietProfile;
-    RestoreNotificationChrome(record, ops);
-    Check(record.quiet && record.autoPlayBanner && writes == 1 && requested == priority, "failed DND write remains retryable");
-    available = true;
-    RestoreNotificationChrome(record, ops);
-    Check(record.Empty() && writes == 2 && autoPlay == 3 && requested == priority, "retry restores recorded profile and AutoPlay");
-
-    record = {.quiet = true, .quietRestore = kQuietProfileOff};
-    current = priority;
-    RestoreNotificationChrome(record, ops);
-    Check(record.Empty() && writes == 2, "a different user-selected profile wins over legacy recovery");
-    record = {.quiet = true, .quietRestore = kQuietProfile};
-    current = kQuietProfile;
-    RestoreNotificationChrome(record, ops);
-    Check(record.Empty() && writes == 3 && requested == kQuietProfileOff, "even malformed legacy records cannot apply AlarmsOnly");
-}
-
 void LegacyRecoveryPersistence()
 {
     wchar_t executable[32768]{};
@@ -135,59 +83,29 @@ void LegacyRecoveryPersistence()
     }
     const std::wstring dir(executable, length);
     const std::wstring path = dir.substr(0, dir.find_last_of(L'\\') + 1) + L"notification-recovery-" + std::to_wstring(GetCurrentProcessId()) + L".json";
-    const ChromeRecord original{.taskbarHidden = true, .quiet = true, .quietRestore = kQuietProfileOff, .autoPlayBanner = true};
-    if (!SaveChromeRecord(path, original)) {
-        Check(false, "write the isolated recovery fixture");
+    constexpr wchar_t legacy[] = LR"({"taskbarHidden":false,"autoHide":false,"quiet":true,"quietPriority":true,
+        "quietRestore":"Microsoft.QuietHoursProfile.Unrestricted","autoPlayBanner":true})";
+    if (!WriteTextFile(path, legacy)) {
+        Check(false, "write the isolated legacy recovery fixture");
         return;
     }
-    const auto read = [&](const ChromeRecord& expected) {
-        ChromeRecord parsed;
-        const UndoLeftoverOps readOps{.showTaskbars = [] {}, .restoreNotifications = false, .saveRecord = [](const ChromeRecord&) { return true; }};
-        return ApplyUndoLeftover(path, readOps, &parsed) && parsed.quiet == expected.quiet && parsed.quietRestore == expected.quietRestore &&
-               parsed.autoPlayBanner == expected.autoPlayBanner;
-    };
-    std::wstring current = kQuietProfile;
-    bool servicesAvailable = false;
-    int quietReads = 0, quietWrites = 0, autoPlayWrites = 0;
+    int shellCalls = 0;
     const UndoLeftoverOps guard{
-        .showTaskbars = [] {},
-        .notifications =
-            {
-                .quietProfile =
-                    [&] {
-                        ++quietReads;
-                        return current;
-                    },
-                .restoreQuietProfile =
-                    [&](const wchar_t*) {
-                        ++quietWrites;
-                        return servicesAvailable;
-                    },
-                .restoreAutoPlayBanner =
-                    [&] {
-                        ++autoPlayWrites;
-                        return servicesAvailable;
-                    },
-            },
-        .saveRecord = [&](const ChromeRecord& updated) { return SaveChromeRecord(path, updated); },
+        .showTaskbars = [&] { ++shellCalls; },
+        .setAutoHide = [&](bool) { return ++shellCalls, true; },
+        .saveRecord = [&](const ChromeRecord& record) { return SaveChromeRecord(path, record); },
     };
-    Check(ApplyUndoLeftover(path, guard) && read(original) && quietWrites == 1 && autoPlayWrites == 1,
-          "a failed legacy recovery leaves both durable obligations available for retry");
-    current = kQuietProfileOff; // The user, not Atrium, changed Windows before the next recovery attempt.
-    servicesAvailable = true;
     {
-        // Allow the guard to read the fixture, but force the atomic replace to fail.
+        // Cleanup may fail, but the old fields must not become pending recovery.
         winrt::handle lock{CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr)};
-        Check(lock.get() != INVALID_HANDLE_VALUE, "lock the synthetic recovery file against replacement");
-        ChromeRecord pending;
-        Check(ApplyUndoLeftover(path, guard, &pending) && pending.quiet && pending.quietRestore == original.quietRestore && current == kQuietProfileOff &&
-                  quietWrites == 1 && read(original),
-              "a guard retry respects a user-owned profile and retains the disk record if cleanup fails");
+        Check(lock.get() != INVALID_HANDLE_VALUE, "lock the synthetic recovery file against deletion");
+        ChromeRecord pending{.taskbarHidden = true, .autoHide = true};
+        Check(ApplyUndoLeftover(path, guard, &pending) && pending.Empty() && shellCalls == 0 && ReadTextFile(path) == legacy,
+              "locked notification-only legacy record leaves no pending work and touches no taskbar state");
     }
-    Check(ApplyUndoLeftover(path, guard) && quietReads == 3 && quietWrites == 1 && autoPlayWrites == 3,
-          "a later guard can clear the record without rewriting the user-owned profile");
-    Check(!ApplyUndoLeftover(path, guard) && quietReads == 3 && quietWrites == 1 && autoPlayWrites == 3,
-          "no recovery record means no access to Windows Do Not Disturb or AutoPlay");
+    Check(ApplyUndoLeftover(path, guard) && shellCalls == 0 && GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES,
+          "an unlocked notification-only legacy record is discarded without touching the taskbar");
+    Check(!ApplyUndoLeftover(path, guard) && shellCalls == 0, "the discarded record cannot trigger another recovery attempt");
 }
 
 void SourcePolicy()
@@ -458,6 +376,20 @@ struct Centre {
         return nullptr;
     }
 };
+
+void LocalSilence()
+{
+    Centre c;
+    c.notes.SetDoNotDisturb(true);
+    const bool dndPopup = c.notes.Post(Notice{.source = L"atrium", .app = L"Atrium", .title = L"Do not disturb"});
+    Check(c.notes.DoNotDisturb() && !dndPopup && Access::Popup(c.notes).empty() && c.notes.Unread() == 1,
+          "Atrium Do Not Disturb suppresses the popup and keeps the notice unread in the centre");
+
+    c.notes.SetDoNotDisturb(false);
+    c.notes.Post(Notice{.source = L"atrium", .app = L"Atrium", .title = L"Silent delivery"}, true);
+    Check(!c.notes.DoNotDisturb() && Access::Popup(c.notes).empty() && Access::Listed(c.notes).size() == 2 && c.notes.Unread() == 2,
+          "explicitly silent delivery still adds an unread notice without queueing a popup");
+}
 
 void CardText()
 {
@@ -759,9 +691,9 @@ int main()
 {
     ShutdownLog(); // failure scenarios must never create or append to the installed app log
     winrt::init_apartment();
-    Recovery();
     LegacyRecoveryPersistence();
     SourcePolicy();
+    LocalSilence();
     CardText();
     BadgeFilteredCentre();
     ClicksFollowTheirCard();
