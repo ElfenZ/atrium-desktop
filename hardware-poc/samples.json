@@ -1,0 +1,1703 @@
+{
+  "started": "2026-12-15T17:17:27.160+08:00",
+  "capabilities": {
+    "ok": true,
+    "data": {
+      "elevated": false,
+      "os": {
+        "ok": true,
+        "value": {
+          "caption": "Microsoft Windows 11 \u4e13\u4e1a\u7248",
+          "version": "10.0.26300",
+          "build": "26300"
+        }
+      },
+      "machine": {
+        "ok": true,
+        "value": {
+          "vendor": "ASUSTeK COMPUTER INC.",
+          "model": "ROG Flow X13 GV301QH",
+          "bios": "GV301QH.418",
+          "bios_date": "2025-12-24T08:00:00.0000000+08:00"
+        }
+      },
+      "cpu": {
+        "ok": true,
+        "value": {
+          "name": "AMD Ryzen 9 5900HS with Radeon Graphics",
+          "cores": 8,
+          "threads": 16,
+          "max_mhz": 3301,
+          "current_mhz_reported": 3301,
+          "load_percentage": 12,
+          "socket": "FP6"
+        }
+      },
+      "display_devices": {
+        "ok": true,
+        "value": {
+          "status": "OK",
+          "name": "AMD Radeon(TM) Graphics",
+          "hardware_id": "VEN_1002&DEV_1638&SUBSYS_149C1043&REV_C4",
+          "problem": "CM_PROB_NONE"
+        }
+      },
+      "nvidia_pci_function_present": {
+        "ok": true,
+        "value": false
+      },
+      "acpi_fan_devices": {
+        "ok": true,
+        "value": 0
+      },
+      "win32_fan": {
+        "ok": true,
+        "value": 0
+      },
+      "win32_temperature_probe": {
+        "ok": true,
+        "value": 0
+      },
+      "acpi_thermal_zone_wmi": {
+        "ok": false,
+        "error": "\u62d2\u7edd\u8bbf\u95ee ",
+        "id": "HRESULT 0x80041003,Microsoft.Management.Infrastructure.CimCmdlets.GetCimInstanceCommand"
+      },
+      "asus_wmi_schema": {
+        "ok": true,
+        "value": {
+          "methods": [
+            "INIT",
+            "BSTS",
+            "SFUN",
+            "WDOG",
+            "KBNI",
+            "SCDG",
+            "SPEC",
+            "OSVR",
+            "VERS",
+            "GLCD",
+            "ANVI",
+            "MWGF",
+            "DSTS",
+            "DEVS"
+          ],
+          "invoked": false
+        }
+      },
+      "battery": {
+        "ok": true,
+        "value": {
+          "name": "ASUS Battery",
+          "status": 2,
+          "charge_percent": 94,
+          "design_voltage_mv": 15480
+        }
+      },
+      "battery_status_wmi": {
+        "ok": true,
+        "value": {
+          "power_online": true,
+          "charging": false,
+          "discharging": true,
+          "charge_rate": 0,
+          "discharge_rate": 0
+        }
+      }
+    }
+  },
+  "counter_paths": {
+    "zone_dK": "\\Thermal Zone Information(*)\\High Precision Temperature",
+    "zone_K": "\\Thermal Zone Information(*)\\Temperature",
+    "package_power_pdh": "\\Energy Meter(RAPL_Package0_PKG)\\Power",
+    "package_time_pdh": "\\Energy Meter(RAPL_Package0_PKG)\\Time",
+    "energy_domains_pdh": "\\Energy Meter(*)\\Energy",
+    "power_meter_raw": "\\Power Meter(*)\\Power",
+    "power_meter_budget_raw": "\\Power Meter(*)\\Power Budget",
+    "disk_read_Bps": "\\PhysicalDisk(_Total)\\Disk Read Bytes/sec",
+    "disk_write_Bps": "\\PhysicalDisk(_Total)\\Disk Write Bytes/sec",
+    "adapter_dedicated_B": "\\GPU Adapter Memory(*)\\Dedicated Usage",
+    "adapter_shared_B": "\\GPU Adapter Memory(*)\\Shared Usage"
+  },
+  "samples": [
+    {
+      "at": "2026-12-15T17:17:35.295+08:00",
+      "warmup": true,
+      "collect_status": "VALID_DATA",
+      "values": {
+        "zone_dK": [
+          {
+            "instance": "\\_TZ.THRM",
+            "value": 3402.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "zone_K": [
+          {
+            "instance": "\\_TZ.THRM",
+            "value": 340.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "package_power_pdh": [
+          {
+            "instance": "",
+            "value": null,
+            "status": "INVALID_PATH",
+            "valid": false
+          }
+        ],
+        "package_time_pdh": [
+          {
+            "instance": "RAPL_Package0_PKG",
+            "value": 136060804.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "energy_domains_pdh": [
+          {
+            "instance": "RAPL_Package0_Core4_CORE",
+            "value": 24734153787500.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core0_CORE",
+            "value": 21145226900000.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_PKG",
+            "value": 300259746612500.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core6_CORE",
+            "value": 32388226725000.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core3_CORE",
+            "value": 21906079150000.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core5_CORE",
+            "value": 28220196100000.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core2_CORE",
+            "value": 31078620008333.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core1_CORE",
+            "value": 18984251487500.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core7_CORE",
+            "value": 24100261600000.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "_Total",
+            "value": 502816762370833.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "power_meter_raw": [
+          {
+            "instance": "Power Meter (0)",
+            "value": 0.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "_Total",
+            "value": 0.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "power_meter_budget_raw": [
+          {
+            "instance": "Power Meter (0)",
+            "value": 0.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "_Total",
+            "value": 0.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "disk_read_Bps": [
+          {
+            "instance": "",
+            "value": null,
+            "status": "INVALID_PATH",
+            "valid": false
+          }
+        ],
+        "disk_write_Bps": [
+          {
+            "instance": "",
+            "value": null,
+            "status": "INVALID_PATH",
+            "valid": false
+          }
+        ],
+        "adapter_dedicated_B": [
+          {
+            "instance": "luid_0x00000000_0x00014BC2_phys_0",
+            "value": 0.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "luid_0x00000000_0x00010039_phys_0",
+            "value": 481533952.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "adapter_shared_B": [
+          {
+            "instance": "luid_0x00000000_0x00014BC2_phys_0",
+            "value": 8192.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "luid_0x00000000_0x00010039_phys_0",
+            "value": 761024512.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ]
+      },
+      "elapsed_ms": 11.66
+    },
+    {
+      "at": "2026-12-15T17:17:37.297+08:00",
+      "warmup": false,
+      "collect_status": "VALID_DATA",
+      "values": {
+        "zone_dK": [
+          {
+            "instance": "\\_TZ.THRM",
+            "value": 3402.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "zone_K": [
+          {
+            "instance": "\\_TZ.THRM",
+            "value": 340.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "package_power_pdh": [
+          {
+            "instance": "RAPL_Package0_PKG",
+            "value": 15396.420202,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "package_time_pdh": [
+          {
+            "instance": "RAPL_Package0_PKG",
+            "value": 136062807.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "energy_domains_pdh": [
+          {
+            "instance": "RAPL_Package0_Core0_CORE",
+            "value": 21145800037500.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core1_CORE",
+            "value": 18984755262500.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core2_CORE",
+            "value": 31079887912500.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core3_CORE",
+            "value": 21906717350000.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core4_CORE",
+            "value": 24735048866666.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core5_CORE",
+            "value": 28220786462500.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core6_CORE",
+            "value": 32389442895833.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core7_CORE",
+            "value": 24100986004166.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_PKG",
+            "value": 300268311179166.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "_Total",
+            "value": 502831735970831.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "power_meter_raw": [
+          {
+            "instance": "Power Meter (0)",
+            "value": 0.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "_Total",
+            "value": 0.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "power_meter_budget_raw": [
+          {
+            "instance": "Power Meter (0)",
+            "value": 0.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "_Total",
+            "value": 0.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "disk_read_Bps": [
+          {
+            "instance": "_Total",
+            "value": 222944.891569,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "disk_write_Bps": [
+          {
+            "instance": "_Total",
+            "value": 3293039.224087,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "adapter_dedicated_B": [
+          {
+            "instance": "luid_0x00000000_0x00010039_phys_0",
+            "value": 481533952.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "luid_0x00000000_0x00014BC2_phys_0",
+            "value": 0.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "adapter_shared_B": [
+          {
+            "instance": "luid_0x00000000_0x00010039_phys_0",
+            "value": 761024512.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "luid_0x00000000_0x00014BC2_phys_0",
+            "value": 8192.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ]
+      },
+      "elapsed_ms": 1.82
+    },
+    {
+      "at": "2026-12-15T17:17:39.303+08:00",
+      "warmup": false,
+      "collect_status": "VALID_DATA",
+      "values": {
+        "zone_dK": [
+          {
+            "instance": "\\_TZ.THRM",
+            "value": 3402.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "zone_K": [
+          {
+            "instance": "\\_TZ.THRM",
+            "value": 340.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "package_power_pdh": [
+          {
+            "instance": "RAPL_Package0_PKG",
+            "value": 16036.962128,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "package_time_pdh": [
+          {
+            "instance": "RAPL_Package0_PKG",
+            "value": 136064813.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "energy_domains_pdh": [
+          {
+            "instance": "RAPL_Package0_Core0_CORE",
+            "value": 21146410708333.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core1_CORE",
+            "value": 18985260316666.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core2_CORE",
+            "value": 31081161612500.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core3_CORE",
+            "value": 21907413837500.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core4_CORE",
+            "value": 24735985329166.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core5_CORE",
+            "value": 28221355904166.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core6_CORE",
+            "value": 32390769691666.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core7_CORE",
+            "value": 24101767333333.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_PKG",
+            "value": 300277247279166.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "_Total",
+            "value": 502847372012496.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "power_meter_raw": [
+          {
+            "instance": "Power Meter (0)",
+            "value": 0.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "_Total",
+            "value": 0.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "power_meter_budget_raw": [
+          {
+            "instance": "Power Meter (0)",
+            "value": 0.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "_Total",
+            "value": 0.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "disk_read_Bps": [
+          {
+            "instance": "_Total",
+            "value": 287904.574182,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "disk_write_Bps": [
+          {
+            "instance": "_Total",
+            "value": 2848417.595631,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "adapter_dedicated_B": [
+          {
+            "instance": "luid_0x00000000_0x00010039_phys_0",
+            "value": 481533952.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "luid_0x00000000_0x00014BC2_phys_0",
+            "value": 0.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "adapter_shared_B": [
+          {
+            "instance": "luid_0x00000000_0x00010039_phys_0",
+            "value": 761024512.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "luid_0x00000000_0x00014BC2_phys_0",
+            "value": 8192.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ]
+      },
+      "elapsed_ms": 5.96
+    },
+    {
+      "at": "2026-12-15T17:17:41.305+08:00",
+      "warmup": false,
+      "collect_status": "VALID_DATA",
+      "values": {
+        "zone_dK": [
+          {
+            "instance": "\\_TZ.THRM",
+            "value": 3392.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "zone_K": [
+          {
+            "instance": "\\_TZ.THRM",
+            "value": 339.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "package_power_pdh": [
+          {
+            "instance": "RAPL_Package0_PKG",
+            "value": 13560.855588,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "package_time_pdh": [
+          {
+            "instance": "RAPL_Package0_PKG",
+            "value": 136066815.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "energy_domains_pdh": [
+          {
+            "instance": "RAPL_Package0_Core0_CORE",
+            "value": 21146866825000.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core1_CORE",
+            "value": 18985631691666.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core2_CORE",
+            "value": 31082397862500.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core3_CORE",
+            "value": 21907907704166.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core4_CORE",
+            "value": 24736827308333.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core5_CORE",
+            "value": 28221949229166.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core6_CORE",
+            "value": 32391998679166.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core7_CORE",
+            "value": 24102406345833.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_PKG",
+            "value": 300284789854166.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "_Total",
+            "value": 502860775499996.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "power_meter_raw": [
+          {
+            "instance": "Power Meter (0)",
+            "value": 0.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "_Total",
+            "value": 0.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "power_meter_budget_raw": [
+          {
+            "instance": "Power Meter (0)",
+            "value": 0.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "_Total",
+            "value": 0.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "disk_read_Bps": [
+          {
+            "instance": "_Total",
+            "value": 171836.175494,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "disk_write_Bps": [
+          {
+            "instance": "_Total",
+            "value": 1225355.584776,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "adapter_dedicated_B": [
+          {
+            "instance": "luid_0x00000000_0x00010039_phys_0",
+            "value": 481533952.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "luid_0x00000000_0x00014BC2_phys_0",
+            "value": 0.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "adapter_shared_B": [
+          {
+            "instance": "luid_0x00000000_0x00010039_phys_0",
+            "value": 761024512.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "luid_0x00000000_0x00014BC2_phys_0",
+            "value": 8192.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ]
+      },
+      "elapsed_ms": 1.69
+    },
+    {
+      "at": "2026-12-15T17:17:43.307+08:00",
+      "warmup": false,
+      "collect_status": "VALID_DATA",
+      "values": {
+        "zone_dK": [
+          {
+            "instance": "\\_TZ.THRM",
+            "value": 3392.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "zone_K": [
+          {
+            "instance": "\\_TZ.THRM",
+            "value": 339.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "package_power_pdh": [
+          {
+            "instance": "RAPL_Package0_PKG",
+            "value": 15081.698612,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "package_time_pdh": [
+          {
+            "instance": "RAPL_Package0_PKG",
+            "value": 136068817.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "energy_domains_pdh": [
+          {
+            "instance": "RAPL_Package0_Core0_CORE",
+            "value": 21147441100000.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core1_CORE",
+            "value": 18986171904166.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core2_CORE",
+            "value": 31083670820833.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core3_CORE",
+            "value": 21908535016666.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core4_CORE",
+            "value": 24737642491666.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core5_CORE",
+            "value": 28222783116666.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core6_CORE",
+            "value": 32393225558333.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core7_CORE",
+            "value": 24103071616666.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_PKG",
+            "value": 300293177691666.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "_Total",
+            "value": 502875719316662.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "power_meter_raw": [
+          {
+            "instance": "Power Meter (0)",
+            "value": 0.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "_Total",
+            "value": 0.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "power_meter_budget_raw": [
+          {
+            "instance": "Power Meter (0)",
+            "value": 0.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "_Total",
+            "value": 0.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "disk_read_Bps": [
+          {
+            "instance": "_Total",
+            "value": 319139.659062,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "disk_write_Bps": [
+          {
+            "instance": "_Total",
+            "value": 998334.318092,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "adapter_dedicated_B": [
+          {
+            "instance": "luid_0x00000000_0x00010039_phys_0",
+            "value": 481533952.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "luid_0x00000000_0x00014BC2_phys_0",
+            "value": 0.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "adapter_shared_B": [
+          {
+            "instance": "luid_0x00000000_0x00010039_phys_0",
+            "value": 761024512.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "luid_0x00000000_0x00014BC2_phys_0",
+            "value": 8192.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ]
+      },
+      "elapsed_ms": 1.95
+    },
+    {
+      "at": "2026-12-15T17:17:45.310+08:00",
+      "warmup": false,
+      "collect_status": "VALID_DATA",
+      "values": {
+        "zone_dK": [
+          {
+            "instance": "\\_TZ.THRM",
+            "value": 3392.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "zone_K": [
+          {
+            "instance": "\\_TZ.THRM",
+            "value": 339.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "package_power_pdh": [
+          {
+            "instance": "RAPL_Package0_PKG",
+            "value": 14680.569742,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "package_time_pdh": [
+          {
+            "instance": "RAPL_Package0_PKG",
+            "value": 136070819.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "energy_domains_pdh": [
+          {
+            "instance": "RAPL_Package0_Core0_CORE",
+            "value": 21148001100000.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core1_CORE",
+            "value": 18986675766666.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core2_CORE",
+            "value": 31084984804166.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core3_CORE",
+            "value": 21909134225000.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core4_CORE",
+            "value": 24738510604166.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core5_CORE",
+            "value": 28223456158333.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core6_CORE",
+            "value": 32394570141666.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core7_CORE",
+            "value": 24103766383333.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_PKG",
+            "value": 300301341204166.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "_Total",
+            "value": 502890440387496.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "power_meter_raw": [
+          {
+            "instance": "Power Meter (0)",
+            "value": 0.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "_Total",
+            "value": 0.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "power_meter_budget_raw": [
+          {
+            "instance": "Power Meter (0)",
+            "value": 0.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "_Total",
+            "value": 0.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "disk_read_Bps": [
+          {
+            "instance": "_Total",
+            "value": 108415.630473,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "disk_write_Bps": [
+          {
+            "instance": "_Total",
+            "value": 556397.197898,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "adapter_dedicated_B": [
+          {
+            "instance": "luid_0x00000000_0x00010039_phys_0",
+            "value": 481533952.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "luid_0x00000000_0x00014BC2_phys_0",
+            "value": 0.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "adapter_shared_B": [
+          {
+            "instance": "luid_0x00000000_0x00010039_phys_0",
+            "value": 761024512.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "luid_0x00000000_0x00014BC2_phys_0",
+            "value": 8192.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ]
+      },
+      "elapsed_ms": 2.77
+    },
+    {
+      "at": "2026-12-15T17:17:47.313+08:00",
+      "warmup": false,
+      "collect_status": "VALID_DATA",
+      "values": {
+        "zone_dK": [
+          {
+            "instance": "\\_TZ.THRM",
+            "value": 3392.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "zone_K": [
+          {
+            "instance": "\\_TZ.THRM",
+            "value": 339.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "package_power_pdh": [
+          {
+            "instance": "RAPL_Package0_PKG",
+            "value": 13528.008804,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "package_time_pdh": [
+          {
+            "instance": "RAPL_Package0_PKG",
+            "value": 136072822.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "energy_domains_pdh": [
+          {
+            "instance": "RAPL_Package0_Core0_CORE",
+            "value": 21148422775000.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core1_CORE",
+            "value": 18987060637500.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core2_CORE",
+            "value": 31086353362500.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core3_CORE",
+            "value": 21909633137500.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core4_CORE",
+            "value": 24739304270833.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core5_CORE",
+            "value": 28223919370833.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core6_CORE",
+            "value": 32395921725000.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core7_CORE",
+            "value": 24104398445833.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_PKG",
+            "value": 300308868945833.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "_Total",
+            "value": 502903882670832.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "power_meter_raw": [
+          {
+            "instance": "Power Meter (0)",
+            "value": 0.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "_Total",
+            "value": 0.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "power_meter_budget_raw": [
+          {
+            "instance": "Power Meter (0)",
+            "value": 0.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "_Total",
+            "value": 0.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "disk_read_Bps": [
+          {
+            "instance": "_Total",
+            "value": 38602.460318,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "disk_write_Bps": [
+          {
+            "instance": "_Total",
+            "value": 480613.413227,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "adapter_dedicated_B": [
+          {
+            "instance": "luid_0x00000000_0x00010039_phys_0",
+            "value": 481533952.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "luid_0x00000000_0x00014BC2_phys_0",
+            "value": 0.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "adapter_shared_B": [
+          {
+            "instance": "luid_0x00000000_0x00010039_phys_0",
+            "value": 761024512.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "luid_0x00000000_0x00014BC2_phys_0",
+            "value": 8192.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ]
+      },
+      "elapsed_ms": 2.44
+    },
+    {
+      "at": "2026-12-15T17:17:49.315+08:00",
+      "warmup": false,
+      "collect_status": "VALID_DATA",
+      "values": {
+        "zone_dK": [
+          {
+            "instance": "\\_TZ.THRM",
+            "value": 3392.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "zone_K": [
+          {
+            "instance": "\\_TZ.THRM",
+            "value": 339.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "package_power_pdh": [
+          {
+            "instance": "RAPL_Package0_PKG",
+            "value": 13181.332722,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "package_time_pdh": [
+          {
+            "instance": "RAPL_Package0_PKG",
+            "value": 136074825.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "energy_domains_pdh": [
+          {
+            "instance": "RAPL_Package0_Core0_CORE",
+            "value": 21148852304166.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core1_CORE",
+            "value": 18987428258333.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core2_CORE",
+            "value": 31087667862500.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core3_CORE",
+            "value": 21910137812500.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core4_CORE",
+            "value": 24740076737500.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core5_CORE",
+            "value": 28224433258333.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core6_CORE",
+            "value": 32397210041666.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core7_CORE",
+            "value": 24105004062500.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_PKG",
+            "value": 300316202116666.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "_Total",
+            "value": 502917012454164.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "power_meter_raw": [
+          {
+            "instance": "Power Meter (0)",
+            "value": 0.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "_Total",
+            "value": 0.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "power_meter_budget_raw": [
+          {
+            "instance": "Power Meter (0)",
+            "value": 0.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "_Total",
+            "value": 0.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "disk_read_Bps": [
+          {
+            "instance": "_Total",
+            "value": 55219.992441,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "disk_write_Bps": [
+          {
+            "instance": "_Total",
+            "value": 3521808.406818,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "adapter_dedicated_B": [
+          {
+            "instance": "luid_0x00000000_0x00010039_phys_0",
+            "value": 481533952.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "luid_0x00000000_0x00014BC2_phys_0",
+            "value": 0.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "adapter_shared_B": [
+          {
+            "instance": "luid_0x00000000_0x00010039_phys_0",
+            "value": 761024512.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "luid_0x00000000_0x00014BC2_phys_0",
+            "value": 8192.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ]
+      },
+      "elapsed_ms": 1.74
+    },
+    {
+      "at": "2026-12-15T17:17:51.323+08:00",
+      "warmup": false,
+      "collect_status": "VALID_DATA",
+      "values": {
+        "zone_dK": [
+          {
+            "instance": "\\_TZ.THRM",
+            "value": 3382.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "zone_K": [
+          {
+            "instance": "\\_TZ.THRM",
+            "value": 338.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "package_power_pdh": [
+          {
+            "instance": "RAPL_Package0_PKG",
+            "value": 12941.321151,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "package_time_pdh": [
+          {
+            "instance": "RAPL_Package0_PKG",
+            "value": 136076833.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "energy_domains_pdh": [
+          {
+            "instance": "RAPL_Package0_Core0_CORE",
+            "value": 21149265858333.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core1_CORE",
+            "value": 18987791700000.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core2_CORE",
+            "value": 31088820954166.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core3_CORE",
+            "value": 21910623833333.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core4_CORE",
+            "value": 24740803700000.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core5_CORE",
+            "value": 28225098925000.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core6_CORE",
+            "value": 32398384687500.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_Core7_CORE",
+            "value": 24105548287500.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "RAPL_Package0_PKG",
+            "value": 300323419375000.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "_Total",
+            "value": 502929757320832.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "power_meter_raw": [
+          {
+            "instance": "Power Meter (0)",
+            "value": 0.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "_Total",
+            "value": 0.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "power_meter_budget_raw": [
+          {
+            "instance": "Power Meter (0)",
+            "value": 0.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "_Total",
+            "value": 0.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "disk_read_Bps": [
+          {
+            "instance": "_Total",
+            "value": 356751.154306,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "disk_write_Bps": [
+          {
+            "instance": "_Total",
+            "value": 252964.363882,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "adapter_dedicated_B": [
+          {
+            "instance": "luid_0x00000000_0x00010039_phys_0",
+            "value": 483762176.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "luid_0x00000000_0x00014BC2_phys_0",
+            "value": 0.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ],
+        "adapter_shared_B": [
+          {
+            "instance": "luid_0x00000000_0x00010039_phys_0",
+            "value": 757485568.0,
+            "status": "VALID_DATA",
+            "valid": true
+          },
+          {
+            "instance": "luid_0x00000000_0x00014BC2_phys_0",
+            "value": 8192.0,
+            "status": "VALID_DATA",
+            "valid": true
+          }
+        ]
+      },
+      "elapsed_ms": 7.18
+    }
+  ],
+  "add_status": {
+    "zone_dK": "VALID_DATA",
+    "zone_K": "VALID_DATA",
+    "package_power_pdh": "VALID_DATA",
+    "package_time_pdh": "VALID_DATA",
+    "energy_domains_pdh": "VALID_DATA",
+    "power_meter_raw": "VALID_DATA",
+    "power_meter_budget_raw": "VALID_DATA",
+    "disk_read_Bps": "VALID_DATA",
+    "disk_write_Bps": "VALID_DATA",
+    "adapter_dedicated_B": "VALID_DATA",
+    "adapter_shared_B": "VALID_DATA"
+  }
+}

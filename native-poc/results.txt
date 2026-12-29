@@ -1,0 +1,82 @@
+vcvars: C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat
+core lib: C:\Program File\System\Atrium-Dev\atrium-desktop\native\build\win-x64\core\atrium_core_lib.lib
+harness.cpp
+wpn_store.cpp
+listener_snapshot.cpp
+source_filter.cpp
+banner_chrome.cpp
+ui_block.cpp
+main.cpp
+正在生成代码...
+
+built: C:\Program File\System\Atrium-Dev\native-poc\build\poc.exe
+Atrium native POC - offline synthetic checks
+production data dir: C:\Program File\System\Atrium-Dev\native-poc\data\runtime
+production log: C:\Program File\System\Atrium-Dev\native-poc\data\runtime\logs\core.log
+synthetic stores: C:\Program File\System\Atrium-Dev\native-poc\data\runtime\poc-cases\run-27728-131352281
+
+[wpn-store]
+  SyntheticStoreIsReadableByProductionReaders
+    ok
+  SignatureIsTheChangeGate
+    ok
+  UnreadableStoreIsNulloptNotAnEmptySignature
+    ok
+[listener-snapshot]
+  FirstReadIsBaselineThenNewAndUpdated
+    ok
+  RepeatedCardIdentityUsesProductionRules
+    ok
+  WithdrawalsOnDismissalAndAlwaysMode
+    ok
+  FilteredToastStillWithdraws
+    ok
+  DirectoryWatchSeesACommit
+    ok
+  WaitDebounceAndBackoffMath
+    ok
+  DatabaseFileNameFilter
+    ok
+[source-filter]
+  MessengerResolution
+    ok
+  WindowsListenerMasterSwitchGatesEverything
+    ok
+  QqHasItsOwnSwitch
+    ok
+  OtherSourcesDoNotLeak
+    ok
+  FilterGatesTheCardNotTheSeenEntry
+    ok
+  FilterDoesNotKeepTheToastOutOfTheSeenMap
+    ok
+[banner-chrome]
+  HideRecordsBeforeTouchingDndAndAutoPlay
+    ok
+  RestorePutsBackTheUsersProfile
+    ok
+  UserChoiceWinsOverAtrium
+    ok
+  FailedRestoreKeepsTheRecoveryRecord
+    ok
+  UnavailableServiceKeepsOnlyWhatChanged
+    ok
+  SaveFailureLeavesTheShellAlone
+    ok
+  UndoLeftoverRestoresACrashedRun
+    ok
+  CorruptRecordIsDroppedSafely
+    ok
+  PlanQuietRules
+    ok
+[ui-block-simulation]
+  HeldPanelDefersTheSinglePopup
+    ok
+  HoldTimerShowsTheCardWhenThePanelClosedFirst
+    ok
+  QuietCausedByAtriumDoesNotSuppressTheCard
+    ok
+  PopupClosesOnItsTimeoutAndTheCardStays
+    ok
+
+POC: 29 test(s), 29 passed, 0 failed (a test reports every failed check inside it)
