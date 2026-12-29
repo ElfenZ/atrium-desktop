@@ -126,7 +126,7 @@ void PostMessengerCard(Messenger m, DWORD pid)
     Log(L"notify: %s flashed (pid %lu) with no card: a plain one", InfoOf(m).key, pid);
     const auto it = g_app.messengerSources.find({m, pid});
     const MessengerSourceMeta meta = it != g_app.messengerSources.end() ? it->second : MessengerSourceMeta{};
-    g_app.notes->Post(BuildMessengerCardNotice(m, pid, meta));
+    g_app.notes->Post(BuildMessengerCardNotice(m, pid, meta), !MessengerFlashUsesPopup(m));
     if (g_app.displaySettings.barBadges && !MessengerMainInForeground(m, pid)) {
         g_app.messengerBadges.OnMessage(m, pid);
         HandleBadgesMessage();
@@ -191,7 +191,7 @@ void HandleWinKeyMessage(WPARAM w)
 NoticeSourceSettings CurrentNoticeSourceSettings()
 {
     const Settings& s = g_app.displaySettings;
-    return {g_app.barOn.value_or(true), s.notifyListener, s.notifyWeChat, s.notifyQQ, s.notifyFeishu, s.notifyWeCom, s.notifyDingTalk};
+    return {s.bar, s.notifyListener, s.notifyWeChat, s.notifyQQ, s.notifyFeishu, s.notifyWeCom, s.notifyDingTalk};
 }
 
 struct QqCandidate {
@@ -416,36 +416,44 @@ void RecordNoticeAppBadge(const Notice& n)
         HandleBadgesMessage();
 }
 
+void HandleNotice(Notice n)
+{
+    const bool windows = IsWindowsToast(n);
+    const bool wechat = n.source == L"wechat";
+    const bool feishu = n.source == L"feishu";
+    if (!g_app.notes || ((windows || wechat || feishu) && IsDevelopmentBuild()) || (windows && !g_app.listener) || (wechat && !g_app.wechat) ||
+        (feishu && !g_app.feishu))
+        return;
+    if (!n.unread) {
+        g_app.notes->Post(std::move(n));
+        return;
+    }
+    const Messenger messenger = MessengerOfNotice(n.source, n.app, n.appId);
+    RecordNoticeAppBadge(n);
+    if (!NoticeSourceEnabled(n.source, messenger, CurrentNoticeSourceSettings()))
+        return;
+    if (messenger == Messenger::QQ)
+        CorrelateQqNotice(n);
+    g_app.alerts.Noticed(messenger, GetTickCount64(), n.pid);
+    const bool wechatTracked = messenger == Messenger::WeChat && g_app.wechat && g_app.wechat->ReadingPid(n.pid);
+    if (g_app.displaySettings.barBadges && messenger != Messenger::None && !wechatTracked && !MessengerMainInForeground(messenger, n.pid)) {
+        g_app.messengerBadges.OnMessage(messenger, n.pid);
+        HandleBadgesMessage();
+    }
+    g_app.notes->Post(std::move(n));
+}
+
 void HandleNoticeMessage(LPARAM l)
 {
-    if (auto n = TakePosted<Notice>(l)) {
-        if (!n->unread) {
-            if (g_app.notes)
-                g_app.notes->Post(*n);
-            return;
-        }
-        const Messenger messenger = MessengerOfNotice(n->source, n->app, n->appId);
-        RecordNoticeAppBadge(*n);
-        const bool sourceActive = n->source == L"wechat"  ? bool(g_app.wechat) :
-                                  n->source == L"feishu"  ? bool(g_app.feishu) :
-                                  n->source == L"windows" ? bool(g_app.listener) :
-                                                            true;
-        if (g_app.notes && sourceActive && NoticeSourceEnabled(n->source, messenger, CurrentNoticeSourceSettings())) {
-            if (messenger == Messenger::QQ)
-                CorrelateQqNotice(*n);
-            if (n->source == L"wechat" && n->unread && (n->title != Tr(L"New message") || !n->body.empty()))
-                g_app.notes->Post(Notice{.source = L"wechat", .title = Tr(L"New message"), .unread = false, .pid = n->pid});
-            g_app.notes->Post(*n);
-            if (n->unread) {
-                g_app.alerts.Noticed(messenger, GetTickCount64(), n->pid);
-                const bool wechatTracked = messenger == Messenger::WeChat && g_app.wechat && g_app.wechat->ReadingPid(n->pid);
-                if (g_app.displaySettings.barBadges && messenger != Messenger::None && !wechatTracked && !MessengerMainInForeground(messenger, n->pid)) {
-                    g_app.messengerBadges.OnMessage(messenger, n->pid);
-                    HandleBadgesMessage();
-                }
-            }
-        }
-    }
+    if (auto n = TakePosted<Notice>(l))
+        HandleNotice(std::move(*n));
+}
+
+void HandleWindowsNotices()
+{
+    if (g_app.listener)
+        for (Notice& n : g_app.listener->TakeNotices())
+            HandleNotice(std::move(n));
 }
 
 void HandleUpdateReadyMessage()
@@ -527,6 +535,8 @@ void HandleTrayIconsMessage(HWND h, WPARAM w)
     if (g_app.trayPanel)
         g_app.trayPanel->Refresh();
     ForMenuBars([](MenuBar& bar) { bar.TrayChanged(); });
+    if (IsDevelopmentBuild())
+        return; // tray display/clicks above are independent of IM and badge fallbacks
     struct FlashingKey {
         std::wstring hostKey;
         DWORD pid = 0;
@@ -617,7 +627,7 @@ void HandleUsbMessage()
         notice.title = Tr(L"USB device removed");
         notice.body = TrFormat(L"\"%s\" has been removed from the computer.", list.c_str());
     }
-    g_app.notes->Post(std::move(notice));
+    g_app.notes->Post(std::move(notice), ejected); // Windows already announces successful ejects
 }
 
 void HandleStatusTimer()
@@ -752,6 +762,7 @@ void HandleCloseMessage(HWND h)
     // Stop display-change re-registration and release Atrium's AppBars before restoring the
     // Windows taskbar so Explorer never sees both reservations stacked (#449).
     g_app.displaysReady = false;
+    g_app.listener.reset();
     ReleaseAllAppBars();
     if (g_app.chrome)
         g_app.chrome->RestoreForExit();
@@ -763,6 +774,7 @@ void HandleEndSessionMessage(WPARAM w)
     if (w) {
         Log(L"core: session ending");
         g_app.displaysReady = false;
+        g_app.listener.reset();
         ReleaseAllAppBars();
         if (g_app.chrome)
             g_app.chrome->RestoreForExit();
@@ -799,7 +811,7 @@ void ReleaseAllAppBars()
 
 // The chat apps' own switches (Settings ▸ Notifications ▸ Sources); other apps' Windows
 // notifications follow notifyListener.
-bool MessengerOn(Messenger m) { return MessengerEnabled(m, CurrentNoticeSourceSettings()); }
+bool MessengerOn(Messenger m) { return !IsDevelopmentBuild() && MessengerEnabled(m, CurrentNoticeSourceSettings()); }
 
 void MessengerFlashed(const std::wstring& program, DWORD pid, const std::wstring& hostKey)
 {
@@ -840,7 +852,7 @@ BadgeApp BadgeAppOfWindow(HWND root)
 
 void BadgeAppFlashed(HWND window, const std::wstring& program)
 {
-    if (!g_app.barOn.value_or(true) || !g_app.displaySettings.barBadges)
+    if (IsDevelopmentBuild() || !g_app.barOn.value_or(true) || !g_app.displaySettings.barBadges)
         return;
     BadgeApp app = BadgeAppOfProgram(program);
     if (app == BadgeApp::None && window)
@@ -932,7 +944,7 @@ bool HandleUiAndStatusMessage(HWND h, UINT m, WPARAM w, LPARAM l, LRESULT& resul
     case WM_ATRIUM_AGENT_DRAG_OVER: HandleAgentDragOverMessage(w); return true;
     case WM_ATRIUM_AGENT_DRAG_LEAVE: HandleAgentDragLeaveMessage(); return true;
     case WM_ATRIUM_AGENT_DROP_FILES: HandleAgentDropFilesMessage(l); return true;
-    case WM_LISTENER_ACCESS: ApplyShellSettings(g_app.displaySettings); return true;
+    case WM_WINDOWS_NOTICES: HandleWindowsNotices(); return true;
     case WM_GAME_WATCH: SyncGamePause(); return true;
     case WM_JUMP_LIST_READY: HandleAppMenuJumpListReady(l); return true;
     default: return false;

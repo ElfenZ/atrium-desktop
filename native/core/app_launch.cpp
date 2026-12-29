@@ -55,6 +55,8 @@ bool AdvanceGenerationOrRelease(HANDLE mutex, int& exitCode, const wchar_t* reas
     return false;
 }
 
+bool SameHostMode(HWND host) { return (GetPropW(host, kDevelopmentHostProp) != nullptr) == IsDevelopmentBuild(); }
+
 bool SignalOtherOpenSettings(HWND other)
 {
     if (other && PostMessageW(other, WM_OPEN_SETTINGS, 0, 0) != 0)
@@ -190,7 +192,7 @@ std::optional<int> HandleLaunchCommand(const CoreLaunchOptions& launch, HINSTANC
         return std::nullopt;
     const std::wstring selfExe = ModulePath();
     HWND other = FindWindowForExecutable(kHostClass, selfExe);
-    if (!other)
+    if (!other || !SameHostMode(other))
         return 0;
     return QuitOtherInstance(other, 10000, selfExe) ? 0 : 1;
 }
@@ -232,6 +234,13 @@ HANDLE AcquireInstanceMutex(int& exitCode, bool replace)
     }
     const std::wstring selfExe = ModulePath();
     HWND other = FindWindowW(kHostClass, nullptr);
+    // Keep a single shell owner without forwarding a launch to the other mode.
+    if (other && !SameHostMode(other)) {
+        if (mutex)
+            CloseHandle(mutex);
+        exitCode = 1;
+        return nullptr;
+    }
     const bool same = other && SameExecutableWindow(other, selfExe);
     if ((same || !other) && !replace) {
         SignalOtherOpenSettings(other);

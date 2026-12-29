@@ -38,10 +38,9 @@ public:
     std::function<bool()> held;
     // True while Do Not Disturb is on only to hide the system's banners
     // (Atrium's setting): the cards still pop up then.
-    std::function<bool()> quietIsOurs;
     std::function<void()> onUpdatePopupShown;
 
-    bool Post(Notice n, bool silent = false);
+    bool Post(Notice n, bool silent = false); // Windows toasts always go straight to the center
     void ClearPreparedUpdate();
     void PanelsChanged(); // a panel opened: the cards on screen step aside
     void ToggleCenter(bool expand = false);
@@ -128,7 +127,7 @@ private:
     void Click(Mode mode, const std::wstring& id);
     void Activate(uint64_t id);
     void Remove(uint64_t id);
-    bool MergeOrIgnoreDuplicate(Notice& n);
+    bool MergeOrIgnoreDuplicate(Notice& n, bool& silent);
     void Changed();       // unread count, layout of visible windows
     void Layout(Mode mode);
     void LayoutCorner(Mode mode, View& v, size_t shownCount);

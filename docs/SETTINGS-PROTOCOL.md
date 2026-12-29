@@ -105,14 +105,14 @@
 | `notifyHideBody` | bool | | false | 隐藏通知正文；同时把通知窗口排除在截图和屏幕共享之外 |
 | `notifyShowIcon` | bool | | true | 在通知卡片左侧显示来源应用图标并采用紧凑横幅排版（取不到图标时显示柔和铃铛徽章；关闭后恢复纯文字三行卡片） |
 | `notifyFullscreen` | bool | | false | 全屏应用在前（例如全屏视频、浏览器 F11）时也弹出通知卡片；游戏在前时不弹出 |
-| `notifyListener` | bool | | true | 通过 UserNotificationListener 把其他应用的 Windows 通知显示为 Atrium 卡片（系统横幅仍会出现，除非用户在 Windows 里关闭该应用的横幅）；微信、QQ、飞书、企业微信、钉钉的通知由各自的开关决定 |
+| `notifyListener` | bool | | true | 允许通知访问时，通过 UserNotificationListener 将 Windows 通知静默加入 Atrium 通知中心；横幅仍由 Windows 按用户设置显示。QQ 由独立开关控制，其余已识别的 IM 还须打开对应来源。 |
 | `notifyWeChat` | bool | | true | 读取微信的会话列表（UI 自动化，只读），非免打扰会话有新的未读消息时显示卡片；窗口打开过一次后，关到托盘也能读到会话名与摘要；读不到时，微信为消息闪烁即显示“微信 · 新消息” |
 | `wechatBlockOfficial` | bool | | false | 屏蔽微信公众号通知（设置里微信那一行开关旁的“屏蔽公众号”，微信通知打开时才可勾选）：会话列表里“公众号”“订阅号”“服务号”这几行有新消息时不显示卡片。微信的界面只给出会话的显示名，单独列成一个会话的服务号仍按普通会话提醒 |
 | `wechatReadDb` | bool | | false | 微信消息详情（实验性）：默认关闭；开启后以只读方式在内存中读取微信 4.x 本地加密数据库获取会话名与消息预览（不写入磁盘、不注入或修改微信进程），作为 UI 自动化不可读时的补充；仅在 `notifyWeChat` 与 `bar` 均开启时生效 |
 | `notifyFeishu` | bool | | true | 读取飞书自己的消息弹窗里的文字（UI 自动化，只读），同时显示为 Atrium 卡片 |
-| `notifyQQ` | bool | | true | QQ 的消息：它的 Windows 通知；QQ 缩在托盘里闪烁却没有通知时，显示一张“QQ · 新消息”卡片 |
-| `notifyWeCom` | bool | | true | 企业微信的消息：它的窗口或托盘图标闪烁时，显示一张“企业微信 · 新消息”卡片 |
-| `notifyDingTalk` | bool | | true | 钉钉的消息：同上，“钉钉 · 新消息” |
+| `notifyQQ` | bool | | true | QQ 的 Windows 通知静默入中心，不从托盘闪烁生成卡片。 |
+| `notifyWeCom` | bool | | true | 企业微信的窗口或托盘图标闪烁时，静默加入一条“企业微信 · 新消息”。 |
+| `notifyDingTalk` | bool | | true | 钉钉的消息：同上，静默加入一条“钉钉 · 新消息”。 |
 | `attentionLight` | bool | | true | 应用请求注意（窗口或托盘图标闪烁，例如新消息）时，任务栏图标底板亮白色、运行圆点变白，直到切到该应用；指针停在该图标上或放大波及它时暂时隐藏 |
 | `attentionBounce` | bool | | false | 应用开始请求注意时，任务栏图标跳动三下（与启动时的跳动相同）；指针停在该图标上时不跳 |
 | `moonrise` | bool | | true | 浮标通知：栏收起期间应用请求注意时，沿 Dock 所在的屏幕边缘显现薄海面；应用图标从海面之下浮起、界面/振荡/稳定漂浮后回落沉入海面。游戏时由 `moonriseGameHide` 控制。关闭时已在屏幕上的浮标立即收起 |
@@ -122,7 +122,7 @@
 | `moonQuality` | string | balanced / best / none | balanced | 浮标画质：平衡、最佳、无效果（30 fps、关闭粒子/波光/彩虹） |
 | `moonEdge` | string | dock / bottom | dock | 海面边缘：跟随 Dock 所在边或固定到屏幕底边 |
 | `barBadges` | bool | | true | 在任务栏图标右上角显示未读消息角标（微信、网页应用及在标题中给出未读数的邮件和聊天软件） |
-| `bar` | bool | | true | 玻璃任务栏模块：关闭时栏的窗口隐藏，开始菜单、托盘、控制中心、日历与通知中心随之关闭，通知来源停止接收（Windows 自己的横幅照常出现），`hideTaskbar` 与 `hideBanners` 不再生效；渲染线程继续为小组件与菜单绘制玻璃。与 `widgets`、`stageManager` 互不依赖 |
+| `bar` | bool | | true | 玻璃任务栏模块：关闭时栏的窗口隐藏，开始菜单、托盘、控制中心、日历与通知中心随之关闭，通知来源停止接收，`hideTaskbar` 不再生效；Windows 的横幅不受影响；渲染线程继续为小组件与菜单绘制玻璃。与 `widgets`、`stageManager` 互不依赖 |
 | `widgets` | bool | | true | 桌面小组件；布局由 Core 存于 `widgets.json`（D35）。中号时钟和中号数字时钟的世界时钟城市可在小组件右键菜单“更改城市…”里逐个换，存为该小组件的 `cities`（城市名数组，按显示顺序；没有这一项时用北京、东京、伦敦、纽约，数字时钟用后三个） |
 | `widgetDisplayMode` | string | `all` / `desktop` | `all` | 桌面小组件的多显示器模式：`all`（默认，每个已连接显示器各自独立显示小组件，首次接入的显示器从桌面显示器复制初始布局与内容，之后独立维护，拔出隐藏保留、重连恢复）；`desktop`（仅在 `desktopDisplay` 指定的桌面显示器上显示，其余显示器的小组件隐藏保留） |
 | `widgetsOnRight` | bool | | false | 小组件逻辑网格从右侧排布；切换时镜像现有列，不改写 `widgets.json` |
@@ -148,12 +148,12 @@
 | `stageExcluded` | string[] | | Windows 截图工具 | 不参与台前调度的应用名单：这些应用的窗口永远不会被台前调度收起，任务栏菜单也不提供“添加到当前组”；每项可以是可执行文件名（如 `wechat.exe`，匹配任意安装路径）、完整应用键，或包名前缀（如 `microsoft.screensketch_`，按 AUMID 前缀匹配），以反斜杠结尾的文件夹路径匹配其中所有程序（设置中心“查找游戏”加入的 Steam、Epic 游戏即按安装文件夹；Xbox Game Bar 识别过的游戏按程序完整路径），不区分大小写。核心发现正在运行的游戏（游戏商店库目录里的程序、Game Bar 识别过的游戏；Wallpaper Engine 不算游戏）不在名单里时，会按同样的格式自动加入并保存；用户删掉的条目在该游戏下次运行时会再加回来。另外，占满整个屏幕的窗口（全屏游戏、全屏视频）无论是否在名单里都不会被收起。默认只包含 Windows 截图工具（SnippingTool / ScreenClippingHost / ScreenSketch 包），其他截图工具可在设置中心自行添加；清空名单即全部参与台前调度 |
 | `imeBubble` | bool | | true | 输入法泡泡：`imeStatus` 开启时，任务栏收起期间切换输入语言，屏幕底部升起一个液态玻璃泡泡显示新状态后破裂；连续切换合并为一个；全屏窗口在前时不弹；关闭时已在屏幕上的泡泡立即收起 |
 | `imeStatus` | bool | | true | 任务栏在托盘与状态之间显示前台窗口的输入：中/あ/가（拉丁输入为 a/A，A 表示 CapsLock）。点击时，开着的输入法在中文和英文之间切换，否则切到下一种输入语言。探测由事件驱动（前台切换、输入法窗口的显示/隐藏、Shift/CapsLock/Win+Space/Ctrl+Space 按键），只在事件后读取一次，不轮询 |
-| `hideTaskbar` | bool | | true | Atrium 运行时隐藏系统任务栏（并设为自动隐藏）；新安装默认开启，没有这一项的旧设置文件按关闭读取，关闭或退出时恢复（D37）。隐藏期间另有一个看护进程（`Atrium.exe --guard <pid>`）：Atrium 无论怎样结束（崩溃、被结束进程），它都立刻还原任务栏、自动隐藏设置和请勿打扰；Atrium 约 15 秒无响应时先显示任务栏 |
+| `hideTaskbar` | bool | | true | Atrium 运行时隐藏系统任务栏（并设为自动隐藏）；新安装默认开启，没有这一项的旧设置文件按关闭读取，关闭或退出时恢复（D37）。隐藏期间另有一个看护进程（`Atrium.exe --guard <pid>`）：Atrium 无论怎样结束（崩溃、被结束进程），它都立刻还原任务栏和自动隐藏设置，并重试旧版本记录的通知恢复义务；Atrium 约 15 秒无响应时先显示任务栏 |
 | `hideTaskbarKeepWindow` | bool | | false | `hideTaskbar` 的隐藏方式：开启时不隐藏系统任务栏的窗口，而是给它设一个空的窗口区域（看不见、点不到，`IsWindowVisible` 仍为真），输入法状态栏、加速球等按系统任务栏是否可见判断全屏的悬浮小工具就不会跟着消失（#153）；关闭、恢复或看护进程还原时清掉这个区域 |
 | `windowPeek` | bool | | true | 速览窗口：指针停在任务栏窗口预览的某张画面上片刻，该窗口在原位置显示，同一显示器上的其他窗口被淡化；任务栏和预览留在上面，指针离开或点击后结束；最小化的窗口不速览 |
 | `genieMinimize` | bool | | false | 最小化的神奇效果：窗口最小化时像 macOS 一样“倒进”它在任务栏上的图标（两侧向图标弯曲、画面滑入）；开启时最前面的窗口不播放系统自己的最小化动画，恢复窗口仍是系统动画；台前调度接管的窗口不受影响 |
 | `genieSpeed` | string | `fastest` / `fast` / `normal` / `slow` | `normal` | 最小化神奇效果速度档位：`fastest`（280 ms）、`fast`（400 ms）、`normal`（560 ms，默认）、`slow`（760 ms）；在“任务栏”设置页开启 `genieMinimize` 后可调节 |
-| `hideBanners` | bool | | false | 打开“请勿打扰”（仅闹钟）去掉系统横幅，通知仍显示为 Atrium 卡片；Windows 已是“仅优先”等更宽松的勿扰模式时也改为“仅闹钟”；自动播放（AutoPlay）的 U 盘通知能穿透勿扰，另关掉它自己的横幅开关（通知仍在通知中心并成为 Atrium 卡片）；而“弹出成功”（可安全移除硬件）的系统提示在勿扰下被整体拦截（连通知中心都不进），Atrium 监听卷设备事件自己弹出拔出卡片（能确认弹出时与直接拔出的文案不同，不受本设置影响，`bar` 开着就有）。设备扫描与卷标读取在后台进行，也识别报告为固定介质的 USB 移动硬盘；失败的扫描不视作所有设备已拔出。关闭或退出时恢复原来的模式和开关（D37） |
+| `hideBanners` | bool | | false | 旧配置兼容字段，保留读写，但不再隐藏系统横幅，也不触发勿扰或自动播放设置变更。独立的 `system.json` 仅用于恢复旧版本留下的系统改动。 |
 | `winKeyStart` | bool | | false | 单独按下 Win 键时打开 Atrium 的开始菜单，Windows 的开始菜单不出现。低级键盘钩子在单独的线程上先扣下 Win 键：后面跟了别的键（Win + E 等）就把两个键一起交给 Windows，单独松开则 Windows 始终没有收到它。前台是管理员权限的窗口时（补发的按键送不进去）不拦截。Win + L 由系统在钩子之前处理，不受影响。需要打开 `bar` |
 | `remoteVisible` | bool | | false | 始终开启远控兼容，优先于自动模式。两项均关闭时保留原生采集。 |
 | `remoteAuto` | bool | | true | 自动识别 RustDesk（需接管托盘且图标可见）与 UU 远程（窗口特征）。任一匹配即开启兼容，全部断开约 5 秒后恢复。读取旧版时合并 rustDeskAuto 和 uuAuto。运行状态不回写。 |
@@ -176,9 +176,9 @@
 
 ## 管道
 
-- 名称：`\\.\pipe\Atrium.Core.<会话 ID>`；消息模式；拒绝远程客户端；Core 以 `FILE_FLAG_FIRST_PIPE_INSTANCE` 创建，其他进程无法预先占用名称。
+- 正式版保持 `\\.\pipe\Atrium.Core.<会话 ID>` 和 `\\.\pipe\Atrium.Lifecycle.<会话 ID>`。开发模式分别使用 `\\.\pipe\Atrium.Core.Development.<会话 ID>` 和 `\\.\pipe\Atrium.Lifecycle.Development.<会话 ID>`，不会回退到正式管道。消息模式，拒绝远程客户端；Core 以 `FILE_FLAG_FIRST_PIPE_INSTANCE` 创建。
 - DACL：使用当前进程令牌的 `TokenUser` SID 构建 `D:P(A;;GA;;;<userSid>)(A;;GA;;;SY)(A;;GA;;;BA)` 安全描述符；以管理员身份（高完整性）运行时附加 `S:(ML;;NW;;;ME)` 标签，使同一 Windows 用户的普通与提权 `Atrium.Settings.exe` 均可连接，同时隔离其他本地用户与低完整性进程。
-- Settings 连接后用 `GetNamedPipeServerProcessId` 核对对端的完整可执行路径，必须对应本分发目录的 Atrium.exe。不同安装位置不共用设置连接；另一实例已运行时明确提示，仍不支持两套任务栏并行。管道名称沿用内部标识 Atrium.Core。
+- Settings 连接后用 `GetNamedPipeServerProcessId` 核对对端的完整可执行路径，必须对应本分发目录的 Atrium.exe。不同安装位置不共用设置连接，即使可执行路径相同，开发和正式身份也不会共用连接。Core 仍只允许运行一套任务栏；启动时不会把打开设置的请求转给另一身份。
 - 同一时间只服务一个客户端。每条请求是一个 UTF-8 JSON 消息，对应一条回复。
 
 | 请求 | 回复 | 行为 |
@@ -209,6 +209,7 @@ Core 未运行时，Settings 直接读写设置文件，Core 下次启动生效�
 | （无） | 启动；若已在运行，则打开设置窗口 |
 | `--exit` | 请正在运行的实例退出，最多等 10 秒（安装、升级用） |
 | `--replace` | 启动时若同一目录已有实例在运行，先请求其退出并接管（如重启为管理员权限时使用） |
-| `--development` / development.txt | 显式开发身份：不注册正式卸载项、快捷方式或 Windows 自启。本地 CMake / dotnet 构建默认也是开发身份；tools/build.ps1 -Development 输出至 dist/Development/Atrium，正式打包显式关闭开发编译标记 |
+| `--development` / development.txt | 显式开发身份：默认数据目录为 `%LOCALAPPDATA%/AtriumDevelopment`，不读取正式版的状态。不注册正式卸载项、快捷方式或 Windows 自启；不读取真实 Windows 通知、IM 或未读角标，不修改系统勿扰或恢复旧版通知设置。托盘显示和点击保留。`tools/build.ps1 -Development` 输出至 `dist/Development/Atrium`。 |
+| `--data-dir <绝对路径>` | 仅 Development：覆盖默认数据目录。Core、Settings 和守护进程沿用同一开发身份和路径。 |
 | `--ready-event <name>` | 更新启动握手；核心在 UI 消息循环和管道就绪后确认，设置中心在窗口加载后确认；更新保持核心运行时，设置中心还必须成功读取对应核心的 state |
 | `--debug-capturable` | 仅开发：不排除捕获并冻结背景，用于截取真实画面 |

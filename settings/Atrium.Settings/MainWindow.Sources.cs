@@ -179,7 +179,7 @@ public sealed partial class MainWindow
             Option2Get = s => s.WeChatReadDb,
             Option2Set = (s, v) => s.WeChatReadDb = v,
         });
-        _sources.Add(new SourceVm(this, "QQ", "QQ's Windows notifications; when it flashes for a message without one, a card says there is a new message.",
+        _sources.Add(new SourceVm(this, "QQ", "QQ Windows notifications appear silently in the Atrium notification center.",
             Icon.Message, ["QQ.exe"], s => s.NotifyQQ, (s, v) => s.NotifyQQ = v)
         { Bundled = "qq" });
         _sources.Add(new SourceVm(this, "Feishu",
@@ -192,7 +192,7 @@ public sealed partial class MainWindow
         _sources.Add(new SourceVm(this, "DingTalk", "When DingTalk flashes for a new message, a card says so.",
             Icon.Message, ["DingTalk.exe"], s => s.NotifyDingTalk, (s, v) => s.NotifyDingTalk = v)
         { Bundled = "dingtalk" });
-        _sources.Add(new SourceVm(this, "Other apps", "Apps that send Windows notifications. Allow notification access in Windows privacy settings.",
+        _sources.Add(new SourceVm(this, "Other apps", "Windows shows its own banners. With notification access allowed in Windows privacy settings, Atrium copies new notifications to its center without a second popup.",
             Icon.Bell, [], s => s.NotifyListener, (s, v) => s.NotifyListener = v));
         for (int i = 0; i < _sources.Count; i++) _sources[i].DividerVisibility = i > 0 ? Visibility.Visible : Visibility.Collapsed;
         SourcesList.ItemsSource = _sources;

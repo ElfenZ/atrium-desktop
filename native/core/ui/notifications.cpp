@@ -174,14 +174,13 @@ int Notifications::QuietState() const
     QUERY_USER_NOTIFICATION_STATE state = QUNS_ACCEPTS_NOTIFICATIONS;
     if (FAILED(SHQueryUserNotificationState(&state)))
         return QUNS_ACCEPTS_NOTIFICATIONS;
-    const bool ours = state == QUNS_QUIET_TIME && quietIsOurs && quietIsOurs();
-    const bool checkFs = ours || state == QUNS_BUSY || state == QUNS_ACCEPTS_NOTIFICATIONS || state == QUNS_APP;
+    const bool checkFs = state == QUNS_BUSY || state == QUNS_ACCEPTS_NOTIFICATIONS || state == QUNS_APP;
     const HMONITOR fgMon = checkFs ? MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTONULL) : nullptr;
     const RECT bar = corner_ ? RECT{} : (barRect ? barRect() : (bellRect ? bellRect() : RECT{}));
     const HMONITOR popMon = checkFs ? MonitorFromRect(&bar, MONITOR_DEFAULTTOPRIMARY) : nullptr;
     const bool fs = (fgMon && FullScreenInFront(fgMon)) || (popMon && popMon != fgMon && FullScreenInFront(popMon));
     const bool game = fs && notifyFullscreen_ && ((fgMon && GameInFront(fgMon)) || (popMon && popMon != fgMon && GameInFront(popMon)));
-    if (notification::AcceptsNotificationPopup(state, ours, fs, notifyFullscreen_, game))
+    if (notification::AcceptsNotificationPopup(state, fs, notifyFullscreen_, game))
         return QUNS_ACCEPTS_NOTIFICATIONS;
     return (state == QUNS_ACCEPTS_NOTIFICATIONS || state == QUNS_APP) ? int(QUNS_BUSY) : int(state);
 }
@@ -212,11 +211,19 @@ void Notifications::ClearPreparedUpdate()
     Changed();
 }
 
-bool Notifications::MergeOrIgnoreDuplicate(Notice& n)
+bool Notifications::MergeOrIgnoreDuplicate(Notice& n, bool& silent)
 {
     // Repeats of the listener's notices, and bursts of the same title from one
     // app, become one card with a count.
     for (auto it = notices_.begin(); it != notices_.end(); ++it) {
+        if (notification::MatchesRecentFlashFallback(*it, n, MessengerAlerts::kQuietMs)) {
+            // Keep an already-visible popup in place, or update the center if it has gone.
+            n.id = it->id;
+            silent |= !it->popupSuppressed;
+            ShiftStack(Mode::Center, size_t(it - notices_.begin()), -1);
+            notices_.erase(it);
+            return true;
+        }
         const bool sameExternal = n.externalId && notification::HasExternalId(*it, n.externalId) && it->source == n.source;
         const bool burst = (!it->pid || !n.pid || it->pid == n.pid) && it->source == n.source && FoldCase(it->appId) == FoldCase(n.appId) && it->app == n.app &&
                            it->title == n.title && n.time - it->time < kMergeMs;
@@ -261,7 +268,7 @@ bool Notifications::Post(Notice n, bool silent)
     }
     n.time = GetTickCount64();
     notification::AddExternalId(n, n.externalId);
-    if (!MergeOrIgnoreDuplicate(n))
+    if (!MergeOrIgnoreDuplicate(n, silent))
         return true;
     if (!n.id)
         n.id = nextId_++;
@@ -288,9 +295,8 @@ bool Notifications::Post(Notice n, bool silent)
     }
     Log(L"notify: posted %llu from %s (%s)", n.id, n.app.c_str(), n.source.c_str());
 
-    // The open list shows it right away; otherwise it pops up, unless the user
-    // is in a full-screen app, presenting or in quiet hours.
-    if (silent || center_.surface->Visible()) {
+    // Windows owns its banners. Mirroring still updates the center and unread count.
+    if (silent || IsWindowsToast(n) || center_.surface->Visible()) {
         if (center_.surface->Visible())
             notices_.front().popupSuppressed = false;
         Changed();

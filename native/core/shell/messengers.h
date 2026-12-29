@@ -216,6 +216,10 @@ struct MessengerSourceMeta {
     std::wstring hostKey;
 };
 
+// These sources do not publish Windows toasts. A flash fallback is the only
+// Atrium popup when their dedicated reader supplied no notice.
+inline bool MessengerFlashUsesPopup(Messenger m) { return m == Messenger::WeChat || m == Messenger::Feishu; }
+
 struct NoticeSourceSettings {
     bool bar = true;
     bool notifyListener = false;
@@ -229,6 +233,8 @@ struct NoticeSourceSettings {
 // Returns whether a messenger's own notification toggle (or Other apps for None) is on.
 inline bool MessengerEnabled(Messenger m, const NoticeSourceSettings& s)
 {
+    if (!s.bar)
+        return false;
     switch (m) {
     case Messenger::WeChat: return s.notifyWeChat;
     case Messenger::QQ: return s.notifyQQ;
@@ -242,8 +248,10 @@ inline bool MessengerEnabled(Messenger m, const NoticeSourceSettings& s)
 // Gates incoming cards by source and resolved messenger without cross-source leakage.
 inline bool NoticeSourceEnabled(std::wstring_view source, Messenger messenger, const NoticeSourceSettings& s)
 {
+    if (!s.bar)
+        return false;
     if (source == L"atrium")
-        return s.bar;
+        return true;
     if (source == L"windows") {
         if (messenger == Messenger::QQ)
             return s.notifyQQ;

@@ -831,14 +831,13 @@ TEST(DisplaySettingsTest, NotificationQuietState)
         QUNS_ACCEPTS_NOTIFICATIONS, QUNS_APP, QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN, QUNS_PRESENTATION_MODE, QUNS_NOT_PRESENT, QUNS_QUIET_TIME,
     };
     for (QUERY_USER_NOTIFICATION_STATE s : states) {
-        for (int mask = 0; mask < 16; ++mask) {
-            const bool ours = (mask & 1) != 0;
-            const bool fs = (mask & 2) != 0;
-            const bool opt = (mask & 4) != 0;
-            const bool game = (mask & 8) != 0;
+        for (int mask = 0; mask < 8; ++mask) {
+            const bool fs = (mask & 1) != 0;
+            const bool opt = (mask & 2) != 0;
+            const bool game = (mask & 4) != 0;
             const bool allowFs = !fs || (opt && !game);
-            const bool expected = ((s == QUNS_QUIET_TIME && ours) || s == QUNS_ACCEPTS_NOTIFICATIONS || s == QUNS_APP || s == QUNS_BUSY) && allowFs;
-            EXPECT_EQ(notification::AcceptsNotificationPopup(s, ours, fs, opt, game), expected) << "notification quiet-state decision matches rule";
+            const bool expected = (s == QUNS_ACCEPTS_NOTIFICATIONS || s == QUNS_APP || s == QUNS_BUSY) && allowFs;
+            EXPECT_EQ(notification::AcceptsNotificationPopup(s, fs, opt, game), expected) << "notification quiet-state decision matches rule";
         }
     }
 }

@@ -81,12 +81,7 @@ struct ScopedEvent {
 
 } // namespace
 
-std::wstring SettingsPipeName()
-{
-    DWORD session = 0;
-    ProcessIdToSessionId(GetCurrentProcessId(), &session);
-    return L"\\\\.\\pipe\\Atrium.Core." + std::to_wstring(session);
-}
+std::wstring SettingsPipeName() { return CoreSessionPipeName(L"Core", IsDevelopmentBuild()); }
 
 SettingsServer::SettingsServer(HWND host, const Settings& saved, std::wstring pipeName, std::wstring settingsPath,
                                std::function<void(bool)> onAutoUpdateCommitted)

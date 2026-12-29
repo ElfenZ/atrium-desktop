@@ -125,13 +125,17 @@ internal sealed partial class CoreClient : IDisposable
         Func<BarSettings, string?>? writeFileOverride = null,
         string? lifecyclePipeName = null)
     {
-        int sessionId = Process.GetCurrentProcess().SessionId;
-        _pipeName = pipeName ?? "Atrium.Core." + sessionId;
-        _lifecyclePipeName = lifecyclePipeName ?? "Atrium.Lifecycle." + sessionId;
+        using var process = Process.GetCurrentProcess();
+        bool development = Development;
+        _pipeName = pipeName ?? DefaultPipeName("Core", process.SessionId, development);
+        _lifecyclePipeName = lifecyclePipeName ?? DefaultPipeName("Lifecycle", process.SessionId, development);
         _settingsPath = settingsPath ?? SettingsPath;
         _expectedServerExe = expectedServerExe;
         _writeFileOverride = writeFileOverride;
     }
+
+    internal static string DefaultPipeName(string service, int sessionId, bool development) =>
+        $"Atrium.{service}{(development ? ".Development" : "")}.{sessionId.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
 
     internal static bool TryParseDataDirArgument(string[] args, out string? dir, out bool specified)
     {
@@ -158,15 +162,22 @@ internal sealed partial class CoreClient : IDisposable
         return true;
     }
 
+    internal static string ResolveDataDirectory(string localAppData, string[] args, bool development)
+    {
+        if (development)
+        {
+            if (!TryParseDataDirArgument(args, out string? custom, out bool specified))
+                throw new ArgumentException("Invalid --data-dir argument; expected a fully qualified absolute path.", nameof(args));
+            if (specified && custom != null) return custom;
+        }
+        return Path.Combine(localAppData, development ? "AtriumDevelopment" : "Atrium");
+    }
+
     public static string DataDirectory
     {
         get
         {
-            string dir = Development
-                ? TryParseDataDirArgument(Environment.GetCommandLineArgs(), out string? custom, out bool specified)
-                    ? specified && custom != null ? custom : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Atrium")
-                    : throw new ArgumentException("Invalid --data-dir argument; expected a fully qualified absolute path.", "--data-dir")
-                : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Atrium");
+            string dir = ResolveDataDirectory(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Environment.GetCommandLineArgs(), Development);
             Directory.CreateDirectory(dir);
             return dir;
         }
@@ -180,19 +191,12 @@ internal sealed partial class CoreClient : IDisposable
     private readonly byte[] _readBuffer = new byte[4096];
     private NamedPipeClientStream? _pipe;
     private bool _connectionLost;
-    internal static bool Development
-    {
-        get
-        {
 #if ATRIUM_DEVELOPMENT
-            return true;
+    internal static bool Development => true;
 #else
-            string? exe = CoreExe();
-            return Environment.GetCommandLineArgs().Contains("--development") ||
-                (exe != null && File.Exists(Path.Combine(Path.GetDirectoryName(exe)!, "development.txt")));
+    internal static bool Development { get; } = Environment.GetCommandLineArgs().Contains("--development") ||
+        (CoreExe() is string exe && File.Exists(Path.Combine(Path.GetDirectoryName(exe)!, "development.txt")));
 #endif
-        }
-    }
     public string? LastSaveWarning { get; private set; }
     public string? ConnectionError { get; private set; }
 
@@ -218,12 +222,24 @@ internal sealed partial class CoreClient : IDisposable
         bool dev = development ?? Development;
         var list = new List<string>();
         if (replace) list.Add("--replace");
-        if (dev && TryParseDataDirArgument(args ?? Environment.GetCommandLineArgs(), out string? custom, out bool specified) &&
-            specified && custom != null)
+        if (dev)
         {
-            list.Add("--development");
-            list.Add("--data-dir");
-            list.Add(custom);
+            if (!TryParseDataDirArgument(args ?? Environment.GetCommandLineArgs(), out string? custom, out bool specified))
+                throw new ArgumentException("Invalid --data-dir argument; expected a fully qualified absolute path.", nameof(args));
+            if (specified && custom != null)
+            {
+                list.Add("--development");
+                list.Add("--data-dir");
+                list.Add(custom);
+            }
+            else if (!runAsAdmin && !replace)
+            {
+                return new ProcessStartInfo(exe) { UseShellExecute = true, Arguments = "--development" };
+            }
+            else
+            {
+                list.Add("--development");
+            }
         }
         if (runAsAdmin)
             return new ProcessStartInfo(exe) { UseShellExecute = true, Verb = "runas", Arguments = string.Join(" ", list.Select(QuoteArg)) };

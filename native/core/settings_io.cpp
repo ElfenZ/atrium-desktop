@@ -281,7 +281,7 @@ DataDirState ResolveDataDirState()
     if (state.dir.empty()) {
         PWSTR base = nullptr;
         if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &base)) && base)
-            state.dir = std::wstring(base) + L"\\Atrium";
+            state.dir = DefaultDataDirectory(base, IsDevelopmentBuild());
         CoTaskMemFree(base);
     }
     if (!state.dir.empty()) {
@@ -331,7 +331,7 @@ std::wstring DataDirectoryArgs()
 {
     const DataDirState state = ResolveDataDirState();
     if (!state.overridden)
-        return {};
+        return IsDevelopmentBuild() ? L" --development" : L"";
     std::wstring escaped = state.dir;
     const size_t tail = escaped.find_last_not_of(L'\\');
     escaped.append(tail == std::wstring::npos ? escaped.size() : escaped.size() - 1 - tail, L'\\');

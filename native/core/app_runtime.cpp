@@ -116,8 +116,10 @@ void RecordGames(const std::vector<TaskItem>& all)
 void OnTasksChanged()
 {
     const double t0 = ClockMs();
-    WithdrawForegroundMessenger(g_app.alerts, g_app.notes.get(), &g_app.messengerBadges, g_app.wechat.get(), g_app.tray.get(), g_app.tasks.get());
-    WithdrawForegroundBadgeApp();
+    if (!IsDevelopmentBuild()) {
+        WithdrawForegroundMessenger(g_app.alerts, g_app.notes.get(), &g_app.messengerBadges, g_app.wechat.get(), g_app.tray.get(), g_app.tasks.get());
+        WithdrawForegroundBadgeApp();
+    }
     const std::vector<TaskItem> all = g_app.tasks->Snapshot(true);
     RecordGames(all);
     SyncGamePause(false, false, &all);
@@ -176,7 +178,7 @@ void BindNoteAndWidgetCallbacks()
     g_app.notes->onUnread = [](int n) { ForBars([&](Bar& bar) { bar.SetUnread(n); }); };
     g_app.notes->onActivate = [](const Notice& n) { return RunNoticeAction(NoticeEnv(), n); };
     g_app.notes->resolveIcon = [](const Notice& n) { return ResolveNoticeIcon(NoticeEnv(), n); };
-    g_app.notes->quietIsOurs = g_app.control->quietIsOurs = [] { return g_app.chrome && g_app.chrome->QuietIsOurs(); };
+    g_app.control->requestDnd = [chrome = g_app.chrome.get()](bool on) { return chrome->SetUserQuietProfile(on); };
     g_app.control->onDnd = [](bool on) { g_app.notes->SetDoNotDisturb(on), ForBars([on](Bar& bar) { bar.SetDoNotDisturb(on); }); };
     g_app.notes->held = BarPopupOpen;
 }
@@ -498,11 +500,13 @@ void Reorder(const std::wstring& key, int to) { ReorderBarTask(MenuEnv(), key, t
 
 void HandleForegroundTaskChange(HWND)
 {
-    const bool clearedMessenger =
-        WithdrawForegroundMessenger(g_app.alerts, g_app.notes.get(), &g_app.messengerBadges, g_app.wechat.get(), g_app.tray.get(), g_app.tasks.get());
-    const bool clearedBadgeApp = WithdrawForegroundBadgeApp();
-    if ((clearedMessenger || clearedBadgeApp) && g_app.host)
-        PostMessageW(g_app.host, WM_BADGES, 0, 0);
+    if (!IsDevelopmentBuild()) {
+        const bool clearedMessenger =
+            WithdrawForegroundMessenger(g_app.alerts, g_app.notes.get(), &g_app.messengerBadges, g_app.wechat.get(), g_app.tray.get(), g_app.tasks.get());
+        const bool clearedBadgeApp = WithdrawForegroundBadgeApp();
+        if ((clearedMessenger || clearedBadgeApp) && g_app.host)
+            PostMessageW(g_app.host, WM_BADGES, 0, 0);
+    }
     if (g_app.host)
         PostMessageW(g_app.host, WM_GAME_WATCH, 1, 0);
 }
@@ -739,6 +743,7 @@ void ShutdownApp(HANDLE mutex, std::thread& startupThread)
 {
     g_app.desktopAgentStopping.store(true);
     g_app.displaysReady = false;
+    g_app.listener.reset();
     ClearGamePauseWatch();
     if (g_app.tray)
         g_app.tray->SetDesktopAgent(nullptr);
@@ -776,7 +781,7 @@ void ShutdownApp(HANDLE mutex, std::thread& startupThread)
         AbortStuckShutdown(mutex, L"core: exited (render thread stuck)");
         return;
     }
-    g_app.lifecycle.reset(), g_app.server.reset(), g_app.updates.reset(), g_app.listener.reset();
+    g_app.lifecycle.reset(), g_app.server.reset(), g_app.updates.reset();
     g_app.wechat.reset(), g_app.feishu.reset(), g_app.usb.reset();
     g_app.notes.reset(), g_app.widgets.reset(), g_app.calendar.reset(), g_app.control.reset();
     g_app.desktopIcons.reset();

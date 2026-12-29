@@ -543,6 +543,7 @@ Notice BuildMessengerCardNotice(Messenger m, DWORD pid, const MessengerSourceMet
     n.trayHostKey = meta.hostKey;
     if (!meta.program.empty())
         n.action = L"app:" + meta.program;
+    n.flashFallback = true;
     return n;
 }
 

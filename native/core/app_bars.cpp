@@ -149,7 +149,7 @@ void ApplyNotificationSources(const Settings& s, bool badgesChanged)
 {
     const bool toasts = s.notifyListener || s.notifyQQ || s.barBadges;
     if (s.bar && toasts && !g_app.listener)
-        g_app.listener = std::make_unique<NotificationListener>(g_app.host, WM_NOTICE, WM_LISTENER_ACCESS);
+        g_app.listener = std::make_unique<NotificationListener>(g_app.host, WM_WINDOWS_NOTICES, s.notifyAlways);
     else if (!(s.bar && toasts) && g_app.listener)
         g_app.listener.reset();
     if (g_app.listener)
@@ -417,6 +417,7 @@ bool RemoteForSession(const Settings& s)
 
 void ApplyEffectiveSettings(Settings s, bool refreshDisplays)
 {
+    ApplyNotificationRuntimePolicy(s, IsDevelopmentBuild());
     const bool pollUu = s.remoteAuto && !s.remoteVisible;
     if (pollUu != g_app.pollUu) {
         if (pollUu) {
@@ -590,9 +591,7 @@ void ApplyShellSettings(const Settings& s)
     if (g_app.chrome) {
         g_app.chrome->SetTaskbarClear(s.hideTaskbarKeepWindow);
         g_app.chrome->SetTaskbarHidden(wantHideTaskbar);
-        const bool hideBanners = s.bar && s.hideBanners && (s.notifyListener || s.notifyQQ) && g_app.listener && g_app.listener->AccessAllowed();
-        g_app.chrome->SetBannersHidden(hideBanners);
-        if ((s.bar && (s.hideTaskbar || hideBanners)) || s.trayHost)
+        if ((s.bar && s.hideTaskbar) || s.trayHost)
             EnsureGuard(g_app.guard);
     }
     if (g_app.host && handOver)
@@ -897,7 +896,7 @@ std::vector<TaskItem> BarItems(const std::vector<TaskItem>* allTasks)
 {
     const bool badgesOn = g_app.displaySettings.barBadges;
     std::vector<TaskItem> items = SelectBaseBarItems(allTasks, badgesOn);
-    const std::vector<FlashingTrayIcon> flashing = g_app.tray ? g_app.tray->FlashingIcons() : std::vector<FlashingTrayIcon>{};
+    const std::vector<FlashingTrayIcon> flashing = g_app.tray && !IsDevelopmentBuild() ? g_app.tray->FlashingIcons() : std::vector<FlashingTrayIcon>{};
     const bool wechatLive = badgesOn && g_app.wechat && g_app.wechat->Reading();
     const int wechatUnread = wechatLive ? g_app.wechat->Unread() : 0;
     const bool anyMessengerBadges =

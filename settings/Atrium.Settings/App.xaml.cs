@@ -28,7 +28,8 @@ public partial class App : Application
     private static extern IntPtr CreateMutexW(ref SecurityAttributes sa, bool initialOwner, string name);
     [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr handle);
     [DllImport("kernel32.dll")] private static extern IntPtr LocalFree(IntPtr hMem);
-    internal const string WindowProp = "Atrium.Settings.Window";
+    private static string ModeSuffix => CoreClient.Development ? ".Development" : "";
+    internal static string WindowProp => "Atrium.Settings.Window" + ModeSuffix;
     internal const uint OpenPageMessage = 0x8000 + 31;
     internal const uint CloseForUninstallMessage = 0x8000 + 32;
 
@@ -84,7 +85,7 @@ public partial class App : Application
         SyncWinUiLanguage();
         // Single instance: a second launch (tray menu, double click) brings the
         // existing window to the front instead of opening another one.
-        string mutexName = @"Local\Atrium.Settings" + (ThemeOverride == null ? "" : "." + ThemeOverride);
+        string mutexName = @"Local\Atrium.Settings" + ModeSuffix + (ThemeOverride == null ? "" : "." + ThemeOverride);
         if (!TryAcquireInstanceMutex(mutexName, out _instance))
         {
             nint other = FindSettingsWindow();

@@ -1636,6 +1636,13 @@ finally
         if (Directory.Exists(sessionTemp)) Directory.Delete(sessionTemp, true);
     }
 
+    Require(CoreClient.DefaultPipeName("Core", 17, development: false) == "Atrium.Core.17" &&
+        CoreClient.DefaultPipeName("Lifecycle", 17, development: false) == "Atrium.Lifecycle.17",
+        "Production CoreClient must keep the legacy endpoint names.");
+    Require(CoreClient.DefaultPipeName("Core", 17, development: true) == "Atrium.Core.Development.17" &&
+        CoreClient.DefaultPipeName("Lifecycle", 17, development: true) == "Atrium.Lifecycle.Development.17",
+        "Development CoreClient must not connect to production endpoints even at the same executable path.");
+
     // 9. CoreClient.CoreStartInfo: propagate --development and normalized --data-dir only in dev mode
     {
         string exe = @"C:\Apps\Atrium\Atrium.exe";
@@ -1644,8 +1651,16 @@ finally
             "Production mode CoreStartInfo must use shell execute and ignore --data-dir.");
 
         var devDefault = CoreClient.CoreStartInfo(exe, ["Atrium.Settings.exe", "--development"], development: true);
-        Require(devDefault.FileName == exe && devDefault.UseShellExecute && devDefault.ArgumentList.Count == 0,
-            "Dev mode CoreStartInfo without --data-dir must fall back to default UseShellExecute=true launch.");
+        Require(devDefault.FileName == exe && devDefault.UseShellExecute && devDefault.ArgumentList.Count == 0 && devDefault.Arguments == "--development",
+            "Dev mode CoreStartInfo without --data-dir must preserve UseShellExecute and forward --development.");
+
+        string localAppData = @"C:\Users\Fixture\AppData\Local";
+        Require(CoreClient.ResolveDataDirectory(localAppData, ["Atrium.Settings.exe"], development: true) == Path.Combine(localAppData, "AtriumDevelopment"),
+            "Development Settings must use the same isolated default store as the native core.");
+        Require(CoreClient.ResolveDataDirectory(localAppData, ["Atrium.Settings.exe"], development: false) == Path.Combine(localAppData, "Atrium"),
+            "Installed Settings must retain the original store.");
+        Require(CoreClient.ResolveDataDirectory(localAppData, ["Atrium.Settings.exe", "--data-dir", @"D:\tmp\iso"], development: true) == @"D:\tmp\iso",
+            "An explicit isolated store overrides the Development default.");
 
         var devExitCase = CoreClient.CoreStartInfo(exe, ["Atrium.Settings.exe", "--development", "--data-dir", @"D:\tmp\--exit-case"], development: true);
         Require(devExitCase.FileName == exe && !devExitCase.UseShellExecute &&

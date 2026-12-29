@@ -150,7 +150,7 @@ internal sealed partial class BarSettings
     public bool NotifyFullscreen { get; set; }         // popups also over full-screen apps (never games)
     public bool ImeStatus { get; set; } = true;        // the status icon shows the foreground window's input language
     public bool ImeBubble { get; set; } = true;        // with ImeStatus: a bubble from the bottom announces a change while the bar is hidden
-    public bool NotifyListener { get; set; } = true;   // Windows notifications as Atrium cards
+    public bool NotifyListener { get; set; } = true;   // Windows notifications mirrored silently to the Atrium center
     public bool NotifyFeishu { get; set; } = true;     // Feishu messages as Atrium cards (its own popup, read only)
     public bool NotifyWeChat { get; set; } = true;     // WeChat messages as Atrium cards (its chat list, read only)
     public bool WeChatBlockOfficial { get; set; }       // ... but none for its official accounts (公众号, 订阅号, 服务号)
@@ -200,7 +200,7 @@ internal sealed partial class BarSettings
     public bool GenieMinimize { get; set; }            // windows minimize into their bar icon with the genie effect
     public string GenieSpeed { get; set; } = "normal"; // fastest | fast | normal | slow
     public bool WindowPeek { get; set; } = true;       // resting on a window's picture in the bar's preview shows that window, the others veiled
-    public bool HideBanners { get; set; }              // Do Not Disturb: no system banners, notifications still become cards
+    public bool HideBanners { get; set; }              // Legacy wire value; never changes Windows notification settings
     public bool RemoteVisible { get; set; }            // remote-control apps see Atrium; the glass shows the wallpaper
     public bool RemoteAuto { get; set; } = true;
     public bool PauseDuringGames { get; set; }         // suspend Atrium while a game runs; resume when it exits

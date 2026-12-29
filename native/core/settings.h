@@ -165,12 +165,12 @@ struct Settings {
     bool notifyFullscreen = false;   // popups also over full-screen apps (never games)
     bool imeStatus = true;           // the status icon shows the foreground window's input language (issue #56)
     bool imeBubble = true;           // with imeStatus: a change is announced by a bubble rising from the bottom while the bar is hidden
-    bool notifyListener = true;      // Windows notifications as Atrium cards (UserNotificationListener)
+    bool notifyListener = true;      // Windows notifications mirrored silently to the Atrium center
     bool notifyFeishu = true;        // Feishu messages as Atrium cards (its own popup, read through UI Automation)
     bool notifyWeChat = true;        // WeChat messages as Atrium cards (its chat list, read through UI Automation)
     bool wechatBlockOfficial = false; // ... but none for its official accounts (公众号, 订阅号, 服务号)
     bool wechatReadDb = false;        // opt-in: read WeChat 4.x's local encrypted session/contact DB in memory
-    bool notifyQQ = true;            // QQ's messages (its Windows notifications; a flash without one: a plain card)
+    bool notifyQQ = true;            // QQ's Windows notifications (center only)
     bool notifyWeCom = true;         // WeCom's messages (a flash of its window or tray icon: a plain card)
     bool notifyDingTalk = true;      // DingTalk's messages (likewise)
     // An app asking for attention (a new message: its window or tray icon flashing) on the bar.
@@ -223,7 +223,7 @@ struct Settings {
     bool genieMinimize = false;      // windows minimize into their bar icon with the genie effect
     std::wstring genieSpeed = L"normal"; // fastest | fast | normal | slow
     bool windowPeek = true;          // resting on a window's picture in the bar's preview shows that window, the others veiled
-    bool hideBanners = false;        // Do Not Disturb: no system banners, the notifications still become cards
+    bool hideBanners = false;        // Legacy wire value only; never changes Windows notification settings
     bool winKeyStart = false;        // the Windows key alone opens Atrium's start menu instead of Windows'
     bool winNumbers = false;         // Win + 1..9, 0 open the bar's apps
     bool trayHost = true;            // Atrium receives the apps' tray icons itself (shell/tray_host.h)
@@ -249,7 +249,11 @@ struct Settings {
 
 enum class SettingsFileState { Missing, Valid, Corrupt, FutureVersion };
 
-// %LOCALAPPDATA%\Atrium (or --data-dir in development builds)
+// Installed and Development use different default stores. An explicit Development --data-dir wins.
+inline std::wstring DefaultDataDirectory(const std::wstring& localAppData, bool development)
+{
+    return localAppData + (development ? L"\\AtriumDevelopment" : L"\\Atrium");
+}
 bool ParseDataDirArgument(const std::vector<std::wstring>& args, std::wstring& outDir, bool& specified);
 std::wstring DataDirectory();
 std::wstring DataDirectoryArgs();
@@ -272,6 +276,20 @@ Settings LoadSettings();
 // The process runs below medium integrity (an executable with a Low label):
 // the profile and HKCU are closed to it, and its keys cannot reach other windows.
 bool LowIntegrity();
+// Applies to the runtime copy only, including settings that would start readers just for badges.
+inline void ApplyNotificationRuntimePolicy(Settings& s, bool development)
+{
+    if (!development)
+        return;
+    s.notifyListener = false;
+    s.notifyWeChat = false;
+    s.notifyQQ = false;
+    s.notifyFeishu = false;
+    s.notifyWeCom = false;
+    s.notifyDingTalk = false;
+    s.barBadges = false;
+}
+
 bool IsDevelopmentBuild();
 
 } // namespace atrium

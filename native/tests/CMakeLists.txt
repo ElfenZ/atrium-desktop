@@ -104,6 +104,12 @@ gtest_discover_tests(atrium_render_tests
     EXTRA_ARGS --development --data-dir "${CMAKE_CURRENT_BINARY_DIR}/test_data/render"
     PROPERTIES LABELS "render" TIMEOUT 60)
 
+# No Atrium process or real notification source: exercises recovery policy and listener lifecycle.
+add_executable(notification_stability_tests notification_stability.cpp)
+target_link_libraries(notification_stability_tests PRIVATE atrium_core_lib)
+add_test(NAME notification_stability_tests COMMAND notification_stability_tests)
+set_tests_properties(notification_stability_tests PROPERTIES LABELS "unit" TIMEOUT 20)
+
 # Read-only probe of this machine's Windows settings and tools catalog (not run by ctest).
 add_executable(system_search_probe system_search_probe.cpp)
 target_link_libraries(system_search_probe PRIVATE atrium_core_lib)

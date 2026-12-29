@@ -282,6 +282,7 @@ internal static class ReleaseInstaller
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetNamedPipeServerProcessId(IntPtr pipe, out uint processId);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindow(string cls, string? title);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr GetProp(IntPtr hwnd, string name);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint process);
     [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr hwnd, uint message, UIntPtr wp, IntPtr lp);
 
@@ -335,10 +336,14 @@ internal static class ReleaseInstaller
     {
         string? corePath = CoreClient.CoreExe();
         if (string.IsNullOrEmpty(corePath)) return;
-        string lifecyclePipe = "Atrium.Lifecycle." + Process.GetCurrentProcess().SessionId;
+        using var process = Process.GetCurrentProcess();
+        bool development = CoreClient.Development;
+        string lifecyclePipe = CoreClient.DefaultPipeName("Lifecycle", process.SessionId, development);
         if (TryNotifyReadyViaPipe(lifecyclePipe, corePath)) return;
         IntPtr host = FindWindow("AtriumCoreHost", null);
         if (host == IntPtr.Zero || GetWindowThreadProcessId(host, out uint pid) == 0) return;
+        bool hostDevelopment = GetProp(host, "Atrium.Core.Development") != IntPtr.Zero;
+        if (hostDevelopment != development) return;
         if (string.Equals(CoreClient.TryGetProcessPath((int)pid), corePath, StringComparison.OrdinalIgnoreCase))
             PostMessage(host, 0x8000 + 11, UIntPtr.Zero, IntPtr.Zero);
     }

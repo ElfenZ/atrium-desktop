@@ -14,6 +14,7 @@ namespace atrium {
 struct Settings;
 
 inline constexpr wchar_t kHostClass[] = L"AtriumCoreHost";
+inline constexpr wchar_t kDevelopmentHostProp[] = L"Atrium.Core.Development";
 inline constexpr wchar_t kInstanceMutex[] = L"Local\\Atrium.Core";
 
 std::wstring ExeDir();
